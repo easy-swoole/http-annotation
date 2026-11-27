@@ -1,6 +1,6 @@
 <?php
 
-namespace EasySwoole\HttpAnnotation\Bean;
+namespace EasySwoole\HttpAnnotation\Runtime;
 
 use EasySwoole\Component\Singleton;
 use EasySwoole\HttpAnnotation\Attributes\ListParam;

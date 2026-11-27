@@ -3,7 +3,7 @@
 namespace EasySwoole\HttpAnnotation\Document;
 
 use EasySwoole\HttpAnnotation\AnnotationController;
-use EasySwoole\HttpAnnotation\AttributeCache;
+use EasySwoole\HttpAnnotation\Runtime\AttributeCache;
 use EasySwoole\HttpAnnotation\Attributes\Api;
 use EasySwoole\HttpAnnotation\Attributes\ApiGroup;
 use EasySwoole\HttpAnnotation\Attributes\ListParam;
@@ -12,7 +12,7 @@ use EasySwoole\HttpAnnotation\Attributes\Param;
 use EasySwoole\HttpAnnotation\Bean\ClassAttribute;
 use EasySwoole\HttpAnnotation\Bean\Description\AbstractDescription;
 use EasySwoole\HttpAnnotation\Bean\Description\Markdown;
-use EasySwoole\HttpAnnotation\Bean\DtoSchemaCache;
+use EasySwoole\HttpAnnotation\Runtime\DtoSchemaCache;
 use EasySwoole\HttpAnnotation\Bean\Example\ResParam;
 use EasySwoole\HttpAnnotation\Exception\Annotation;
 use EasySwoole\HttpAnnotation\Validator\AbstractInterface\AbstractValidator;
@@ -333,7 +333,7 @@ class Document
                 [$api->requestParam->class => true]
             );
         } elseif ($api->requestParam instanceof ListParam) {
-            $info['requestParams'] = $this->buildRequestParams(['[]' => $api->requestParam]);
+            $info['requestParams'] = $this->buildRequestParams(['body' => $api->requestParam]);
         } else {
             $info['requestParams'] = $this->buildRequestParams($api->requestParam);
         }

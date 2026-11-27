@@ -4,7 +4,7 @@ namespace EasySwoole\HttpAnnotation\Attributes;
 
 use Attribute;
 use EasySwoole\HttpAnnotation\Bean\Description\Text;
-use EasySwoole\HttpAnnotation\Bean\ParamParseState;
+use EasySwoole\HttpAnnotation\Runtime\ParamParseState;
 use EasySwoole\HttpAnnotation\Enum\ParamFrom;
 use EasySwoole\HttpAnnotation\Enum\ParamType;
 use EasySwoole\HttpAnnotation\Exception\Annotation;

@@ -4,7 +4,7 @@ namespace EasySwoole\HttpAnnotation\Tests\Attributes;
 use EasySwoole\Http\Request;
 use EasySwoole\Http\Response;
 use EasySwoole\HttpAnnotation\AnnotationController;
-use EasySwoole\HttpAnnotation\AttributeCache;
+use EasySwoole\HttpAnnotation\Runtime\AttributeCache;
 use EasySwoole\HttpAnnotation\Attributes\Api;
 use EasySwoole\HttpAnnotation\Attributes\Param;
 use EasySwoole\HttpAnnotation\Enum\ParamType;

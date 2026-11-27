@@ -1,6 +1,6 @@
 <?php
 
-namespace EasySwoole\HttpAnnotation\Bean;
+namespace EasySwoole\HttpAnnotation\Runtime;
 
 use EasySwoole\Component\Context\ContextManager;
 use EasySwoole\Component\Di as IOC;
@@ -194,9 +194,7 @@ final class ParamParseState
                     }
                     break;
                 }
-                case ParamType::FLOAT:
-                case ParamType::REAL:
-                case ParamType::DOUBLE: {
+                case ParamType::FLOAT: {
                     if (is_numeric($this->parsedValue)) {
                         $float = filter_var($this->parsedValue, FILTER_VALIDATE_FLOAT);
                         if ($float !== false && is_finite($float)) {

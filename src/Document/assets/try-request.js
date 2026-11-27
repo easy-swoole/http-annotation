@@ -25,7 +25,7 @@
             else if (source === 'JSON') {
                 bodyKinds.add('json');
                 let parsed = value;
-                if (['INT', 'DOUBLE', 'REAL', 'FLOAT'].includes(type)) {
+                if (['INT', 'FLOAT'].includes(type)) {
                     if (String(value).trim() === '' || !Number.isFinite(Number(value))) throw new Error(name + ' 必须为数字');
                     parsed = Number(value);
                 } else if (type === 'BOOLEAN') {

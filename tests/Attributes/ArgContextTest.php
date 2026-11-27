@@ -5,7 +5,7 @@ namespace EasySwoole\HttpAnnotation\Tests\Attributes;
 use EasySwoole\Http\Message\Stream;
 use EasySwoole\Http\Request;
 use EasySwoole\HttpAnnotation\Attributes\Param;
-use EasySwoole\HttpAnnotation\Bean\ArgContext;
+use EasySwoole\HttpAnnotation\Runtime\ArgContext;
 use EasySwoole\HttpAnnotation\Enum\ParamFrom;
 use EasySwoole\HttpAnnotation\Tests\Support\CoroutineRunner;
 use PHPUnit\Framework\Attributes\DataProvider;

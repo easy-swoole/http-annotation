@@ -22,7 +22,6 @@ class Api
 
     function __construct(
         public HttpMethod                      $allowMethod = HttpMethod::GET,
-        public bool                            $registerRouter = false,
         public array|ObjectParam|ListParam     $requestParam = [],
         /**
          * @var array<ResParam>

@@ -111,7 +111,7 @@ class DocumentTest extends TestCase
         $document = new class(__FILE__) extends Document {
             public function scanAllApiGroup(): array
             {
-                $attributes = \EasySwoole\HttpAnnotation\AttributeCache::getInstance()->parseClass(DescriptionController::class);
+                $attributes = \EasySwoole\HttpAnnotation\Runtime\AttributeCache::getInstance()->parseClass(DescriptionController::class);
                 return ['Descriptions' => ['apiGroup' => $attributes->apiGroup, 'classAttribute' => $attributes]];
             }
         };
@@ -134,7 +134,7 @@ class DocumentTest extends TestCase
         $document = new class(__FILE__) extends Document {
             public function scanAllApiGroup(): array
             {
-                $attributes = \EasySwoole\HttpAnnotation\AttributeCache::getInstance()->parseClass(DescriptionController::class);
+                $attributes = \EasySwoole\HttpAnnotation\Runtime\AttributeCache::getInstance()->parseClass(DescriptionController::class);
                 $result = [];
                 foreach ([
                     'Markdown' => new Markdown(__DIR__ . '/../res/description.md'),

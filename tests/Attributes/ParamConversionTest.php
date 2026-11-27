@@ -38,12 +38,10 @@ class ParamConversionTest extends TestCase
             [1.5, 1.5], [true, true], [[], []]] as [$input, $expected]) {
             $cases[] = [ParamType::INT, $input, $expected];
         }
-        foreach ([ParamType::FLOAT, ParamType::DOUBLE, ParamType::REAL] as $type) {
-            foreach ([['1.5', 1.5], ['0', 0.0], [2, 2.0], ['1e2', 100.0],
-                ['abc', 'abc'], ['12abc', '12abc'], ['', ''], ['1e999', '1e999'],
-                [true, true], [[], []], [INF, INF]] as [$input, $expected]) {
-                $cases[] = [$type, $input, $expected];
-            }
+        foreach ([['1.5', 1.5], ['0', 0.0], [2, 2.0], ['1e2', 100.0],
+            ['abc', 'abc'], ['12abc', '12abc'], ['', ''], ['1e999', '1e999'],
+            [true, true], [[], []], [INF, INF]] as [$input, $expected]) {
+            $cases[] = [ParamType::FLOAT, $input, $expected];
         }
         foreach ([['true', true], ['TRUE', true], ['false', false], ['FALSE', false],
             ['1', true], [1, true], [true, true], ['0', false], [0, false], [false, false],

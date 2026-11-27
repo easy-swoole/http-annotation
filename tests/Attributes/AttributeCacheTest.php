@@ -1,7 +1,7 @@
 <?php
 namespace EasySwoole\HttpAnnotation\Tests\Attributes;
 
-use EasySwoole\HttpAnnotation\AttributeCache;
+use EasySwoole\HttpAnnotation\Runtime\AttributeCache;
 use EasySwoole\HttpAnnotation\AnnotationController;
 use EasySwoole\HttpAnnotation\Attributes\Api;
 use EasySwoole\HttpAnnotation\Attributes\Param;

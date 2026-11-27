@@ -130,7 +130,7 @@ Dispatcher 在首次分发请求时自动查找 `App\HttpController\Router` 并�
 
 默认未命中自定义路由时仍会尝试按控制器路径分发。若只允许已注册的路由，可在 `initialize()` 中调用 `$this->setGlobalMode(true)`；未命中的请求将不再回退到控制器路径分发。
 
-当前 `Api::registerRouter` 尚未实现自动注册；需要如上显式注册。文档生成器也不会读取自定义 Router 的映射，生产文档中的请求地址需与实际路由保持一致。
+路由需要如上显式注册。文档生成器不会读取自定义 Router 的映射，生产文档中的请求地址需与实际路由保持一致。
 
 ### pathInfo 模式与原始路径
 
@@ -281,14 +281,14 @@ $routeCollector->addRoute('GET', '/api/messages', function (Request $request, Re
 
 `IsUrl(allowProtocols: ['http', 'https'])` 可限制 URL 协议；`IsIp(mode: 'IPV4')` 或 `IsIp(mode: 'IPV6')` 可限制 IP 版本。这两个规则的校验配置参数位于首位，`errorMsg` 位于最后；默认分别不额外限制协议、允许 IPv4/IPv6。
 
-支持 STRING、INT、DOUBLE、REAL、FLOAT、BOOLEAN、ARRAY、OBJECT、FILE、NULL_WHILE_EMPTY 类型。转换发生在校验前，转换本身不是合法性校验，必要时仍需配置校验器。
+支持 STRING、INT、FLOAT、BOOLEAN、ARRAY、OBJECT、FILE、NULL_WHILE_EMPTY 类型。转换发生在校验前，转换本身不是合法性校验，必要时仍需配置校验器。
 
 类型转换采用“合法则转换，不合法保留原值”的方式，不因不符合转换规则而抛出异常，也不会改变 `hasSet()`。例如 INT 的 `'abc'` 保持原样，再由 `Integer()` 校验失败；不能仅靠声明 `type` 保证最终值类型，否则独立的强类型 action 形参仍可能触发类型错误。
 
 | 类型 | 可转换输入 | 其他输入 |
 | --- | --- | --- |
 | INT | 整数或通过 `FILTER_VALIDATE_INT` 的字符串（含范围检查） | 保留原值，不截断小数；前导零字符串如 `'01'` 也保留原值 |
-| FLOAT、REAL、DOUBLE | 通过 `FILTER_VALIDATE_FLOAT` 的有限数值或数值字符串 | 保留原值，不将非法文本转为 0，不截取数字前缀 |
+| FLOAT | 通过 `FILTER_VALIDATE_FLOAT` 的有限数值或数值字符串 | 保留原值，不将非法文本转为 0，不截取数字前缀 |
 | BOOLEAN | `true`、`false`、整数 0/1、字符串 `'0'`/`'1'`/`'true'`/`'false'`（英文忽略大小写） | 保留原值，空字符串、`'yes'`、浮点数等不转换 |
 | STRING | 字符串、整数、有限浮点数、布尔值 | 数组、对象和非有限浮点数保留原值 |
 | ARRAY、OBJECT | 不转换 | 保留原值，配合 `ListParam`/`ObjectParam` 或 `IsList`/`IsObject` 校验 |
@@ -688,7 +688,7 @@ file_put_contents(__DIR__ . '/api.html', $document->scan2html());
 - 扫描的控制器需能被 Composer 自动加载、继承 `AnnotationController` 且定义 `ApiGroup`。仅带 `Api` 的公开非静态方法进入文档；每个文件目前只使用扫描到的第一个类。
 - 分组名称不可重复。`Common.Message`、`Common.Profile` 生成 Common → Message / Profile → action 的侧边栏。没有接口且没有有效后代的节点不展示。
 - 控制器命名空间参数必须与实际目录对应。文档路径由控制器类名和方法名生成，各路径层级首字母转小写，尾部 Index 控制器与 index action 有简写处理。
-- `Api` 构造函数当前没有 `requestPath` 参数，不要使用 `requestPath: ...`；`registerRouter` 也尚未实现自动注册路由。文档路径应与业务路由配置一致。
+- `Api` 构造函数当前没有 `requestPath` 参数，不要使用 `requestPath: ...`。文档路径应与业务路由配置一致。
 - `responseParam` 使用 `ResParam` 定义响应字段，文档在请求参数后展示“响应参数”表（参数名、参数值、参数类型、描述说明）。嵌套字段可用 `result.user.id` 这样的点分名称逐行定义，按声明顺序展示。
 - 修改定义后应重新生成 HTML、刷新浏览器；常驻服务中的属性缓存还需要通过重启相关工作进程刷新。
 

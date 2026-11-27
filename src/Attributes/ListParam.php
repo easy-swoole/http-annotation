@@ -4,11 +4,10 @@ namespace EasySwoole\HttpAnnotation\Attributes;
 
 use Attribute;
 use EasySwoole\HttpAnnotation\Bean\Description\Text;
-use EasySwoole\HttpAnnotation\Bean\DtoSchemaCache;
+use EasySwoole\HttpAnnotation\Runtime\DtoSchemaCache;
 use EasySwoole\HttpAnnotation\Enum\ParamFrom;
 use EasySwoole\HttpAnnotation\Enum\ParamType;
 use EasySwoole\HttpAnnotation\Exception\Annotation;
-use EasySwoole\HttpAnnotation\Exception\ParamValidateFail;
 use EasySwoole\HttpAnnotation\Validator\AbstractInterface\AbstractValidator;
 use EasySwoole\HttpAnnotation\Validator\Bean\ValidateRequest;
 use EasySwoole\HttpAnnotation\Validator\IsList;
@@ -125,14 +124,8 @@ class ListParam extends Param
     {
         $data = $this->parsedValue();
         $path = $validateRequest->parameterPath ?? $this->name;
-        $errorPath = $path !== '' ? $path : 'body';
         if (!is_array($data) || !array_is_list($data)) {
-            $rule = new IsList();
-            $msg = $rule->errorMsg($errorPath, $validateMsgMapClass);
-            $ex = new ParamValidateFail("{$msg} in {$validateRequest->callClass} method {$validateRequest->callMethod}");
-            $ex->setFailRule($rule);
-            $ex->setParamName($errorPath);
-            throw $ex;
+            AbstractValidator::fail(new IsList(), $validateRequest, $validateMsgMapClass, $path);
         }
         if ($validateRequest->depth >= ValidateRequest::MAX_NESTING_DEPTH) {
             throw new Annotation('ObjectParam/ListParam nesting must not exceed ' . ValidateRequest::MAX_NESTING_DEPTH . ' levels');

@@ -6,8 +6,6 @@ enum ParamType
 {
     case STRING;
     case INT;
-    case DOUBLE;
-    case REAL;
     case FLOAT;
     case BOOLEAN;
     case ARRAY;

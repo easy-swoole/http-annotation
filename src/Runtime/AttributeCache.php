@@ -1,8 +1,9 @@
 <?php
 
-namespace EasySwoole\HttpAnnotation;
+namespace EasySwoole\HttpAnnotation\Runtime;
 
 use EasySwoole\Component\Singleton;
+use EasySwoole\HttpAnnotation\AnnotationController;
 use EasySwoole\HttpAnnotation\Attributes\Api;
 use EasySwoole\HttpAnnotation\Attributes\ApiGroup;
 use EasySwoole\HttpAnnotation\Attributes\ExtendParam;

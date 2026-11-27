@@ -4,11 +4,10 @@ namespace EasySwoole\HttpAnnotation\Attributes;
 
 use Attribute;
 use EasySwoole\HttpAnnotation\Bean\Description\Text;
-use EasySwoole\HttpAnnotation\Bean\DtoSchemaCache;
+use EasySwoole\HttpAnnotation\Runtime\DtoSchemaCache;
 use EasySwoole\HttpAnnotation\Enum\ParamFrom;
 use EasySwoole\HttpAnnotation\Enum\ParamType;
 use EasySwoole\HttpAnnotation\Exception\Annotation;
-use EasySwoole\HttpAnnotation\Exception\ParamValidateFail;
 use EasySwoole\HttpAnnotation\Validator\AbstractInterface\AbstractValidator;
 use EasySwoole\HttpAnnotation\Validator\Bean\ValidateRequest;
 use EasySwoole\HttpAnnotation\Validator\IsObject;
@@ -59,7 +58,6 @@ class ObjectParam extends Param
         }
         $data = $this->parsedValue();
         $path = $validateRequest->parameterPath ?? $this->name;
-        $errorPath = $path !== '' ? $path : 'body';
 
         // 默认值等场景下若已是目标 DTO 实例，直接视为合法对象。
         if ($data instanceof $this->class) {
@@ -67,12 +65,7 @@ class ObjectParam extends Param
         }
         // JSON 关联数组解码下，空对象 {} 与空列表 [] 均为 []，此处兼容空对象。
         if (!is_array($data) || ($data !== [] && array_is_list($data))) {
-            $rule = new IsObject();
-            $msg = $rule->errorMsg($errorPath, $validateMsgMapClass);
-            $ex = new ParamValidateFail("{$msg} in {$validateRequest->callClass} method {$validateRequest->callMethod}");
-            $ex->setFailRule($rule);
-            $ex->setParamName($errorPath);
-            throw $ex;
+            AbstractValidator::fail(new IsObject(), $validateRequest, $validateMsgMapClass, $path);
         }
         if ($validateRequest->depth >= ValidateRequest::MAX_NESTING_DEPTH) {
             throw new Annotation('ObjectParam/ListParam nesting must not exceed ' . ValidateRequest::MAX_NESTING_DEPTH . ' levels');

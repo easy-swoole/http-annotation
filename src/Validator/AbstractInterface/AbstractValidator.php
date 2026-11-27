@@ -133,16 +133,21 @@ abstract class AbstractValidator
         /** @var AbstractValidator $rule */
         foreach ($rules as $rule) {
             if (!$rule->execute($validateRequest)) {
-                $path = $validateRequest->parameterPath ?? $validateRequest->validateParam->name;
-                $errorPath = $path !== '' ? $path : 'body';
-                $msg = $rule->errorMsg($errorPath, $validateMsgMapClass);
-                $ex = new ParamValidateFail("{$msg} in {$validateRequest->callClass} method {$validateRequest->callMethod}");
-                $ex->setFailRule($rule);
-                $ex->setParamName($errorPath);
-                throw $ex;
+                self::fail($rule, $validateRequest, $validateMsgMapClass);
             }
         }
         $validateRequest->validateParam->validateStructure($validateRequest, $validateMsgMapClass);
+    }
+
+    public static function fail(AbstractValidator $rule, ValidateRequest $validateRequest, string $validateMsgMapClass, ?string $path = null): never
+    {
+        $resolvedPath = $path ?? ($validateRequest->parameterPath ?? $validateRequest->validateParam->name);
+        $errorPath = $resolvedPath !== '' ? $resolvedPath : 'body';
+        $msg = $rule->errorMsg($errorPath, $validateMsgMapClass);
+        $ex = new ParamValidateFail("{$msg} in {$validateRequest->callClass} method {$validateRequest->callMethod}");
+        $ex->setFailRule($rule);
+        $ex->setParamName($errorPath);
+        throw $ex;
     }
 
     public static function shouldSkipValidation(ValidateRequest $validateRequest): bool

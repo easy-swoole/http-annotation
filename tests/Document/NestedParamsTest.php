@@ -114,9 +114,9 @@ class NestedParamsTest extends TestCase
         self::assertSame('id 必须传入', $apis['create']['requestParams']['id']['validateRules']['Required']['msg']);
 
         self::assertSame('JSON', $apis['batch']['acceptContentType']);
-        self::assertSame('array', $apis['batch']['requestParams']['[]']['type']);
-        self::assertSame('object', $apis['batch']['requestParams']['[]']['items']['type']);
-        self::assertArrayHasKey('id', $apis['batch']['requestParams']['[]']['items']['children']);
+        self::assertSame('array', $apis['batch']['requestParams']['body']['type']);
+        self::assertSame('object', $apis['batch']['requestParams']['body']['items']['type']);
+        self::assertSame('body[].id 必须传入', $apis['batch']['requestParams']['body']['items']['children']['id']['validateRules']['Required']['msg']);
     }
 }
 
