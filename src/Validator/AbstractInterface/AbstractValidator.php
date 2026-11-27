@@ -134,13 +134,15 @@ abstract class AbstractValidator
         foreach ($rules as $rule) {
             if (!$rule->execute($validateRequest)) {
                 $path = $validateRequest->parameterPath ?? $validateRequest->validateParam->name;
-                $msg = $rule->errorMsg($path, $validateMsgMapClass);
+                $errorPath = $path !== '' ? $path : 'body';
+                $msg = $rule->errorMsg($errorPath, $validateMsgMapClass);
                 $ex = new ParamValidateFail("{$msg} in {$validateRequest->callClass} method {$validateRequest->callMethod}");
                 $ex->setFailRule($rule);
-                $ex->setParamName($path);
+                $ex->setParamName($errorPath);
                 throw $ex;
             }
         }
+        $validateRequest->validateParam->validateStructure($validateRequest, $validateMsgMapClass);
     }
 
     public static function shouldSkipValidation(ValidateRequest $validateRequest): bool

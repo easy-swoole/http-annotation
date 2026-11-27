@@ -17,66 +17,93 @@ class Api
     public string $relateClass;
     public string $relateMethod;
     public string $apiName;
+    /** 根据 requestParam 的请求体来源自动推导，供文档展示与在线调试使用。 */
+    public ?ContentType $acceptContentType = null;
 
     function __construct(
-        public HttpMethod    $allowMethod = HttpMethod::GET,
-        public bool          $registerRouter = false,
-        public array         $requestParam = [],
+        public HttpMethod                      $allowMethod = HttpMethod::GET,
+        public bool                            $registerRouter = false,
+        public array|ObjectParam|ListParam     $requestParam = [],
         /**
          * @var array<ResParam>
          */
-        public array         $responseParam = [],
+        public array                           $responseParam = [],
         /**
          * @var array<ExampleInterface>
          */
-        public array         $requestExamples = [],
+        public array                           $requestExamples = [],
         /**
          * @var array<ExampleInterface>
          */
-        public array         $responseExamples = [],
-        public string|null|Markdown|Text   $description = null,
-        public bool          $deprecated = false,
-        // GET、HEAD 无请求体；其他方法未指定时使用 multipart/form-data。
-        public ?ContentType   $acceptContentType = null
+        public array                           $responseExamples = [],
+        public string|null|Markdown|Text       $description = null,
+        public bool                            $deprecated = false,
     ){
         $withoutBody = in_array($this->allowMethod, [HttpMethod::GET, HttpMethod::HEAD], true);
-        if ($withoutBody && $this->acceptContentType !== null) {
-            throw new Annotation("{$this->allowMethod->name} must not define acceptContentType");
-        }
-        if (!$withoutBody && $this->acceptContentType === null) {
-            $this->acceptContentType = ContentType::FORM_DATA;
-        }
         $bodySources = [ParamFrom::POST, ParamFrom::JSON, ParamFrom::XML, ParamFrom::RAW_POST, ParamFrom::FILE];
-        $acceptedSources = match ($this->acceptContentType) {
-            ContentType::FORM_DATA => [ParamFrom::POST, ParamFrom::FILE],
-            ContentType::FORM_URLENCODED => [ParamFrom::POST],
-            ContentType::JSON => [ParamFrom::JSON],
-            ContentType::XML => [ParamFrom::XML],
-            ContentType::RAW => [ParamFrom::RAW_POST],
-            null => [],
-        };
+        $detectedTypes = [];
+        $hasFile = false;
+        $hasPost = false;
+
+        $isRootParam = $this->requestParam instanceof ObjectParam || $this->requestParam instanceof ListParam;
+        $paramList = $isRootParam ? [$this->requestParam] : $this->requestParam;
+
         $temp = [];
         /** @var Param $item */
-        foreach ($this->requestParam as $item){
+        foreach ($paramList as $item){
             if (!$item instanceof Param) {
                 throw new Annotation('requestParam must contain Param instances');
+            }
+            if (!$isRootParam && trim($item->name) === '') {
+                throw new Annotation('requestParam param name must not be empty');
+            }
+            if ($item instanceof ObjectParam && $item->class === null) {
+                throw new Annotation('ObjectParam in Api requestParam must specify a DTO class');
             }
             if(!empty($item->ignoreAction)){
                 throw new Annotation('ignoreAction cannot set in controller action,only onRequest method allowed');
             }
-            // Param 构造阶段已将 from 归一化为非空 ParamFrom 列表，此处仅核验请求体来源与内容类型的一致性。
+            // Param 构造阶段已将 from 归一化为非空 ParamFrom 列表，此处校验并自动推导请求体内容类型。
             foreach ($item->from as $source) {
-                if (in_array($source, $bodySources, true) && !in_array($source, $acceptedSources, true)) {
-                    $contentType = $this->acceptContentType?->name ?? 'NONE';
-                    throw new Annotation("param {$item->name} FROM {$source->name} is not allowed for {$this->allowMethod->name} with acceptContentType {$contentType}");
+                if (!in_array($source, $bodySources, true)) {
+                    continue;
+                }
+                if ($withoutBody) {
+                    $label = $item->name !== '' ? $item->name : 'root';
+                    throw new Annotation("param {$label} FROM {$source->name} is not allowed for {$this->allowMethod->name}");
+                }
+                if ($source === ParamFrom::FILE) {
+                    $hasFile = true;
+                    $detectedTypes['FORM'] = ContentType::FORM_DATA;
+                } elseif ($source === ParamFrom::POST) {
+                    $hasPost = true;
+                    $detectedTypes['FORM'] = $hasFile ? ContentType::FORM_DATA : ContentType::FORM_URLENCODED;
+                } else {
+                    $type = match ($source) {
+                        ParamFrom::JSON => ContentType::JSON,
+                        ParamFrom::XML => ContentType::XML,
+                        ParamFrom::RAW_POST => ContentType::RAW,
+                    };
+                    $detectedTypes[$type->name] = $type;
                 }
             }
-            if(isset($temp[$item->name])){
-                throw new Annotation("param {$item->name} define duplicate");
+            if (!$isRootParam) {
+                if(isset($temp[$item->name])){
+                    throw new Annotation("param {$item->name} define duplicate");
+                }
+                $temp[$item->name] = $item;
             }
-            $temp[$item->name] = $item;
         }
-        $this->requestParam = $temp;
+        if (count($detectedTypes) > 1) {
+            $types = implode(', ', array_map(static fn(ContentType $t): string => $t->name, $detectedTypes));
+            throw new Annotation("conflicting request body sources for {$this->allowMethod->name}: [{$types}]");
+        }
+        $this->acceptContentType = $detectedTypes !== []
+            ? ($hasFile && $hasPost ? ContentType::FORM_DATA : reset($detectedTypes))
+            : null;
+        if (!$isRootParam) {
+            $this->requestParam = $temp;
+        }
         // 响应字段只接受 ResParam，配置错误在定义阶段发现，保留声明顺序。
         $responseNames = [];
         foreach ($this->responseParam as $index => $param) {

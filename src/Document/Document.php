@@ -6,16 +6,17 @@ use EasySwoole\HttpAnnotation\AnnotationController;
 use EasySwoole\HttpAnnotation\AttributeCache;
 use EasySwoole\HttpAnnotation\Attributes\Api;
 use EasySwoole\HttpAnnotation\Attributes\ApiGroup;
+use EasySwoole\HttpAnnotation\Attributes\ListParam;
+use EasySwoole\HttpAnnotation\Attributes\ObjectParam;
 use EasySwoole\HttpAnnotation\Attributes\Param;
 use EasySwoole\HttpAnnotation\Bean\ClassAttribute;
 use EasySwoole\HttpAnnotation\Bean\Description\AbstractDescription;
 use EasySwoole\HttpAnnotation\Bean\Description\Markdown;
+use EasySwoole\HttpAnnotation\Bean\DtoSchemaCache;
 use EasySwoole\HttpAnnotation\Bean\Example\ResParam;
 use EasySwoole\HttpAnnotation\Exception\Annotation;
 use EasySwoole\HttpAnnotation\Validator\AbstractInterface\AbstractValidator;
 use EasySwoole\HttpAnnotation\Validator\Bean\ValidateRequest;
-use EasySwoole\HttpAnnotation\Validator\Each;
-use EasySwoole\HttpAnnotation\Validator\ObjectShape;
 use EasySwoole\ParserDown\ParserDown;
 use EasySwoole\Utility\File;
 use PhpToken;
@@ -226,10 +227,10 @@ class Document
     }
 
     // 请求参数与响应参数使用不同的数据结构，分别构建以避免字段含义混淆。
-    private function buildRequestParams(array $params, ?array $sources = null, int $depth = 0, string $pathPrefix = ''): array
+    private function buildRequestParams(array $params, ?array $sources = null, int $depth = 0, string $pathPrefix = '', array $visitedClasses = []): array
     {
         if ($depth > ValidateRequest::MAX_NESTING_DEPTH) {
-            throw new Annotation('ObjectShape/Each nesting must not exceed ' . ValidateRequest::MAX_NESTING_DEPTH . ' levels');
+            throw new Annotation('ObjectParam/ListParam nesting must not exceed ' . ValidateRequest::MAX_NESTING_DEPTH . ' levels');
         }
         $result = [];
         /** @var Param $param */
@@ -246,29 +247,40 @@ class Document
             $validateRules = [];
             /** @var AbstractValidator $validateRule */
             foreach ($param->validate as $validateRule){
-                // 组合规则展开为结构，不将子定义序列化进规则参数或试运行顶层字段。
-                if ($validateRule instanceof ObjectShape) {
-                    $result[$paramName]['type'] = 'object';
-                    $result[$paramName]['children'] = $this->buildRequestParams(
-                        $validateRule->getParams(), $result[$paramName]['from'], $depth + 1, $displayName
-                    );
-                    continue;
-                }
-                if ($validateRule instanceof Each) {
-                    $result[$paramName]['type'] = 'array';
-                    $itemName = $displayName . '[]';
-                    $item = new Param('[]', type: null, validate: $validateRule->getValidators());
-                    $result[$paramName]['items'] = $this->buildRequestParams(
-                        [$itemName => $item], $result[$paramName]['from'], $depth + 1
-                    )[$itemName];
-                    continue;
-                }
                 $validateRules[$validateRule::ruleName()] = [
                     'msg'=>$validateRule->errorMsg($displayName, $this->config->getValidateMsgMap()),
                     'args'=>$validateRule->getRuleArgs()
                 ];
             }
             $result[$paramName]['validateRules'] = $validateRules;
+
+            if ($param instanceof ObjectParam) {
+                $result[$paramName]['type'] = 'object';
+                if ($param->class !== null && !isset($visitedClasses[$param->class])) {
+                    $nextVisited = $visitedClasses;
+                    $nextVisited[$param->class] = true;
+                    $result[$paramName]['children'] = $this->buildRequestParams(
+                        DtoSchemaCache::getInstance()->getFields($param->class),
+                        $result[$paramName]['from'],
+                        $depth + 1,
+                        $displayName,
+                        $nextVisited
+                    );
+                }
+            } elseif ($param instanceof ListParam) {
+                $result[$paramName]['type'] = 'array';
+                $itemTemplate = $param->getItemTemplate();
+                if ($itemTemplate !== null) {
+                    $itemName = $displayName . '[]';
+                    $result[$paramName]['items'] = $this->buildRequestParams(
+                        [$itemName => $itemTemplate],
+                        $result[$paramName]['from'],
+                        $depth + 1,
+                        '',
+                        $visitedClasses
+                    )[$itemName];
+                }
+            }
         }
         return $result;
     }
@@ -311,7 +323,20 @@ class Document
             'description'=>$api->description ? $api->description->toString() : null,
             'descriptionHtml'=>$this->renderDescription($api->description),
         ];
-        $info['requestParams'] = $this->buildRequestParams($api->requestParam);
+        if ($api->requestParam instanceof ObjectParam) {
+            $sources = array_map(static fn(ParamFrom $source): string => $source->name, $api->requestParam->from);
+            $info['requestParams'] = $this->buildRequestParams(
+                DtoSchemaCache::getInstance()->getFields($api->requestParam->class),
+                $sources,
+                0,
+                '',
+                [$api->requestParam->class => true]
+            );
+        } elseif ($api->requestParam instanceof ListParam) {
+            $info['requestParams'] = $this->buildRequestParams(['[]' => $api->requestParam]);
+        } else {
+            $info['requestParams'] = $this->buildRequestParams($api->requestParam);
+        }
         $info['responseParams'] = $this->buildResponseParams($api->responseParam);
         foreach ($api->requestExamples as $example) {
             $info['requestExamples'][] = $this->formatExample($example->toString());

@@ -3,6 +3,7 @@
 namespace EasySwoole\HttpAnnotation\Tests\Validator;
 
 use EasySwoole\Http\Request;
+use EasySwoole\HttpAnnotation\Attributes\ObjectParam;
 use EasySwoole\HttpAnnotation\Attributes\Param;
 use EasySwoole\HttpAnnotation\Exception\Annotation;
 use EasySwoole\HttpAnnotation\Exception\ParamValidateFail;
@@ -11,7 +12,6 @@ use EasySwoole\HttpAnnotation\Validator\Bean\ValidateRequest;
 use EasySwoole\HttpAnnotation\Validator\DateDiffWithColumn;
 use EasySwoole\HttpAnnotation\Validator\MsgMap\ChineseMap;
 use EasySwoole\HttpAnnotation\Validator\MsgMap\DefaultMap;
-use EasySwoole\HttpAnnotation\Validator\ObjectShape;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
@@ -53,12 +53,9 @@ class DateDiffWithColumnTest extends TestCase
         ];
     }
 
-    public function testWorksInsideObjectShapeAndRendersMessages(): void
+    public function testWorksInsideObjectParamAndRendersMessages(): void
     {
-        $definition = new Param('range', type: null, validate: [new ObjectShape([
-            new Param('start_time', type: null),
-            new Param('end_time', type: null, validate: [new DateDiffWithColumn('start_time', 3600)]),
-        ])]);
+        $definition = new ObjectParam('range', class: DateRangeDto::class);
 
         $request = new Request();
         $request->withQueryParams(['range' => ['start_time' => '2026-01-01 00:00:00', 'end_time' => '2026-01-01 01:00:00']]);
@@ -102,4 +99,13 @@ class DateDiffWithColumnTest extends TestCase
         $this->expectExceptionMessage('not define');
         AbstractValidator::validateParam(new ValidateRequest($param));
     }
+}
+
+class DateRangeDto
+{
+    #[Param(type: null)]
+    public mixed $start_time = null;
+
+    #[Param(type: null, validate: [new DateDiffWithColumn('start_time', 3600)])]
+    public mixed $end_time = null;
 }

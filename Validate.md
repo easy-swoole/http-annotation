@@ -30,20 +30,22 @@ public function login(array $data): void {}
 
 所有规则的最后一个构造参数均为 `?string $errorMsg = null`，以下列出完整签名和示例。错误模板支持 `{#validateParam}` 以及规则参数占位符，例如 `{#min}`、`{#maxLen}`。占位符取决于规则属性名；DateFormat 使用 `{#format}`。未设置自定义消息时，基类统一通过 `MsgMap\DefaultMap` 获取模板；未知规则使用默认兜底消息。各验证器构造函数只接收自定义消息，不再内置默认文案。Decimal、Money 默认消息包含精度及模式说明；IsFile 包含大小和扩展名限制；严格比较规则包含 strict 配置。Func 默认消息不追加回调名称，需要时可传入自定义模板。
 
-## 嵌套对象与列表
+## 嵌套对象与列表（ObjectParam / ListParam & IsObject / IsList）
 
 ```php
-ObjectShape(array $params, ?string $errorMsg = null)
-Each(array $validate, ?string $errorMsg = null)
+IsObject(?string $errorMsg = null)
+IsList(?string $errorMsg = null)
 ```
 
-`ObjectShape` 的 `params` 接收 `Param` 定义；`Each` 的 `validate` 接收验证器列表，可以包含 `ObjectShape` 或另一个 `Each`。同一参数不能同时定义 `ObjectShape` 和 `Each`。对象字段名必须非空且唯一，内部字段禁止设置 `ignoreAction`。
+`IsObject` 校验值为关联数组（兼容空对象 `[]`）；`IsList` 校验值为连续列表（`array_is_list`）。
 
-内部 `Param` 从当前对象取值，忽略 HTTP `from`；每个元素克隆规则，类型转换结果回填到最终参数中。未知字段保留；缺省字段默认使用 `value`，设置 `ignorePassArgWhenNotSet` 时省略。跨字段规则只访问当前对象的兄弟字段。
+结构化的嵌套对象和列表使用继承自 `Param` 的 `ObjectParam` 与 `ListParam` 定义：
 
-两种组合规则允许空结构，需要非空时搭配 `NotEmpty`。`Each` 仅接受连续列表；`ObjectShape` 接受关联数组，兼容作为空对象的 `[]`。由于 JSON 关联数组解码，无法区分空对象与空列表。最多嵌套 32 层；结构类型错误或子字段值错误走 `ParamValidateFail`，错误路径如 `boxes[0].id`。引用未定义的兄弟字段、嵌套超限等仍属于配置错误。
+- `ObjectParam(name: ..., from: ..., class: AddressDto::class, validate: [...], asArray: false)`：校验对象结构及 DTO 属性，默认实例化为 DTO 对象。
+- `ListParam(name: ..., from: ..., itemClass: BoxDto::class, validate: [...], asArray: false)`：校验对象列表 `list<Bean>`；标量列表使用 `itemType` + `itemValidate`，多维列表使用 `itemList`，三者互斥。
+- 来源为 `ParamFrom::XML` 时，`ListParam` 会自动将 SimpleXML 退化的单元素归一化为单元素列表；最多嵌套 32 层，错误路径如 `boxes[0].id`。
 
-完整注解及自动文档展示方式见 [README 嵌套请求参数](README.md#嵌套请求参数)。
+完整 DTO 注解及自动文档展示方式见 [README 嵌套请求参数](README.md#嵌套请求参数dto--objectparam--listparam)。
 
 ## 倍数校验
 
@@ -323,7 +325,7 @@ $requestParam = [
 
 该组合允许两个字段都未传或仅传开始时间；只传结束时间时开始时间的校验失败；两个字段都有值时检查格式及差值。空字符串不视为合法日期。默认值均为 null；如需在未传时省略 action 数组字段，可另加 `ignorePassArgWhenNotSet: true`。`RequiredWith` 条件不成立时仅自身通过，不会跳过后续日期规则，因此不要简单将它与日期规则拼接后当作“可选范围”。
 
-支持 `ObjectShape` 内部的兄弟字段比较，错误路径仍保留完整层级。错误模板可使用 `{#compare}`、`{#maxSeconds}` 和 `{#validateParam}`。
+支持 `ObjectParam` 对应的 DTO 内部兄弟字段比较，错误路径仍保留完整层级。错误模板可使用 `{#compare}`、`{#maxSeconds}` 和 `{#validateParam}`。
 
 ### Decimal
 

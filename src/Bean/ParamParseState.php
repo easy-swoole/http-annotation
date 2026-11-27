@@ -20,14 +20,76 @@ final class ParamParseState
 
     public mixed $parsedValue = null;
 
+    public ?ParamFrom $hitSource = null;
+
     // Param 仅在本方法完整执行成功后缓存当前状态，校验器仍由控制器调用。
     public function parse(Param $param, ServerRequestInterface $request): void
     {
         $this->hasSet = false;
         $this->parsedValue = $param->value;
+        $this->hitSource = null;
 
         $this->readSources($param, $request);
         $this->convertType($param);
+    }
+
+    /**
+     * 读取整个请求容器作为根参数值（用于 Api::requestParam 直接为 ObjectParam / ListParam）。
+     * @internal
+     */
+    public function parseRoot(Param $param, ServerRequestInterface $request): void
+    {
+        $this->hasSet = false;
+        $this->parsedValue = $param->value;
+        $this->hitSource = null;
+
+        foreach ($param->from as $source) {
+            switch ($source) {
+                case ParamFrom::JSON:
+                    $body = $request->getBody()->__toString();
+                    if (trim($body) !== '') {
+                        $this->hasSet = true;
+                        $decoded = json_decode($body, true);
+                        $this->parsedValue = json_last_error() === JSON_ERROR_NONE ? $decoded : $body;
+                    }
+                    break;
+
+                case ParamFrom::XML:
+                    $body = $request->getBody()->__toString();
+                    if (trim($body) !== '') {
+                        $this->hasSet = true;
+                        $this->parsedValue = ArgContext::getInstance()->getXml($request);
+                    }
+                    break;
+
+                case ParamFrom::GET:
+                case ParamFrom::POST:
+                case ParamFrom::COOKIE:
+                    $data = match ($source) {
+                        ParamFrom::GET => $request->getQueryParams(),
+                        ParamFrom::POST => $request->getParsedBody(),
+                        ParamFrom::COOKIE => $request->getCookieParams(),
+                    };
+                    if (is_array($data) && $data !== []) {
+                        $this->hasSet = true;
+                        $this->parsedValue = $data;
+                    } elseif ($this->parsedValue === null && $param->type === ParamType::OBJECT && !isset($param->validate['Optional'])) {
+                        // GET/POST 无查询参数且未声明 Optional 时，按空对象交给 DTO 子字段校验与默认值处理。
+                        $this->parsedValue = [];
+                    }
+                    break;
+
+                case ParamFrom::RAW_POST:
+                    $this->hasSet = true;
+                    $this->parsedValue = $request->getBody()->__toString();
+                    break;
+            }
+
+            if ($this->hasSet) {
+                $this->hitSource = $source;
+                break;
+            }
+        }
     }
 
     private function readSources(Param $param, ServerRequestInterface $request): void
@@ -83,16 +145,18 @@ final class ParamParseState
 
             // 只读取第一个命中的来源，不提前读取后续请求体或依赖对象。
             if ($this->hasSet) {
+                $this->hitSource = $source;
                 break;
             }
         }
     }
 
     /** @internal 嵌套字段沿用单层参数的默认值、是否传入和类型转换语义。 */
-    public function parseValue(Param $param, mixed $value, bool $hasSet): void
+    public function parseValue(Param $param, mixed $value, bool $hasSet, ?ParamFrom $hitSource = null): void
     {
         $this->hasSet = $hasSet;
         $this->parsedValue = $hasSet ? $value : $param->value;
+        $this->hitSource = $hitSource;
         $this->convertType($param);
     }
 
@@ -112,7 +176,10 @@ final class ParamParseState
         if ($this->hasSet && $param->type !== null) {
             switch ($param->type) {
                 case ParamType::STRING: {
-                    if (is_scalar($this->parsedValue)
+                    if ($this->hitSource === ParamFrom::XML && $this->parsedValue === []) {
+                        // SimpleXML 解码空标签 <tag/> 为空数组 []，字符串字段按空字符串处理。
+                        $this->parsedValue = '';
+                    } elseif (is_scalar($this->parsedValue)
                         && (!is_float($this->parsedValue) || is_finite($this->parsedValue))) {
                         $this->parsedValue = (string)$this->parsedValue;
                     }
@@ -155,8 +222,10 @@ final class ParamParseState
                     }
                     break;
                 }
+                case ParamType::ARRAY:
+                case ParamType::OBJECT:
                 case ParamType::FILE: {
-                    // 文件对象保持原样。
+                    // 数组、对象和文件对象保持原样，不强转非法标量输入。
                     break;
                 }
             }

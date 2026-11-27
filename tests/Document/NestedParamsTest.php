@@ -4,19 +4,19 @@ namespace EasySwoole\HttpAnnotation\Tests\Document;
 
 use EasySwoole\HttpAnnotation\Attributes\Api;
 use EasySwoole\HttpAnnotation\Attributes\ApiGroup;
+use EasySwoole\HttpAnnotation\Attributes\ListParam;
+use EasySwoole\HttpAnnotation\Attributes\ObjectParam;
 use EasySwoole\HttpAnnotation\Attributes\Param;
 use EasySwoole\HttpAnnotation\Bean\ClassAttribute;
 use EasySwoole\HttpAnnotation\Document\Document;
-use EasySwoole\HttpAnnotation\Enum\ContentType;
 use EasySwoole\HttpAnnotation\Enum\HttpMethod;
 use EasySwoole\HttpAnnotation\Enum\ParamFrom;
 use EasySwoole\HttpAnnotation\Enum\ParamType;
-use EasySwoole\HttpAnnotation\Validator\Each;
 use EasySwoole\HttpAnnotation\Validator\Integer;
 use EasySwoole\HttpAnnotation\Validator\Min;
-use EasySwoole\HttpAnnotation\Validator\ObjectShape;
-use EasySwoole\HttpAnnotation\Validator\Required;
 use EasySwoole\HttpAnnotation\Validator\MsgMap\ChineseMap;
+use EasySwoole\HttpAnnotation\Validator\Optional;
+use EasySwoole\HttpAnnotation\Validator\Required;
 use PHPUnit\Framework\TestCase;
 
 class NestedParamsTest extends TestCase
@@ -27,11 +27,8 @@ class NestedParamsTest extends TestCase
             public function scanAllApiGroup(): array
             {
                 $info = new ClassAttribute();
-                $api = new Api(allowMethod: HttpMethod::POST, acceptContentType: ContentType::JSON, requestParam: [
-                    new Param('boxes', from: [ParamFrom::JSON], type: null, validate: [new Each([new ObjectShape([
-                        new Param('id', type: ParamType::INT, deprecated: true, description: '箱号', value: 0, validate: [new Required()]),
-                        new Param('detail', type: null, validate: [new ObjectShape([new Param('name')])]),
-                    ])])]),
+                $api = new Api(allowMethod: HttpMethod::POST, requestParam: [
+                    new ListParam('boxes', from: [ParamFrom::JSON], itemClass: DocBoxDto::class),
                     new Param('flat', from: [ParamFrom::JSON]),
                 ]);
                 $api->relateClass = __NAMESPACE__ . '\\Nested';
@@ -51,32 +48,24 @@ class NestedParamsTest extends TestCase
         self::assertTrue($id['deprecated']);
         self::assertSame('箱号', $id['description']);
         self::assertSame('INT', $id['type']);
-        self::assertStringContainsString('必须传入', $id['validateRules']['Required']['msg']);
+        self::assertSame('boxes[].id 必须传入', $id['validateRules']['Required']['msg']);
         self::assertSame([], $params['boxes']['validateRules']);
         self::assertArrayHasKey('name', $params['boxes']['items']['children']['detail']['children']);
         self::assertStringContainsString('箱号', $document->scan2html());
         self::assertArrayNotHasKey('children', $params['flat']);
     }
 
-    public function testNestedValidationMessagesUseFullParameterPath(): void
+    public function testNestedValidationMessagesAndCyclicDtoProtection(): void
     {
         $document = new class(__FILE__, __NAMESPACE__) extends Document {
             public function scanAllApiGroup(): array
             {
                 $info = new ClassAttribute();
-                $api = new Api(allowMethod: HttpMethod::POST, acceptContentType: ContentType::JSON, requestParam: [
-                    new Param('ids', from: [ParamFrom::JSON], type: null, validate: [
-                        new Each([new Integer(), new Min(1)]),
-                    ]),
-                    new Param('matrix', from: [ParamFrom::JSON], type: null, validate: [
-                        new Each([new Each([new Integer()])]),
-                    ]),
-                    new Param('boxes', from: [ParamFrom::JSON], type: null, validate: [
-                        new Each([new ObjectShape([
-                            new Param('id', type: ParamType::INT, validate: [new Required()]),
-                            new Param('tags', type: null, validate: [new Each([new Integer()])]),
-                        ])]),
-                    ]),
+                $api = new Api(allowMethod: HttpMethod::POST, requestParam: [
+                    new ListParam('ids', from: [ParamFrom::JSON], itemType: ParamType::INT, itemValidate: [new Integer(), new Min(1)]),
+                    new ListParam('matrix', from: [ParamFrom::JSON], itemList: new ListParam(itemType: ParamType::INT, itemValidate: [new Integer()])),
+                    new ListParam('boxes', from: [ParamFrom::JSON], itemClass: DocTaggedBoxDto::class),
+                    new ObjectParam('menu', from: [ParamFrom::JSON], class: DocCyclicMenuDto::class),
                 ]);
                 $api->relateClass = __NAMESPACE__ . '\\Nested';
                 $api->apiName = 'create';
@@ -92,5 +81,74 @@ class NestedParamsTest extends TestCase
         self::assertSame('matrix[][] 必须为整数', $params['matrix']['items']['items']['validateRules']['Integer']['msg']);
         self::assertSame('boxes[].id 必须传入', $params['boxes']['items']['children']['id']['validateRules']['Required']['msg']);
         self::assertSame('boxes[].tags[] 必须为整数', $params['boxes']['items']['children']['tags']['items']['validateRules']['Integer']['msg']);
+        // 自引用 DTO 只展开一层，防止文档生成死循环
+        self::assertArrayHasKey('children', $params['menu']['children']);
+        self::assertArrayNotHasKey('children', $params['menu']['children']['children']['items']);
     }
+
+    public function testDocumentExpandsRootObjectParamAndRootListParam(): void
+    {
+        $document = new class(__FILE__, __NAMESPACE__) extends Document {
+            public function scanAllApiGroup(): array
+            {
+                $info = new ClassAttribute();
+                $rootObj = new Api(allowMethod: HttpMethod::POST, requestParam: new ObjectParam(from: ParamFrom::JSON, class: DocBoxDto::class));
+                $rootObj->relateClass = __NAMESPACE__ . '\\RootDoc';
+                $rootObj->apiName = 'create';
+                $info->apis['create'] = $rootObj;
+
+                $rootList = new Api(allowMethod: HttpMethod::POST, requestParam: new ListParam(from: ParamFrom::JSON, itemClass: DocBoxDto::class));
+                $rootList->relateClass = __NAMESPACE__ . '\\RootDoc';
+                $rootList->apiName = 'batch';
+                $info->apis['batch'] = $rootList;
+
+                return ['RootDoc' => ['apiGroup' => new ApiGroup('RootDoc'), 'classAttribute' => $info]];
+            }
+        };
+        $document->getConfig()->setValidateMsgMap(ChineseMap::class);
+        $apis = $document->scan2ArrayMap()['RootDoc']['apiList'];
+
+        self::assertSame('JSON', $apis['create']['acceptContentType']);
+        self::assertSame(['id', 'detail'], array_keys($apis['create']['requestParams']));
+        self::assertSame(['JSON'], $apis['create']['requestParams']['id']['from']);
+        self::assertSame('id 必须传入', $apis['create']['requestParams']['id']['validateRules']['Required']['msg']);
+
+        self::assertSame('JSON', $apis['batch']['acceptContentType']);
+        self::assertSame('array', $apis['batch']['requestParams']['[]']['type']);
+        self::assertSame('object', $apis['batch']['requestParams']['[]']['items']['type']);
+        self::assertArrayHasKey('id', $apis['batch']['requestParams']['[]']['items']['children']);
+    }
+}
+
+class DocDetailDto
+{
+    #[Param]
+    public string $name;
+}
+
+class DocBoxDto
+{
+    #[Param(deprecated: true, description: '箱号', validate: [new Required()])]
+    public int $id = 0;
+
+    #[ObjectParam]
+    public DocDetailDto $detail;
+}
+
+class DocTaggedBoxDto
+{
+    #[Param(validate: [new Required()])]
+    public int $id;
+
+    #[ListParam(itemType: ParamType::INT, itemValidate: [new Integer()])]
+    public array $tags = [];
+}
+
+class DocCyclicMenuDto
+{
+    #[Param(validate: [new Required()])]
+    public string $title;
+
+    #[ListParam(itemClass: DocCyclicMenuDto::class, validate: [new Optional()])]
+    public array $children = [];
 }

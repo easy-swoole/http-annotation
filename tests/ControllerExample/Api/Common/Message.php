@@ -39,8 +39,7 @@ class Message extends Base
                 name: 'msgId',
                 from: ParamFrom::JSON
             )
-        ],
-        acceptContentType: ContentType::JSON
+        ]
     )]
     function detail()
     {

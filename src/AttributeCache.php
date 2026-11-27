@@ -168,6 +168,9 @@ class AttributeCache
             try {
                 /** @var Param $instance */
                 $instance = $param->newInstance();
+                if (trim($instance->name) === '') {
+                    throw new Annotation('onRequest param name must not be empty');
+                }
                 if (isset($classInfo->onRequest->onRequestParams[$instance->name])) {
                     throw new Annotation("onRequest param {$instance->name} define duplicate");
                 }
@@ -209,7 +212,7 @@ class AttributeCache
             }
             foreach ($classInfo->onRequest->onRequestParams as $param) {
                 if (in_array($actionName, $param->ignoreAction, true)
-                    || isset($api->requestParam[$param->name])) {
+                    || (is_array($api->requestParam) && isset($api->requestParam[$param->name]))) {
                     continue;
                 }
                 if (!in_array(ParamFrom::GET, $param->from, true)) {

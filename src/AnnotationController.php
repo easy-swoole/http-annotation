@@ -7,6 +7,8 @@ use EasySwoole\Component\Di;
 use EasySwoole\Http\AbstractInterface\Controller;
 use EasySwoole\Http\ReflectionCache;
 use EasySwoole\HttpAnnotation\Attributes\Api;
+use EasySwoole\HttpAnnotation\Attributes\ListParam;
+use EasySwoole\HttpAnnotation\Attributes\ObjectParam;
 use EasySwoole\HttpAnnotation\Attributes\Param;
 use EasySwoole\HttpAnnotation\Attributes\PreCall;
 use EasySwoole\HttpAnnotation\Bean\PropertyAttribute;
@@ -37,13 +39,33 @@ abstract class AnnotationController extends Controller
                 $this->checkRequestMethod($apiTag);
             }
 
-            $actionParams = $apiTag ? $apiTag->requestParam : [];
             $publicParams = $attributeInfo->onRequest->onRequestParams;
-            // action 同名定义优先；公共定义只用于确定校验顺序和传递位置。
-            $finalParams = $this->parseParameters($actionParams + $publicParams);
-            $this->validateParameters($publicParams, $actionParams, $finalParams);
-            $onRequestArg = $this->buildPublicArguments($publicParams, $finalParams);
-            $actionArg = $apiTag ? $this->buildActionArguments($actionParams, $finalParams) : [];
+            $isRootParam = $apiTag !== null
+                && ($apiTag->requestParam instanceof ObjectParam || $apiTag->requestParam instanceof ListParam);
+
+            if ($isRootParam) {
+                $finalPublicParams = $this->parseParameters($publicParams);
+                $this->validateParameters($publicParams, [], $finalPublicParams);
+                $rootParam = clone $apiTag->requestParam;
+                $rootParam->parseRootValue($this->request());
+                $rootRequest = new ValidateRequest(
+                    $rootParam,
+                    $this->request(),
+                    $finalPublicParams,
+                    static::class,
+                    $this->getActionName()
+                );
+                AbstractValidator::validateParam($rootRequest, $this->__getValidateRuleMapClass());
+                $onRequestArg = $this->buildPublicArguments($publicParams, $finalPublicParams);
+                $actionArg = $this->buildRootActionArguments($rootParam, $finalPublicParams);
+            } else {
+                $actionParams = $apiTag ? $apiTag->requestParam : [];
+                // action 同名定义优先；公共定义只用于确定校验顺序和传递位置。
+                $finalParams = $this->parseParameters($actionParams + $publicParams);
+                $this->validateParameters($publicParams, $actionParams, $finalParams);
+                $onRequestArg = $this->buildPublicArguments($publicParams, $finalParams);
+                $actionArg = $apiTag ? $this->buildActionArguments($actionParams, $finalParams) : [];
+            }
 
             $preCalls = $attributeInfo->methodPreCall[$this->getActionName()] ?? [];
             if (!$this->runPreCalls($preCalls, [$this->request(), $this->response()])) {
@@ -119,6 +141,44 @@ abstract class AnnotationController extends Controller
             if (isset($finalParams[$name])) {
                 $args[$name] = $finalParams[$name]->parsedValue();
             }
+        }
+        return $args;
+    }
+
+    private function buildRootActionArguments(ObjectParam|ListParam $rootParam, array $finalPublicParams): array
+    {
+        $methodRef = ReflectionCache::getInstance()->allowMethodReflection(static::class, $this->getActionName());
+        $parameters = $methodRef->getParameters();
+        if (empty($parameters)) {
+            return [];
+        }
+
+        $args = [];
+        $rootBound = false;
+        foreach ($parameters as $parameter) {
+            $name = $parameter->name;
+            $type = $parameter->getType();
+            $matchesDtoType = $rootParam instanceof ObjectParam
+                && $type instanceof ReflectionNamedType
+                && !$type->isBuiltin()
+                && $rootParam->class !== null
+                && is_a($rootParam->class, $type->getName(), true);
+
+            if ($matchesDtoType && !$rootBound) {
+                $args[$name] = $rootParam->parsedValue();
+                $rootBound = true;
+                continue;
+            }
+            if (array_key_exists($name, $finalPublicParams)) {
+                $args[$name] = $finalPublicParams[$name]->parsedValue();
+                continue;
+            }
+            if (!$rootBound) {
+                $args[$name] = $rootParam->parsedValue();
+                $rootBound = true;
+                continue;
+            }
+            throw new ParamError("method {$this->getActionName()}() require arg: {$name} , but not define in any controller annotation");
         }
         return $args;
     }

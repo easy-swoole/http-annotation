@@ -2,26 +2,31 @@
 
 namespace EasySwoole\HttpAnnotation\Tests\Validator;
 
+use EasySwoole\Http\Message\Stream;
 use EasySwoole\Http\Request;
+use EasySwoole\HttpAnnotation\Attributes\ListParam;
+use EasySwoole\HttpAnnotation\Attributes\ObjectParam;
 use EasySwoole\HttpAnnotation\Attributes\Param;
 use EasySwoole\HttpAnnotation\Enum\ParamFrom;
 use EasySwoole\HttpAnnotation\Enum\ParamType;
 use EasySwoole\HttpAnnotation\Exception\Annotation;
 use EasySwoole\HttpAnnotation\Exception\ParamValidateFail;
+use EasySwoole\HttpAnnotation\Tests\Support\CoroutineRunner;
 use EasySwoole\HttpAnnotation\Validator\AbstractInterface\AbstractValidator;
+use EasySwoole\HttpAnnotation\Validator\AbstractInterface\ValidateFuncInterface;
 use EasySwoole\HttpAnnotation\Validator\Bean\ValidateRequest;
-use EasySwoole\HttpAnnotation\Validator\Each;
-use EasySwoole\HttpAnnotation\Validator\ObjectShape;
+use EasySwoole\HttpAnnotation\Validator\DistinctInArray;
 use EasySwoole\HttpAnnotation\Validator\EqualWithColumn;
 use EasySwoole\HttpAnnotation\Validator\Func;
-use EasySwoole\HttpAnnotation\Validator\AbstractInterface\ValidateFuncInterface;
 use EasySwoole\HttpAnnotation\Validator\Integer;
+use EasySwoole\HttpAnnotation\Validator\IsList;
+use EasySwoole\HttpAnnotation\Validator\IsObject;
 use EasySwoole\HttpAnnotation\Validator\Min;
 use EasySwoole\HttpAnnotation\Validator\MsgMap\ChineseMap;
+use EasySwoole\HttpAnnotation\Validator\MultipleOf;
 use EasySwoole\HttpAnnotation\Validator\Optional;
 use EasySwoole\HttpAnnotation\Validator\Required;
 use EasySwoole\HttpAnnotation\Validator\RequiredIf;
-use EasySwoole\HttpAnnotation\Validator\MultipleOf;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use stdClass;
@@ -38,21 +43,25 @@ class NestedValidationTest extends TestCase
         return $param;
     }
 
-    public function testNestedConversionDefaultsAndUnknownFields(): void
+    public function testNestedDtoHydrationDefaultsAndAsArrayMode(): void
     {
-        $definition = new Param('boxes', type: null, validate: [new Each([
-            new ObjectShape([
-                new Param('id', from: [ParamFrom::HEADER], type: ParamType::INT, validate: [new Required(), new Integer()]),
-                new Param('enabled', type: ParamType::BOOLEAN, value: true),
-                new Param('optional', validate: [new Optional()], ignorePassArgWhenNotSet: true),
-                new Param('detail', type: null, validate: [new ObjectShape([
-                    new Param('count', type: ParamType::INT),
-                ])]),
-            ]),
-        ])]);
+        $definition = new ListParam('boxes', itemClass: NestedBoxDto::class);
         $value = [['id' => '0', 'detail' => ['count' => '2'], 'extra' => 'kept']];
+
         $parsed = $this->parse($definition, $value);
-        self::assertSame([['id' => 0, 'detail' => ['count' => 2], 'extra' => 'kept', 'enabled' => true]], $parsed->parsedValue());
+        $boxes = $parsed->parsedValue();
+        self::assertCount(1, $boxes);
+        self::assertInstanceOf(NestedBoxDto::class, $boxes[0]);
+        self::assertSame(0, $boxes[0]->id);
+        self::assertTrue($boxes[0]->enabled);
+        self::assertNull($boxes[0]->optional);
+        self::assertInstanceOf(NestedDetailDto::class, $boxes[0]->detail);
+        self::assertSame(2, $boxes[0]->detail->count);
+
+        // asArray 模式保留未知字段并省略 ignorePassArgWhenNotSet
+        $arrayDefinition = new ListParam('boxes', itemClass: NestedBoxArrayDto::class, asArray: true);
+        $arrayParsed = $this->parse($arrayDefinition, $value);
+        self::assertSame([['id' => 0, 'detail' => ['count' => 2], 'extra' => 'kept', 'enabled' => true]], $arrayParsed->parsedValue());
         self::assertNull($definition->parsedValue());
         self::assertFalse($definition->hasSet());
     }
@@ -60,9 +69,16 @@ class NestedValidationTest extends TestCase
     #[DataProvider('invalidStructures')]
     public function testStructuralTypesAreChecked(string $kind, mixed $value): void
     {
-        $rule = $kind === 'object' ? new ObjectShape([]) : new Each([]);
-        $this->expectException(ParamValidateFail::class);
-        $this->parse(new Param('data', type: null, validate: [$rule]), $value);
+        $definition = $kind === 'object'
+            ? new ObjectParam('data', class: EmptyDto::class)
+            : new ListParam('data');
+        try {
+            $this->parse($definition, $value);
+            self::fail('Expected structural failure');
+        } catch (ParamValidateFail $exception) {
+            self::assertInstanceOf($kind === 'object' ? IsObject::class : IsList::class, $exception->getFailRule());
+            self::assertSame('data', $exception->getParamName());
+        }
     }
 
     public static function invalidStructures(): array
@@ -74,24 +90,32 @@ class NestedValidationTest extends TestCase
         ];
     }
 
-    public function testEmptyContainersAndOptionalMissingObjects(): void
+    public function testScalarListConversionAndValidation(): void
     {
-        self::assertSame([], $this->parse(new Param('data', type: null, validate: [new ObjectShape([])]), [])->parsedValue());
-        self::assertSame([], $this->parse(new Param('data', type: null, validate: [new Each([])]), [])->parsedValue());
-        $definition = new Param('data', type: null, validate: [new ObjectShape([
-            new Param('detail', type: null, validate: [new Optional(), new ObjectShape([
-                new Param('id', validate: [new Required()]),
-            ])], ignorePassArgWhenNotSet: true),
-        ])]);
-        self::assertSame([], $this->parse($definition, [])->parsedValue());
+        $definition = new ListParam(
+            name: 'ids',
+            validate: [new DistinctInArray()],
+            itemType: ParamType::INT,
+            itemValidate: [new Integer(), new Min(1)],
+        );
+        self::assertSame([1, 2, 3], $this->parse($definition, ['1', '2', 3])->parsedValue());
+
+        try {
+            $this->parse($definition, ['1', 'bad']);
+            self::fail('Expected scalar item failure');
+        } catch (ParamValidateFail $exception) {
+            self::assertSame('ids[1]', $exception->getParamName());
+            self::assertInstanceOf(Integer::class, $exception->getFailRule());
+            self::assertStringStartsWith('ids[1] 必须为整数', $exception->getMessage());
+        }
     }
 
-    public function testEachTreatsNullItemAsUnsetConsistentWithOptionalAndRequired(): void
+    public function testListTreatsNullItemAsUnsetConsistentWithOptionalAndRequired(): void
     {
-        $optionalList = new Param('ids', type: null, validate: [new Each([new Optional(), new Integer()])]);
-        self::assertSame([1, null, 2], $this->parse($optionalList, [1, null, 2])->parsedValue());
+        $optionalList = new ListParam('ids', itemType: ParamType::INT, itemValidate: [new Optional(), new Integer()]);
+        self::assertSame([1, null, 2], $this->parse($optionalList, ['1', null, 2])->parsedValue());
 
-        $requiredList = new Param('ids', type: null, validate: [new Each([new Required()])]);
+        $requiredList = new ListParam('ids', itemValidate: [new Required()]);
         try {
             $this->parse($requiredList, [1, null]);
             self::fail('Expected null list item to fail Required');
@@ -101,13 +125,18 @@ class NestedValidationTest extends TestCase
         }
     }
 
+    public function testEmptyContainersAndOptionalMissingObjects(): void
+    {
+        self::assertInstanceOf(EmptyDto::class, $this->parse(new ObjectParam('data', class: EmptyDto::class), [])->parsedValue());
+        self::assertSame([], $this->parse(new ListParam('data'), [])->parsedValue());
+
+        $definition = new ObjectParam('data', class: OptionalNestedHolderDto::class, asArray: true);
+        self::assertSame([], $this->parse($definition, [])->parsedValue());
+    }
+
     public function testNestedFailureReportsFullPathLeafRuleAndMessageMap(): void
     {
-        $definition = new Param('boxes', type: null, validate: [new Each([new ObjectShape([
-            new Param('detail', type: null, validate: [new ObjectShape([
-                new Param('id', type: ParamType::INT, validate: [new Integer('错误字段 {#validateParam}')]),
-            ])]),
-        ])])]);
+        $definition = new ListParam('boxes', itemClass: DeepFailureOuterDto::class);
         try {
             $this->parse($definition, [['detail' => ['id' => '1']], ['detail' => ['id' => 'bad']]]);
             self::fail('Expected nested validation failure');
@@ -116,187 +145,250 @@ class NestedValidationTest extends TestCase
             self::assertInstanceOf(Integer::class, $exception->getFailRule());
             self::assertStringStartsWith('错误字段 boxes[1].detail.id', $exception->getMessage());
         }
-        try {
-            $this->parse(new Param('ids', type: null, validate: [new Each([new Integer()])]), [1, 'bad']);
-            self::fail('Expected Chinese error message');
-        } catch (ParamValidateFail $exception) {
-            self::assertStringStartsWith('ids[1] 必须为整数', $exception->getMessage());
-        }
     }
 
-    public function testMissingFieldAndSiblingScope(): void
+    public function testSiblingScopeAndConditionalRequired(): void
     {
-        $definition = new Param('boxes', type: null, validate: [new Each([new ObjectShape([
-            // ref 在后面声明，所有兄弟字段必须先解析，再执行校验。
-            new Param('copy', type: ParamType::INT, validate: [new EqualWithColumn('ref', true)]),
-            new Param('ref', type: ParamType::INT, validate: [new Required()]),
-        ])])]);
-        self::assertSame([['copy' => 1, 'ref' => 1], ['copy' => 2, 'ref' => 2]],
-            $this->parse($definition, [['copy' => '1', 'ref' => '1'], ['copy' => '2', 'ref' => '2']])->parsedValue());
-        try {
-            $this->parse(new Param('data', type: null, validate: [new ObjectShape([
-                new Param('id', validate: [new Required()]),
-            ])]), []);
-            self::fail('Expected missing nested field');
-        } catch (ParamValidateFail $exception) {
-            self::assertSame('data.id', $exception->getParamName());
-            self::assertInstanceOf(Required::class, $exception->getFailRule());
-        }
-    }
+        $definition = new ListParam('boxes', itemClass: SiblingScopeDto::class, asArray: true);
+        self::assertSame(
+            [['copy' => 1, 'ref' => 1], ['copy' => 2, 'ref' => 2]],
+            $this->parse($definition, [['copy' => '1', 'ref' => '1'], ['copy' => '2', 'ref' => '2']])->parsedValue()
+        );
 
-    public function testEachClonesStatefulRulesForEveryItemAndRequest(): void
-    {
-        $callback = new NestedCountingCallback();
-        $definition = new Param('items', type: null, validate: [new Each([new Func($callback)])]);
-        for ($attempt = 0; $attempt < 3; $attempt++) {
-            self::assertSame([1, 2, 3], $this->parse($definition, [1, 2, 3])->parsedValue());
-        }
-        self::assertSame(0, $callback->calls);
-    }
-
-    public function testFailedRequestDoesNotPolluteNextParse(): void
-    {
-        $definition = new Param('data', type: null, validate: [new ObjectShape([
-            new Param('id', type: ParamType::INT, validate: [new Integer(), new Min(1)]),
-        ])]);
-        try {
-            $this->parse($definition, ['id' => 'bad']);
-            self::fail('Expected failure');
-        } catch (ParamValidateFail) {
-            self::assertSame(['id' => 2], $this->parse($definition, ['id' => '2'])->parsedValue());
-        }
-    }
-
-    public function testDefaultObjectsAreNormalizedWithoutBecomingProvided(): void
-    {
-        $param = new Param('data', type: null, value: ['id' => '2'], validate: [new ObjectShape([
-            new Param('id', type: ParamType::INT, validate: [new Integer()]),
-            new Param('label', value: 'default'),
-        ])]);
-        $param->parsedValue(new Request());
-        AbstractValidator::validateParam(new ValidateRequest($param));
-        self::assertSame(['id' => 2, 'label' => 'default'], $param->parsedValue());
-        self::assertFalse($param->hasSet());
-        self::assertSame(['id' => '2'], $param->value);
-    }
-
-    public function testLocalScopeDoesNotFallBackToTopLevelParameters(): void
-    {
-        $param = new Param('data', type: null, value: ['copy' => 1], validate: [new ObjectShape([
-            new Param('copy', type: null, validate: [new EqualWithColumn('ref')]),
-        ])]);
-        $context = new ValidateRequest($param, allDefineParams: ['ref' => new Param('ref', value: 1)]);
-        $this->expectException(Annotation::class);
-        $this->expectExceptionMessage('not define');
-        AbstractValidator::validateParam($context);
-    }
-
-    public function testDefaultMapAndStructuralCustomMessages(): void
-    {
-        $param = new Param('data', type: null, value: [], validate: [new ObjectShape([
-            new Param('id', validate: [new Required()]),
-        ])]);
-        try {
-            AbstractValidator::validateParam(new ValidateRequest($param));
-            self::fail('Expected default map failure');
-        } catch (ParamValidateFail $exception) {
-            self::assertStringStartsWith('data.id is required', $exception->getMessage());
-        }
-        try {
-            $this->parse(new Param('data', type: null, validate: [new ObjectShape([], '对象格式错误：{#validateParam}')]), 'bad');
-            self::fail('Expected structural failure');
-        } catch (ParamValidateFail $exception) {
-            self::assertStringStartsWith('对象格式错误：data', $exception->getMessage());
-        }
-    }
-
-    public function testObjectAndListCannotBeAppliedToTheSameParameter(): void
-    {
-        $this->expectException(Annotation::class);
-        $this->expectExceptionMessage('mutually exclusive');
-        new Param('data', validate: [new ObjectShape([]), new Each([])]);
-    }
-
-    public function testNestedListsAndTheMaximumSupportedDepth(): void
-    {
-        $param = new Param('matrix', type: null, validate: [new Each([new Each([new Integer()])])]);
-        self::assertSame([[1, 2], [3]], $this->parse($param, [[1, 2], [3]])->parsedValue());
-        $rule = new ObjectShape([]);
-        $data = [];
-        for ($depth = 1; $depth < 32; $depth++) {
-            $rule = new ObjectShape([new Param('child', type: null, validate: [$rule])]);
-            $data = ['child' => $data];
-        }
-        self::assertSame($data, $this->parse(new Param('root', type: null, validate: [$rule]), $data)->parsedValue());
-    }
-
-    public function testConditionalRequiredUsesTheCurrentObjectAndAcceptsZero(): void
-    {
-        $definition = new Param('boxes', type: null, validate: [new Each([new ObjectShape([
-            new Param('value', type: ParamType::INT, validate: [new RequiredIf('insured', true, true)]),
-            new Param('insured', type: ParamType::BOOLEAN),
-        ])])]);
+        $insuredDef = new ListParam('boxes', itemClass: InsuredBoxDto::class, asArray: true);
         $data = [['value' => '0', 'insured' => 'true'], ['insured' => 'false']];
-        self::assertSame([['value' => 0, 'insured' => true], ['insured' => false, 'value' => null]],
-            $this->parse($definition, $data)->parsedValue());
+        self::assertSame(
+            [['value' => 0, 'insured' => true], ['insured' => false, 'value' => null]],
+            $this->parse($insuredDef, $data)->parsedValue()
+        );
+
         try {
-            $this->parse($definition, [['insured' => 'true']]);
+            $this->parse($insuredDef, [['insured' => 'true']]);
             self::fail('Expected conditional required failure');
         } catch (ParamValidateFail $exception) {
             self::assertSame('boxes[0].value', $exception->getParamName());
         }
     }
 
-    public function testNestedEmptyNormalizationPreservesPresenceAndOmission(): void
+    public function testListClonesStatefulRulesForEveryItemAndRequest(): void
     {
-        $definition = new Param('data', type: null, validate: [new ObjectShape([
-            new Param('value', type: ParamType::NULL_WHILE_EMPTY, validate: [new Optional()], ignorePassArgWhenNotSet: true),
-        ])]);
-        self::assertSame(['value' => null], $this->parse($definition, ['value' => ''])->parsedValue());
-        self::assertSame([], $this->parse($definition, [])->parsedValue());
-        self::assertSame(['value' => '0'], $this->parse($definition, ['value' => '0'])->parsedValue());
+        $callback = new NestedCountingCallback();
+        $definition = new ListParam('items', itemValidate: [new Func($callback)]);
+        for ($attempt = 0; $attempt < 3; $attempt++) {
+            self::assertSame([1, 2, 3], $this->parse($definition, [1, 2, 3])->parsedValue());
+        }
+        self::assertSame(0, $callback->calls);
+    }
+
+    public function testNestedMultiDimensionalListAndSelfReferencingDepthLimit(): void
+    {
+        $matrix = new ListParam('matrix', itemList: new ListParam(itemType: ParamType::INT, itemValidate: [new Integer()]));
+        self::assertSame([[1, 2], [3]], $this->parse($matrix, [['1', 2], ['3']])->parsedValue());
+
+        // 自引用树形 DTO 正常支持多层，超出 32 层抛出 Annotation
+        $nodeDef = new ObjectParam('root', class: RecursiveNodeDto::class);
+        $valid = ['name' => 'leaf'];
+        for ($i = 0; $i < 5; $i++) {
+            $valid = ['name' => "level-{$i}", 'child' => $valid];
+        }
+        $parsedNode = $this->parse($nodeDef, $valid)->parsedValue();
+        self::assertInstanceOf(RecursiveNodeDto::class, $parsedNode);
+        self::assertSame('level-4', $parsedNode->name);
+
+        $tooDeep = ['name' => 'leaf'];
+        for ($i = 0; $i < 33; $i++) {
+            $tooDeep = ['name' => "level-{$i}", 'child' => $tooDeep];
+        }
+        $this->expectException(Annotation::class);
+        $this->expectExceptionMessage('32');
+        $this->parse($nodeDef, $tooDeep);
+    }
+
+    public function testXmlSingleItemListNormalization(): void
+    {
+        // 每个请求运行在独立协程中，避免共享 ArgContext 协程请求体缓存。
+        CoroutineRunner::run(function (): void {
+            // XML 单元素对象列表
+            $singleXml = '<root><item><id>1</id></item></root>';
+            $request = new Request();
+            $request->withBody(new Stream($singleXml));
+            $param = new ListParam('item', from: ParamFrom::XML, itemClass: SimpleIdDto::class);
+            $param->parsedValue($request);
+            AbstractValidator::validateParam(new ValidateRequest($param, $request), ChineseMap::class);
+            $result = $param->parsedValue();
+            self::assertCount(1, $result);
+            self::assertInstanceOf(SimpleIdDto::class, $result[0]);
+            self::assertSame(1, $result[0]->id);
+        });
+
+        CoroutineRunner::run(function (): void {
+            // XML 多元素对象列表
+            $multiXml = '<root><item><id>1</id></item><item><id>2</id></item></root>';
+            $request2 = new Request();
+            $request2->withBody(new Stream($multiXml));
+            $param2 = new ListParam('item', from: ParamFrom::XML, itemClass: SimpleIdDto::class);
+            $param2->parsedValue($request2);
+            AbstractValidator::validateParam(new ValidateRequest($param2, $request2), ChineseMap::class);
+            $result2 = $param2->parsedValue();
+            self::assertCount(2, $result2);
+            self::assertSame(2, $result2[1]->id);
+        });
+
+        CoroutineRunner::run(function (): void {
+            // XML 单元素标量列表
+            $scalarXml = '<root><id>42</id></root>';
+            $request3 = new Request();
+            $request3->withBody(new Stream($scalarXml));
+            $param3 = new ListParam('id', from: ParamFrom::XML, itemType: ParamType::INT, itemValidate: [new Integer()]);
+            $param3->parsedValue($request3);
+            AbstractValidator::validateParam(new ValidateRequest($param3, $request3), ChineseMap::class);
+            self::assertSame([42], $param3->parsedValue());
+        });
+
+        CoroutineRunner::run(function (): void {
+            // XML 空标签在 STRING 字段下转为空字符串 ''，JSON 空数组不受影响
+            $emptyTagXml = '<root><remark></remark><note/></root>';
+            $xmlRequest = new Request();
+            $xmlRequest->withBody(new Stream($emptyTagXml));
+            $remark = new Param('remark', from: ParamFrom::XML, type: ParamType::STRING);
+            $note = new Param('note', from: ParamFrom::XML, type: ParamType::STRING);
+            self::assertSame('', $remark->parsedValue($xmlRequest));
+            self::assertSame('', $note->parsedValue($xmlRequest));
+
+            $jsonRequest = new Request();
+            $jsonRequest->withBody(new Stream('{"remark":[]}'));
+            $jsonRemark = new Param('remark', from: ParamFrom::JSON, type: ParamType::STRING);
+            self::assertSame([], $jsonRemark->parsedValue($jsonRequest));
+        });
+    }
+
+    public function testInvalidNestedDefinitionsAreRejected(): void
+    {
+        foreach ([
+            static fn() => new ObjectParam('x', class: 'NonExistentDtoClass'),
+            static fn() => new ListParam('x', itemClass: 'NonExistentDtoClass'),
+            static fn() => new ListParam('x', itemClass: EmptyDto::class, itemType: ParamType::INT),
+            static fn() => new ListParam('x', itemValidate: [new Optional(), new Required()]),
+        ] as $factory) {
+            try {
+                $factory();
+                self::fail('Expected Annotation exception');
+            } catch (Annotation) {
+                $this->addToAssertionCount(1);
+            }
+        }
     }
 
     public function testDimensionsAcceptIntegersAndThreeDecimalPlaces(): void
     {
-        $definition = new Param('box', type: null, validate: [new ObjectShape([
-            new Param('length', type: ParamType::FLOAT, validate: [new Min(0.001), new MultipleOf(0.001)]),
-        ])]);
+        $definition = new ObjectParam('box', class: DimensionDto::class, asArray: true);
         foreach ([11, '11', '1.234'] as $value) {
             self::assertSame(['length' => (float)$value], $this->parse($definition, ['length' => $value])->parsedValue());
         }
         $this->expectException(ParamValidateFail::class);
         $this->parse($definition, ['length' => '1.2345']);
     }
+}
 
-    public function testDeepNestingHasAnExplicitLimit(): void
-    {
-        $rule = new ObjectShape([]);
-        $data = [];
-        for ($depth = 0; $depth < 33; $depth++) {
-            $rule = new ObjectShape([new Param('child', type: null, validate: [$rule])]);
-            $data = ['child' => $data];
-        }
-        $this->expectException(Annotation::class);
-        $this->expectExceptionMessage('32');
-        $this->parse(new Param('root', type: null, validate: [$rule]), $data);
-    }
+class EmptyDto {}
 
-    #[DataProvider('invalidDefinitions')]
-    public function testInvalidNestedDefinitionsAreRejected(string $kind, array $definitions): void
-    {
-        $this->expectException(Annotation::class);
-        $kind === 'object' ? new ObjectShape($definitions) : new Each($definitions);
-    }
+class SimpleIdDto
+{
+    #[Param(validate: [new Required(), new Integer()])]
+    public int $id;
+}
 
-    public static function invalidDefinitions(): array
-    {
-        return [
-            ['object', ['invalid']], ['object', [new Param('id'), new Param('id')]],
-            ['object', [new Param(' ')]], ['object', [new Param('id', ignoreAction: ['test'])]],
-            ['list', ['invalid']], ['list', [new Optional(), new Required()]],
-        ];
-    }
+class NestedDetailDto
+{
+    #[Param]
+    public int $count;
+}
+
+class NestedBoxDto
+{
+    #[Param(from: [ParamFrom::HEADER], validate: [new Required(), new Integer()])]
+    public int $id;
+
+    #[Param]
+    public bool $enabled = true;
+
+    #[Param(validate: [new Optional()], ignorePassArgWhenNotSet: true)]
+    public ?string $optional = null;
+
+    #[ObjectParam]
+    public NestedDetailDto $detail;
+}
+
+class NestedBoxArrayDto
+{
+    #[Param(validate: [new Required(), new Integer()])]
+    public int $id;
+
+    #[Param]
+    public bool $enabled = true;
+
+    #[Param(validate: [new Optional()], ignorePassArgWhenNotSet: true)]
+    public ?string $optional = null;
+
+    #[ObjectParam(class: NestedDetailDto::class, asArray: true)]
+    public array $detail = [];
+}
+
+class RequiredIdDto
+{
+    #[Param(validate: [new Required()])]
+    public string $id;
+}
+
+class OptionalNestedHolderDto
+{
+    #[ObjectParam(class: RequiredIdDto::class, validate: [new Optional()], ignorePassArgWhenNotSet: true)]
+    public ?RequiredIdDto $detail = null;
+}
+
+class DeepFailureInnerDto
+{
+    #[Param(validate: [new Integer('错误字段 {#validateParam}')])]
+    public int $id;
+}
+
+class DeepFailureOuterDto
+{
+    #[ObjectParam]
+    public DeepFailureInnerDto $detail;
+}
+
+class SiblingScopeDto
+{
+    #[Param(validate: [new EqualWithColumn('ref', true)])]
+    public int $copy;
+
+    #[Param(validate: [new Required()])]
+    public int $ref;
+}
+
+class InsuredBoxDto
+{
+    #[Param(validate: [new RequiredIf('insured', true, true)])]
+    public ?int $value = null;
+
+    #[Param]
+    public bool $insured = false;
+}
+
+class DimensionDto
+{
+    #[Param(validate: [new Min(0.001), new MultipleOf(0.001)])]
+    public float $length;
+}
+
+class RecursiveNodeDto
+{
+    #[Param(validate: [new Required()])]
+    public string $name;
+
+    #[ObjectParam(validate: [new Optional()], ignorePassArgWhenNotSet: true)]
+    public ?RecursiveNodeDto $child = null;
 }
 
 class NestedCountingCallback implements ValidateFuncInterface

@@ -6,19 +6,21 @@ use EasySwoole\Http\Request;
 use EasySwoole\Http\Response;
 use EasySwoole\HttpAnnotation\AnnotationController;
 use EasySwoole\HttpAnnotation\Attributes\Api;
+use EasySwoole\HttpAnnotation\Attributes\ListParam;
+use EasySwoole\HttpAnnotation\Attributes\ObjectParam;
 use EasySwoole\HttpAnnotation\Attributes\Param;
-use EasySwoole\HttpAnnotation\Enum\ContentType;
 use EasySwoole\HttpAnnotation\Enum\HttpMethod;
 use EasySwoole\HttpAnnotation\Enum\ParamFrom;
 use EasySwoole\HttpAnnotation\Enum\ParamType;
 use EasySwoole\HttpAnnotation\Exception\ParamValidateFail;
 use EasySwoole\HttpAnnotation\Tests\Support\CoroutineRunner;
-use EasySwoole\HttpAnnotation\Validator\Each;
-use EasySwoole\HttpAnnotation\Validator\ObjectShape;
 use EasySwoole\HttpAnnotation\Validator\Integer;
+use EasySwoole\HttpAnnotation\Validator\IsList;
+use EasySwoole\HttpAnnotation\Validator\IsObject;
 use EasySwoole\HttpAnnotation\Validator\Min;
-use EasySwoole\HttpAnnotation\Validator\Required;
 use EasySwoole\HttpAnnotation\Validator\MsgMap\ChineseMap;
+use EasySwoole\HttpAnnotation\Validator\NotEmpty;
+use EasySwoole\HttpAnnotation\Validator\Required;
 use PHPUnit\Framework\TestCase;
 
 class NestedControllerTest extends TestCase
@@ -32,7 +34,10 @@ class NestedControllerTest extends TestCase
                 $request->getBody()->write(json_encode(['boxes' => [['id' => (string)$id]], 'flat' => '3']));
                 $controller = new NestedJsonController($request, new Response(), 'collect');
                 $controller->__hook();
-                self::assertSame(['boxes' => [['id' => $id]], 'flat' => 3], $controller->received);
+                self::assertCount(1, $controller->received['boxes']);
+                self::assertInstanceOf(ControllerBoxDto::class, $controller->received['boxes'][0]);
+                self::assertSame($id, $controller->received['boxes'][0]->id);
+                self::assertSame(3, $controller->received['flat']);
             });
         }
     }
@@ -56,16 +61,160 @@ class NestedControllerTest extends TestCase
             }
         });
     }
+
+    public function testRootObjectParamBindsDtoDirectlyAndWorksWithPublicParams(): void
+    {
+        CoroutineRunner::run(function (): void {
+            $request = new Request();
+            $request->withMethod('POST');
+            $request->withHeader('token', 'abc-123');
+            $request->getBody()->write(json_encode(['boxes' => [['id' => '5']], 'flat' => '9']));
+            $controller = new RootDtoController($request, new Response(), 'createOrder');
+            $controller->__hook();
+
+            self::assertInstanceOf(RootOrderDto::class, $controller->receivedOrder);
+            self::assertSame(9, $controller->receivedOrder->flat);
+            self::assertCount(1, $controller->receivedOrder->boxes);
+            self::assertSame(5, $controller->receivedOrder->boxes[0]->id);
+            self::assertSame('abc-123', $controller->receivedToken);
+        });
+
+        // GET 根 DTO：无查询参数时使用属性默认值
+        $getRequest = new Request();
+        $getRequest->withMethod('GET');
+        $getController = new RootDtoController($getRequest, new Response(), 'listOrders');
+        $getController->__hook();
+        self::assertInstanceOf(RootPageQueryDto::class, $getController->receivedQuery);
+        self::assertSame(1, $getController->receivedQuery->page);
+
+        // 非法 JSON 触发根 IsObject 失败
+        CoroutineRunner::run(function (): void {
+            $request = new Request();
+            $request->withMethod('POST');
+            $request->withHeader('token', 'abc-123');
+            $request->getBody()->write('{invalid');
+            $controller = new RootDtoController($request, new Response(), 'createOrder');
+            try {
+                $controller->__hook();
+                self::fail('Expected root object failure');
+            } catch (ParamValidateFail $exception) {
+                self::assertSame('body', $exception->getParamName());
+                self::assertInstanceOf(IsObject::class, $exception->getFailRule());
+            }
+        });
+    }
+
+    public function testRootListParamSupportsTopLevelJsonArray(): void
+    {
+        CoroutineRunner::run(function (): void {
+            $request = new Request();
+            $request->withMethod('POST');
+            $request->withHeader('token', 'abc-123');
+            $request->getBody()->write(json_encode([['id' => '1'], ['id' => '2']]));
+            $controller = new RootDtoController($request, new Response(), 'batchBoxes');
+            $controller->__hook();
+
+            self::assertCount(2, $controller->receivedBoxes);
+            self::assertInstanceOf(ControllerBoxDto::class, $controller->receivedBoxes[0]);
+            self::assertSame(2, $controller->receivedBoxes[1]->id);
+        });
+
+        // 顶层列表某元素校验失败时，路径为 [1].id
+        CoroutineRunner::run(function (): void {
+            $request = new Request();
+            $request->withMethod('POST');
+            $request->withHeader('token', 'abc-123');
+            $request->getBody()->write(json_encode([['id' => '1'], ['id' => 'bad']]));
+            $controller = new RootDtoController($request, new Response(), 'batchBoxes');
+            try {
+                $controller->__hook();
+                self::fail('Expected root list item failure');
+            } catch (ParamValidateFail $exception) {
+                self::assertSame('[1].id', $exception->getParamName());
+                self::assertInstanceOf(Integer::class, $exception->getFailRule());
+            }
+        });
+
+        // 顶层传非列表对象触发 IsList 失败
+        CoroutineRunner::run(function (): void {
+            $request = new Request();
+            $request->withMethod('POST');
+            $request->withHeader('token', 'abc-123');
+            $request->getBody()->write('{"id":1}');
+            $controller = new RootDtoController($request, new Response(), 'batchBoxes');
+            try {
+                $controller->__hook();
+                self::fail('Expected root list failure');
+            } catch (ParamValidateFail $exception) {
+                self::assertSame('body', $exception->getParamName());
+                self::assertInstanceOf(IsList::class, $exception->getFailRule());
+            }
+        });
+    }
+}
+
+class RootOrderDto
+{
+    #[ListParam(itemClass: ControllerBoxDto::class, validate: [new NotEmpty()])]
+    public array $boxes = [];
+
+    #[Param(validate: [new Integer()])]
+    public int $flat;
+}
+
+class RootPageQueryDto
+{
+    #[Param(validate: [new Integer(), new Min(1)])]
+    public int $page = 1;
+}
+
+class RootDtoController extends AnnotationController
+{
+    public ?RootOrderDto $receivedOrder = null;
+    public ?string $receivedToken = null;
+    public ?array $receivedBoxes = null;
+    public ?RootPageQueryDto $receivedQuery = null;
+
+    #[Param('token', from: [ParamFrom::HEADER], ignoreAction: ['listOrders'])]
+    public function onRequest(?string $action, ?array $data = null): ?bool
+    {
+        return true;
+    }
+
+    #[Api(allowMethod: HttpMethod::POST, requestParam: new ObjectParam(from: ParamFrom::JSON, class: RootOrderDto::class))]
+    public function createOrder(RootOrderDto $order, ?string $token = null): void
+    {
+        $this->receivedOrder = $order;
+        $this->receivedToken = $token;
+    }
+
+    #[Api(allowMethod: HttpMethod::POST, requestParam: new ListParam(from: ParamFrom::JSON, itemClass: ControllerBoxDto::class, validate: [new NotEmpty()]))]
+    public function batchBoxes(array $boxes): void
+    {
+        $this->receivedBoxes = $boxes;
+    }
+
+    #[Api(allowMethod: HttpMethod::GET, requestParam: new ObjectParam(from: ParamFrom::GET, class: RootPageQueryDto::class))]
+    public function listOrders(RootPageQueryDto $query): void
+    {
+        $this->receivedQuery = $query;
+    }
+
+    protected function __getValidateRuleMapClass(): string { return ChineseMap::class; }
+}
+
+class ControllerBoxDto
+{
+    #[Param(validate: [new Required(), new Integer(), new Min(1)])]
+    public int $id;
 }
 
 class NestedJsonController extends AnnotationController
 {
     public ?array $received = null;
 
-    #[Api(allowMethod: HttpMethod::POST, acceptContentType: ContentType::JSON, requestParam: [
-        new Param('boxes', from: [ParamFrom::JSON], type: null, validate: [new Each([new ObjectShape([
-            new Param('id', type: ParamType::INT, validate: [new Required(), new Integer(), new Min(1)]),
-        ])])]),
+    #[Api(allowMethod: HttpMethod::POST, requestParam: [
+        new ListParam('boxes', from: [ParamFrom::JSON], itemClass: ControllerBoxDto::class),
         new Param('flat', from: [ParamFrom::JSON], type: ParamType::INT, validate: [new Integer()]),
     ])]
     public function collect(array $params): void { $this->received = $params; }

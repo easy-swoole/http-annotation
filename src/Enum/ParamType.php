@@ -10,6 +10,8 @@ enum ParamType
     case REAL;
     case FLOAT;
     case BOOLEAN;
+    case ARRAY;
+    case OBJECT;
     case FILE;
     case NULL_WHILE_EMPTY;
 }

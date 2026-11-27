@@ -9,9 +9,10 @@ use EasySwoole\HttpAnnotation\Enum\ParamFrom;
 use EasySwoole\HttpAnnotation\Enum\ParamType;
 use EasySwoole\HttpAnnotation\Exception\Annotation;
 use EasySwoole\HttpAnnotation\Validator\AbstractInterface\AbstractValidator;
+use EasySwoole\HttpAnnotation\Validator\Bean\ValidateRequest;
 use Psr\Http\Message\ServerRequestInterface;
 
-#[Attribute(Attribute::TARGET_METHOD | Attribute::IS_REPEATABLE)]
+#[Attribute(Attribute::TARGET_METHOD | Attribute::TARGET_PROPERTY | Attribute::IS_REPEATABLE)]
 class Param
 {
     // null 表示尚未解析；解析成功后保存本次结果，与公开的默认值 value 分离。
@@ -21,7 +22,7 @@ class Param
      * @throws Annotation
      */
     public function __construct(
-        public string                  $name,
+        public string                  $name = '',
         public ParamFrom|array         $from = ParamFrom::GET,
         public array                   $validate = [],
         public mixed                   $value = null,
@@ -78,9 +79,6 @@ class Param
 
     private function checkRuleConflicts(): void
     {
-        if (isset($this->validate['ObjectShape'], $this->validate['Each'])) {
-            throw new Annotation("param {$this->name}: ObjectShape and Each are mutually exclusive");
-        }
         // 在参数定义阶段拒绝“可选”和“必填/非空”的冲突，避免运行时跳过校验产生歧义。
         // IgnoreValidatorWhenEmpty 同属跳过校验规则，NotEmpty 同属要求非空规则。
         $optionalRules = [];
@@ -122,10 +120,31 @@ class Param
         return $state->parsedValue;
     }
 
+    /**
+     * 读取整个请求容器作为根参数值（仅用于 Api::requestParam 直接为 ObjectParam / ListParam）。
+     * @internal
+     */
+    public function parseRootValue(ServerRequestInterface $request): mixed
+    {
+        if ($this->parseState !== null) {
+            return $this->parseState->parsedValue;
+        }
+        $state = new ParamParseState();
+        $state->parseRoot($this, $request);
+        $this->parseState = $state;
+        return $state->parsedValue;
+    }
+
     // 用于必填判断及 ignorePassArgWhenNotSet，不等同于值是否为空。
     public function hasSet(): bool
     {
         return $this->parseState?->hasSet ?? false;
+    }
+
+    /** @internal 记录实际命中的参数来源（供 ListParam 识别 XML 单元素退化）。 */
+    public function hitSource(): ?ParamFrom
+    {
+        return $this->parseState?->hitSource;
     }
 
     /**
@@ -133,10 +152,10 @@ class Param
      * 仅供嵌套规则使用；参数定义需先 clone，避免回写共享定义。
      * @internal
      */
-    public function parseValue(mixed $value, bool $hasSet = true): void
+    public function parseValue(mixed $value, bool $hasSet = true, ?ParamFrom $hitSource = null): void
     {
         $state = new ParamParseState();
-        $state->parseValue($this, $value, $hasSet);
+        $state->parseValue($this, $value, $hasSet, $hitSource);
         $this->parseState = $state;
     }
 
@@ -145,6 +164,15 @@ class Param
     {
         $this->parseState ??= new ParamParseState();
         $this->parseState->parsedValue = $value;
+    }
+
+    /**
+     * 校验参数自身的结构（如 ObjectParam / ListParam 的子字段与元素）。
+     * 普通标量 Param 无需额外结构校验。
+     * @internal
+     */
+    public function validateStructure(ValidateRequest $validateRequest, string $validateMsgMapClass): void
+    {
     }
 
     public function __clone()

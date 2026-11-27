@@ -50,7 +50,6 @@ class Message extends AnnotationController
 
     #[Api(
         allowMethod: HttpMethod::POST,
-        acceptContentType: ContentType::JSON,
         requestParam: [
             new Param(
                 name: 'msgId',
@@ -69,7 +68,6 @@ class Message extends AnnotationController
 
     #[Api(
         allowMethod: HttpMethod::POST,
-        acceptContentType: ContentType::FORM_DATA,
         requestParam: [
             new Param(
                 name: 'userThumb',
@@ -244,27 +242,25 @@ $routeCollector->addRoute('GET', '/api/messages', function (Request $request, Re
 
 ## 请求方法、Content-Type 与参数来源
 
-`Api::allowMethod` 为单个 `HttpMethod` 枚举，默认 `GET`，不接受方法数组。
+`Api::allowMethod` 为单个 `HttpMethod` 枚举，默认 `GET`，不接受方法数组。`Api::$acceptContentType` 无需在构造参数中手动指定，会根据 `requestParam` 的请求体来源自动推导，供文档展示与“立即尝试”使用：
 
-构造函数检查接口定义的一致性，不合规时抛出 `Exception\Annotation`。文档扫描或首次解析控制器属性时也会触发检查。
+| 请求体参数来源 | 自动推导的 `acceptContentType` | 说明 |
+| --- | --- | --- |
+| 无请求体来源（或 `GET`/`HEAD`） | `null` | `GET`/`HEAD` 禁止任何请求体来源 |
+| 仅 `POST` | `FORM_URLENCODED` | 表单字段 |
+| 包含 `FILE`（或 `POST` + `FILE`） | `FORM_DATA` | 含文件上传表单 |
+| `JSON` | `JSON` | JSON 请求体 |
+| `XML` | `XML` | XML 请求体 |
+| `RAW_POST` | `RAW` | 原始请求体 |
 
-| 请求方法 / Content-Type | 允许的请求体参数来源 |
-| --- | --- |
-| GET、HEAD：`acceptContentType` 必须为 `null` | 不允许 POST、JSON、XML、RAW_POST、FILE |
-| FORM_DATA | POST、FILE |
-| FORM_URLENCODED | POST |
-| JSON | JSON |
-| XML | XML |
-| RAW | RAW_POST |
-
-GET、HEAD 的 Content-Type 默认是 `null`；其他方法未指定时默认为 `FORM_DATA`。GET、HEADER、COOKIE、DI、CONTEXT 不属于请求体来源，可与上表中的内容类型一起定义。
+`GET`、`HEADER`、`COOKIE`、`DI`、`CONTEXT` 不属于请求体来源，可与上述任意一种请求体来源组合使用；同一接口内混用互斥的请求体来源（如 `JSON` 与 `POST`/`XML`）会在构造时抛出 `Exception\Annotation`。
 
 特别注意：
 
-- `Param::from` 默认是 `[ParamFrom::GET]`。**GET、HEAD 接口必须显式指定合规来源**，例如 `from: ParamFrom::GET`；JSON、XML、RAW 接口也应显式指定匹配的来源。
+- `Param::from` 默认是 `[ParamFrom::GET]`。需要从请求体取值时显式指定来源，如 `from: ParamFrom::JSON`、`from: ParamFrom::POST`、`from: ParamFrom::FILE`。
 - `from` 可以是单个枚举或数组。数组不能为空，每一项都必须合规；不能把不合规来源当作“备用来源”。读取时按数组顺序选择第一个命中的来源。
-- `requestParam` 必须由 `Param` 对象组成，同一接口内不允许重复参数名称。
-- 这里校验的是 **Api 定义**。当前控制器运行时会检查 HTTP 方法，但没有单独核验实际请求的 `Content-Type` 是否与 `acceptContentType` 一致。需要严格限制实际请求头时，应在业务层增加检查。
+- `requestParam` 必须由 `Param`（或其子类 `ObjectParam`/`ListParam`）对象组成，同一接口内不允许重复参数名称。
+- 这里校验的是 **Api 定义**。当前控制器运行时会检查 HTTP 方法，但没有单独核验实际请求的 `Content-Type` Header。需要严格限制实际请求头时，应在业务层增加检查。
 - `onRequest` 中的公共 `Param` 不经过 `Api` 构造函数这项来源校验，公共参数也应根据使用它的接口合理定义。
 
 ## Param 常用配置
@@ -285,7 +281,7 @@ GET、HEAD 的 Content-Type 默认是 `null`；其他方法未指定时默认为
 
 `IsUrl(allowProtocols: ['http', 'https'])` 可限制 URL 协议；`IsIp(mode: 'IPV4')` 或 `IsIp(mode: 'IPV6')` 可限制 IP 版本。这两个规则的校验配置参数位于首位，`errorMsg` 位于最后；默认分别不额外限制协议、允许 IPv4/IPv6。
 
-支持 STRING、INT、DOUBLE、REAL、FLOAT、BOOLEAN、FILE、NULL_WHILE_EMPTY 类型。转换发生在校验前，转换本身不是合法性校验，必要时仍需配置校验器。
+支持 STRING、INT、DOUBLE、REAL、FLOAT、BOOLEAN、ARRAY、OBJECT、FILE、NULL_WHILE_EMPTY 类型。转换发生在校验前，转换本身不是合法性校验，必要时仍需配置校验器。
 
 类型转换采用“合法则转换，不合法保留原值”的方式，不因不符合转换规则而抛出异常，也不会改变 `hasSet()`。例如 INT 的 `'abc'` 保持原样，再由 `Integer()` 校验失败；不能仅靠声明 `type` 保证最终值类型，否则独立的强类型 action 形参仍可能触发类型错误。
 
@@ -295,6 +291,7 @@ GET、HEAD 的 Content-Type 默认是 `null`；其他方法未指定时默认为
 | FLOAT、REAL、DOUBLE | 通过 `FILTER_VALIDATE_FLOAT` 的有限数值或数值字符串 | 保留原值，不将非法文本转为 0，不截取数字前缀 |
 | BOOLEAN | `true`、`false`、整数 0/1、字符串 `'0'`/`'1'`/`'true'`/`'false'`（英文忽略大小写） | 保留原值，空字符串、`'yes'`、浮点数等不转换 |
 | STRING | 字符串、整数、有限浮点数、布尔值 | 数组、对象和非有限浮点数保留原值 |
+| ARRAY、OBJECT | 不转换 | 保留原值，配合 `ListParam`/`ObjectParam` 或 `IsList`/`IsObject` 校验 |
 | NULL_WHILE_EMPTY | 按下文约定转换空值 | 非空值保留原值 |
 | FILE | 不转换 | 保留原值 |
 
@@ -420,89 +417,105 @@ new Param(
 | `'10'` | `'10'` | 正常校验，通过 | 包含该字段，值为 `'10'` |
 | `'abc'` | `'abc'` | 正常校验，`Integer` 不通过 | 不调用 action |
 
-`IgnoreValidatorWhenEmpty` 在参数未传入，或解析结果为 `null`、空字符串、空数组时跳过全部规则；`0`、`0.0`、`'0'`、`false` 和空白字符串仍参与校验。该规则与 `Required*`、`NotEmpty` 互斥，也适用于 `ObjectShape` 内部字段。
+`IgnoreValidatorWhenEmpty` 在参数未传入，或解析结果为 `null`、空字符串、空数组时跳过全部规则；`0`、`0.0`、`'0'`、`false` 和空白字符串仍参与校验。该规则与 `Required*`、`NotEmpty` 互斥，也适用于 `ObjectParam` 对应的 DTO 内部字段。
 
-## 嵌套请求参数
+## 嵌套请求参数（DTO + ObjectParam / ListParam）
 
-`ObjectShape` 定义对象内部字段，`Each` 对列表的每个元素执行规则；两者可以递归组合。原有单层 `Param` 用法不变。
+`ObjectParam` 与 `ListParam` 均继承自 `Param`，用于描述嵌套对象与列表参数，支持基于 DTO/Bean 类的反射校验、实例化和自动文档展开。原有单层 `Param` 用法不变。
 
 ```php
 use EasySwoole\HttpAnnotation\Attributes\Api;
+use EasySwoole\HttpAnnotation\Attributes\ListParam;
+use EasySwoole\HttpAnnotation\Attributes\ObjectParam;
 use EasySwoole\HttpAnnotation\Attributes\Param;
 use EasySwoole\HttpAnnotation\Enum\ContentType;
 use EasySwoole\HttpAnnotation\Enum\HttpMethod;
 use EasySwoole\HttpAnnotation\Enum\ParamFrom;
 use EasySwoole\HttpAnnotation\Enum\ParamType;
-use EasySwoole\HttpAnnotation\Validator\Each;
+use EasySwoole\HttpAnnotation\Validator\Integer;
 use EasySwoole\HttpAnnotation\Validator\IsFloat;
 use EasySwoole\HttpAnnotation\Validator\Min;
 use EasySwoole\HttpAnnotation\Validator\MultipleOf;
 use EasySwoole\HttpAnnotation\Validator\NotEmpty;
-use EasySwoole\HttpAnnotation\Validator\ObjectShape;
 use EasySwoole\HttpAnnotation\Validator\Optional;
+
+class DangerousDetailDto
+{
+    #[Param(description: '危险品标识', validate: [new NotEmpty()])]
+    public string $id;
+}
+
+class BoxDto
+{
+    #[Param(description: '包裹长，最多三位小数', validate: [new IsFloat(), new Min(0.001), new MultipleOf(0.001)])]
+    public float $box_length;
+
+    // 嵌套 DTO：未显式传 class 时自动从属性类型 ?DangerousDetailDto 推断
+    #[ObjectParam(description: '危险品详情', validate: [new Optional()], ignorePassArgWhenNotSet: true)]
+    public ?DangerousDetailDto $dangerous_detail = null;
+}
+
+class ShipperAddressDto
+{
+    #[Param(description: '发件人姓名', validate: [new NotEmpty()])]
+    public string $shipper_name;
+}
 
 #[Api(
     allowMethod: HttpMethod::POST,
-    acceptContentType: ContentType::JSON,
     requestParam: [
-        new Param(
+        new ListParam(
             name: 'box_list',
             from: [ParamFrom::JSON],
-            type: null,
             description: '包裹列表',
-            validate: [
-                new NotEmpty(),
-                new Each(validate: [
-                    new ObjectShape(params: [
-                        new Param(
-                            name: 'box_length',
-                            type: ParamType::FLOAT,
-                            description: '包裹长，最多三位小数',
-                            validate: [new IsFloat(), new Min(0.001), new MultipleOf(0.001)],
-                        ),
-                        new Param(
-                            name: 'dangerous_detail',
-                            type: null,
-                            validate: [
-                                new Optional(),
-                                new ObjectShape(params: [
-                                    new Param(name: 'id', validate: [new NotEmpty()]),
-                                ]),
-                            ],
-                            ignorePassArgWhenNotSet: true,
-                        ),
-                    ]),
-                ]),
-            ],
+            validate: [new NotEmpty()],
+            itemClass: BoxDto::class,
         ),
-        new Param(
+        new ObjectParam(
             name: 'shipper_address',
             from: [ParamFrom::JSON],
-            type: null,
-            validate: [
-                new NotEmpty(),
-                new ObjectShape(params: [
-                    new Param(name: 'shipper_name', validate: [new NotEmpty()]),
-                ]),
-            ],
+            validate: [new NotEmpty()],
+            class: ShipperAddressDto::class,
+        ),
+        new ListParam(
+            name: 'ids',
+            from: [ParamFrom::JSON],
+            itemType: ParamType::INT,
+            itemValidate: [new Integer(), new Min(1)],
         ),
     ],
 )]
-public function create(array $data): void
+public function create(array $box_list, ShipperAddressDto $shipper_address, array $ids): void
 {
-    // 已完成内部字段转换，例如 box_list[0].box_length 为 float。
+    // $box_list 为 list<BoxDto>，已完成内部字段转换，例如 $box_list[0]->box_length 为 float。
+    // $ids 为 int[]。
 }
 ```
 
 嵌套字段的约定：
 
-- `ObjectShape` 读取当前对象的字段，内部 `Param::from` 不参与 HTTP 来源读取，也不允许定义 `ignoreAction`。子字段在文档中继承根参数的来源。
-- `Each` 要求连续、从 0 开始的列表；对象字段使用关联数组表示。JSON 以关联数组解码，空对象 `{}` 与空列表 `[]` 都变为 PHP `[]`，因此空结构无法严格区分。需要非空时搭配 `NotEmpty`。
-- 每个对象、每个列表元素独立克隆参数和验证器。内部字段沿用已有类型转换、默认值和 `Optional` 规则；对象中未知字段原样保留。
-- 未传字段默认写入其默认值（通常为 `null`）；内部字段设置 `ignorePassArgWhenNotSet: true` 时省略。实际传入的空字符串经过 `NULL_WHILE_EMPTY` 转为 `null` 后仍保留。
-- 所有兄弟字段先解析再校验。`RequiredIf`、`EqualWithColumn` 等跨字段规则仅查找当前对象的兄弟字段，不自动回退到顶层参数。简单列表元素的规则没有对象字段上下文。
-- 校验失败仍抛出 `ParamValidateFail`；`getParamName()` 和消息中包含完整路径，例如 `box_list[1].dangerous_detail.id`。嵌套层级最多 32 层，超限作为定义错误抛出 `Annotation`。
-- 文档自动展开成 `box_list`、`box_list[]`、`box_list[].box_length` 等参数行，显示类型、默认值、说明、来源和废弃标记；JSON 的“立即尝试”仍填写完整请求体。
+- DTO 类的 `public` 非静态属性上标注 `#[Param]`、`#[ObjectParam]`、`#[ListParam]`；`name`、`type`、`value` 和嵌套 `ObjectParam::class` 默认从属性名、PHP 类型和属性默认值自动推断，显式传入时以显式值为准。DTO 属性禁止定义 `ignoreAction`。
+- `ObjectParam` 默认将校验通过的数据实例化为对应 DTO 对象（设置 `asArray: true` 可保留关联数组）。`ListParam` 支持 `itemClass`（`list<Bean>`）、`itemType`/`itemValidate`（标量列表）和 `itemList`（多维列表），三者互斥。
+- `ListParam` 要求连续列表；来源为 `ParamFrom::XML` 时，SimpleXML 退化的单元素会自动归一化为单元素列表。`ObjectParam` 接受关联数组并兼容空对象 `[]`；需要非空时搭配 `NotEmpty`。
+- 所有兄弟字段先解析再校验。`RequiredIf`、`EqualWithColumn` 等跨字段规则仅查找当前对象的兄弟字段，不自动回退到顶层参数。
+- 校验失败仍抛出 `ParamValidateFail`；`getParamName()` 和消息中包含完整路径，例如 `box_list[1].dangerous_detail.id`。嵌套层级最多 32 层，超限抛出 `Annotation`。
+- 文档自动展开成 `box_list`、`box_list[]`、`box_list[].box_length` 等参数行，并自动防护自引用 DTO 的环状展开；JSON 的“立即尝试”仍填写完整请求体。
+
+`Api::requestParam` 也支持直接传入单个 `ObjectParam` 或 `ListParam`，将整份请求直接映射为根 DTO 或顶层 JSON 数组：
+
+```php
+#[Api(
+    allowMethod: HttpMethod::POST,
+    requestParam: new ObjectParam(from: ParamFrom::JSON, class: OrderDto::class),
+)]
+public function create(OrderDto $order): void {}
+
+#[Api(
+    allowMethod: HttpMethod::POST,
+    requestParam: new ListParam(from: ParamFrom::JSON, itemClass: BoxDto::class, validate: [new NotEmpty()]),
+)]
+public function batchCreate(array $boxes): void {}
+```
 
 尺寸示例使用 `MultipleOf(0.001)` 判断数值是否为千分之一的整数倍，允许 `11`、`1.234`，不执行四舍五入；它不检查原始文本末尾零的数量。`Decimal` 的既有语义不变。
 
