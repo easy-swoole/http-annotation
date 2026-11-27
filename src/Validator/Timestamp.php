@@ -2,10 +2,8 @@
 
 namespace EasySwoole\HttpAnnotation\Validator;
 
-use EasySwoole\HttpAnnotation\Attributes\Param;
 use EasySwoole\HttpAnnotation\Validator\AbstractInterface\AbstractValidator;
 use EasySwoole\HttpAnnotation\Validator\Bean\ValidateRequest;
-use Psr\Http\Message\ServerRequestInterface;
 
 class Timestamp extends AbstractValidator
 {
@@ -28,11 +26,7 @@ class Timestamp extends AbstractValidator
         if ($timestamp === false) {
             return false;
         }
-        if (strtotime(date('d-m-Y H:i:s', $timestamp)) === $timestamp) {
-            return true;
-        }
-
-        return false;
+        return strtotime(date('d-m-Y H:i:s', $timestamp)) === $timestamp;
     }
 
     public static function ruleName(): string

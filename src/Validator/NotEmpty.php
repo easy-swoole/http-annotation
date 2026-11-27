@@ -2,10 +2,8 @@
 
 namespace EasySwoole\HttpAnnotation\Validator;
 
-use EasySwoole\HttpAnnotation\Attributes\Param;
 use EasySwoole\HttpAnnotation\Validator\AbstractInterface\AbstractValidator;
 use EasySwoole\HttpAnnotation\Validator\Bean\ValidateRequest;
-use Psr\Http\Message\ServerRequestInterface;
 
 class NotEmpty extends AbstractValidator
 {
@@ -18,12 +16,7 @@ class NotEmpty extends AbstractValidator
 
     protected function validate(ValidateRequest $validateRequest): bool
     {
-        $itemData = $validateRequest->validateParam->parsedValue();
-        if ($itemData === 0 || $itemData === '0') {
-            return true;
-        }
-
-        return !empty($itemData);
+        return !self::isEmptyValue($validateRequest->validateParam->parsedValue());
     }
 
     public static function ruleName(): string

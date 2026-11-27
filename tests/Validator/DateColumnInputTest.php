@@ -5,7 +5,7 @@ namespace EasySwoole\HttpAnnotation\Tests\Validator;
 use EasySwoole\HttpAnnotation\Attributes\Param;
 use EasySwoole\HttpAnnotation\Exception\Annotation;
 use EasySwoole\HttpAnnotation\Exception\ParamValidateFail;
-use EasySwoole\HttpAnnotation\Utility;
+use EasySwoole\HttpAnnotation\Validator\AbstractInterface\AbstractValidator;
 use EasySwoole\HttpAnnotation\Validator\Bean\ValidateRequest;
 use EasySwoole\HttpAnnotation\Validator\DateAfterColumn;
 use EasySwoole\HttpAnnotation\Validator\DateBeforeColumn;
@@ -27,7 +27,7 @@ class DateColumnInputTest extends TestCase
                 ];
                 self::assertFalse($rule->execute($context));
                 try {
-                    Utility::validateParam($context);
+                    AbstractValidator::validateParam($context);
                     self::fail('Invalid input must fail through ParamValidateFail');
                 } catch (ParamValidateFail $exception) {
                     self::assertSame('date', $exception->getParamName());

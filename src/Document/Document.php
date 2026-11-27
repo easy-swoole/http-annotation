@@ -12,12 +12,13 @@ use EasySwoole\HttpAnnotation\Bean\Description\AbstractDescription;
 use EasySwoole\HttpAnnotation\Bean\Description\Markdown;
 use EasySwoole\HttpAnnotation\Bean\Example\ResParam;
 use EasySwoole\HttpAnnotation\Exception\Annotation;
-use EasySwoole\HttpAnnotation\Utility;
 use EasySwoole\HttpAnnotation\Validator\AbstractInterface\AbstractValidator;
+use EasySwoole\HttpAnnotation\Validator\Bean\ValidateRequest;
 use EasySwoole\HttpAnnotation\Validator\Each;
 use EasySwoole\HttpAnnotation\Validator\ObjectShape;
 use EasySwoole\ParserDown\ParserDown;
 use EasySwoole\Utility\File;
+use PhpToken;
 use ReflectionClass;
 use DOMDocument;
 use DOMXPath;
@@ -61,7 +62,7 @@ class Document
             $files = [$this->controllerPath];
         }
         foreach ($files as $file){
-            $class = Utility::getFileDeclaredClass($file);
+            $class = $this->parseFileDeclaredClasses($file);
             if(empty($class)){
                continue;
             }
@@ -87,6 +88,70 @@ class Document
             ];
         }
         return $documentMap;
+    }
+
+    /**
+     * 解析单个 PHP 文件中声明的具名类（排除匿名类），供文档扫描加载控制器。
+     * @return list<string>
+     */
+    private function parseFileDeclaredClasses(string $file): array
+    {
+        $tokens = PhpToken::tokenize(file_get_contents($file));
+        $classes = [];
+        $count = count($tokens);
+        $currentNamespace = '';
+
+        for ($i = 0; $i < $count; $i++) {
+            $token = $tokens[$i];
+
+            if ($token->id === T_NAMESPACE) {
+                $namespaceParts = [];
+                for ($j = $i + 1; $j < $count; $j++) {
+                    if ($tokens[$j]->isIgnorable()) {
+                        continue;
+                    }
+                    if (in_array($tokens[$j]->id, [T_STRING, T_NAME_QUALIFIED, T_NAME_FULLY_QUALIFIED], true)) {
+                        $namespaceParts[] = $tokens[$j]->text;
+                    }
+                    if ($tokens[$j]->text === ';' || $tokens[$j]->text === '{') {
+                        $i = $j;
+                        break;
+                    }
+                }
+                $currentNamespace = implode('', $namespaceParts);
+                continue;
+            }
+
+            if ($token->id === T_CLASS) {
+                $isAnonymous = false;
+                for ($j = $i - 1; $j >= 0; $j--) {
+                    if ($tokens[$j]->isIgnorable()) {
+                        continue;
+                    }
+                    if ($tokens[$j]->id === T_NEW) {
+                        $isAnonymous = true;
+                    }
+                    break;
+                }
+                if ($isAnonymous) {
+                    continue;
+                }
+
+                for ($j = $i + 1; $j < $count; $j++) {
+                    if ($tokens[$j]->isIgnorable()) {
+                        continue;
+                    }
+                    if ($tokens[$j]->id === T_STRING) {
+                        $className = $tokens[$j]->text;
+                        $classes[] = $currentNamespace ? $currentNamespace . '\\' . $className : $className;
+                        $i = $j;
+                    }
+                    break;
+                }
+            }
+        }
+
+        return $classes;
     }
 
     function scan2ArrayMap():array
@@ -161,14 +226,15 @@ class Document
     }
 
     // 请求参数与响应参数使用不同的数据结构，分别构建以避免字段含义混淆。
-    private function buildRequestParams(array $params, ?array $sources = null, int $depth = 0): array
+    private function buildRequestParams(array $params, ?array $sources = null, int $depth = 0, string $pathPrefix = ''): array
     {
-        if ($depth > 32) {
-            throw new Annotation('ObjectShape/Each nesting must not exceed 32 levels');
+        if ($depth > ValidateRequest::MAX_NESTING_DEPTH) {
+            throw new Annotation('ObjectShape/Each nesting must not exceed ' . ValidateRequest::MAX_NESTING_DEPTH . ' levels');
         }
         $result = [];
         /** @var Param $param */
         foreach ($params as $paramName => $param){
+            $displayName = $pathPrefix === '' ? $paramName : $pathPrefix . '.' . $paramName;
             $result[$paramName] = [
                 'type'=>$param->type?->name,
                 'from'=>$sources ?? array_map(static fn(ParamFrom $source): string => $source->name, $param->from),
@@ -184,20 +250,21 @@ class Document
                 if ($validateRule instanceof ObjectShape) {
                     $result[$paramName]['type'] = 'object';
                     $result[$paramName]['children'] = $this->buildRequestParams(
-                        $validateRule->getParams(), $result[$paramName]['from'], $depth + 1
+                        $validateRule->getParams(), $result[$paramName]['from'], $depth + 1, $displayName
                     );
                     continue;
                 }
                 if ($validateRule instanceof Each) {
                     $result[$paramName]['type'] = 'array';
+                    $itemName = $displayName . '[]';
                     $item = new Param('[]', type: null, validate: $validateRule->getValidators());
                     $result[$paramName]['items'] = $this->buildRequestParams(
-                        ['[]' => $item], $result[$paramName]['from'], $depth + 1
-                    )['[]'];
+                        [$itemName => $item], $result[$paramName]['from'], $depth + 1
+                    )[$itemName];
                     continue;
                 }
                 $validateRules[$validateRule::ruleName()] = [
-                    'msg'=>$validateRule->errorMsg($paramName, $this->config->getValidateMsgMap()),
+                    'msg'=>$validateRule->errorMsg($displayName, $this->config->getValidateMsgMap()),
                     'args'=>$validateRule->getRuleArgs()
                 ];
             }

@@ -27,11 +27,7 @@ class RequiredIf extends AbstractValidator
 
     protected function validate(ValidateRequest $validateRequest): bool
     {
-        $list = $validateRequest->allDefineParams;
-        if (!isset($list[$this->paramName])) {
-            throw new Annotation("RequiredIf on parameter {$validateRequest->validateParam->name} references undefined parameter {$this->paramName} in {$validateRequest->callClass}::{$validateRequest->callMethod}");
-        }
-        $param = $list[$this->paramName];
+        $param = $this->requireTargetParam($validateRequest, $this->paramName);
         if (!$param->hasSet()) {
             return true;
         }
@@ -45,9 +41,8 @@ class RequiredIf extends AbstractValidator
             return true;
         }
 
-        $param = $validateRequest->validateParam;
-        $itemData = $param->parsedValue();
-        return $param->hasSet() && $itemData !== null && $itemData !== '' && $itemData !== [];
+        $current = $validateRequest->validateParam;
+        return $current->hasSet() && !self::isEmptyValue($current->parsedValue());
     }
 
     public static function ruleName(): string

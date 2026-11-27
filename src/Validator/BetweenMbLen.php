@@ -2,10 +2,8 @@
 
 namespace EasySwoole\HttpAnnotation\Validator;
 
-use EasySwoole\HttpAnnotation\Attributes\Param;
 use EasySwoole\HttpAnnotation\Validator\AbstractInterface\AbstractValidator;
 use EasySwoole\HttpAnnotation\Validator\Bean\ValidateRequest;
-use Psr\Http\Message\ServerRequestInterface;
 
 class BetweenMbLen extends AbstractValidator
 {
@@ -28,11 +26,8 @@ class BetweenMbLen extends AbstractValidator
             return false;
         }
 
-        if (mb_strlen($data) >= $this->minLen && mb_strlen($data) <= $this->maxLen) {
-            return true;
-        }
-
-        return  false;
+        $len = mb_strlen((string)$data);
+        return $len >= $this->minLen && $len <= $this->maxLen;
     }
 
     public static function ruleName(): string

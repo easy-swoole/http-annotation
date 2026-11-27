@@ -2,10 +2,8 @@
 
 namespace EasySwoole\HttpAnnotation\Validator;
 
-use EasySwoole\HttpAnnotation\Attributes\Param;
 use EasySwoole\HttpAnnotation\Validator\AbstractInterface\AbstractValidator;
 use EasySwoole\HttpAnnotation\Validator\Bean\ValidateRequest;
-use Psr\Http\Message\ServerRequestInterface;
 
 class Length extends AbstractValidator
 {
@@ -25,8 +23,8 @@ class Length extends AbstractValidator
         if (is_numeric($itemData) || is_string($itemData)) {
             return strlen($itemData) == $this->length;
         }
-        if (is_array($itemData) && (count($itemData) == $this->length)) {
-            return true;
+        if (is_array($itemData)) {
+            return count($itemData) == $this->length;
         }
         return false;
     }

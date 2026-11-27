@@ -42,6 +42,19 @@ class BetweenLenTest extends TestCase
         $request = new ValidateRequest($param);
         $this->assertEquals(true, $rule->execute( $request));
 
+        // 数组（按元素数量校验）
+        $request = new Request();
+        $request->withQueryParams([
+            "items" => ['a', 'b', 'c']
+        ]);
+
+        $param = new Param(type: null, name:"items");
+        $param->parsedValue($request);
+
+        $rule = new BetweenLen(minLen: 2, maxLen: 3);
+        $request = new ValidateRequest($param);
+        $this->assertEquals(true, $rule->execute( $request));
+
     }
 
     /*
@@ -60,7 +73,7 @@ class BetweenLenTest extends TestCase
         $rule = new BetweenLen(minLen: 2, maxLen: 5);
         $request = new ValidateRequest($param);
         $this->assertEquals(false, $rule->execute( $request));
-        $this->assertEquals('name byte length must be between 2 and 5, inclusive', $rule->errorMsg($request->validateParam->name));
+        $this->assertEquals('name byte length (or array element count) must be between 2 and 5, inclusive', $rule->errorMsg($request->validateParam->name));
 
         // 一个汉字 3
         $request = new Request();
@@ -74,7 +87,21 @@ class BetweenLenTest extends TestCase
         $rule = new BetweenLen(minLen: 5, maxLen: 10);
         $request = new ValidateRequest($param);
         $this->assertEquals(false, $rule->execute( $request));
-        $this->assertEquals('str byte length must be between 5 and 10, inclusive', $rule->errorMsg($request->validateParam->name));
+        $this->assertEquals('str byte length (or array element count) must be between 5 and 10, inclusive', $rule->errorMsg($request->validateParam->name));
+
+        // 数组元素数量超出范围
+        $request = new Request();
+        $request->withQueryParams([
+            "items" => ['a']
+        ]);
+
+        $param = new Param(type: null, name:"items");
+        $param->parsedValue($request);
+
+        $rule = new BetweenLen(minLen: 2, maxLen: 4);
+        $request = new ValidateRequest($param);
+        $this->assertEquals(false, $rule->execute( $request));
+        $this->assertEquals('items byte length (or array element count) must be between 2 and 4, inclusive', $rule->errorMsg($request->validateParam->name));
 
         // testFuncCall
         $request = new Request();

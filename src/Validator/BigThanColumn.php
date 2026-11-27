@@ -2,11 +2,8 @@
 
 namespace EasySwoole\HttpAnnotation\Validator;
 
-use EasySwoole\HttpAnnotation\Attributes\Param;
-use EasySwoole\HttpAnnotation\Exception\Annotation;
 use EasySwoole\HttpAnnotation\Validator\AbstractInterface\AbstractValidator;
 use EasySwoole\HttpAnnotation\Validator\Bean\ValidateRequest;
-use Psr\Http\Message\ServerRequestInterface;
 
 class BigThanColumn extends AbstractValidator
 {
@@ -21,16 +18,11 @@ class BigThanColumn extends AbstractValidator
     protected function validate(ValidateRequest $validateRequest): bool
     {
         $itemData = $validateRequest->validateParam->parsedValue();
-        $list = $validateRequest->allDefineParams;
-        if(!isset($list[$this->paramName])){
-            throw new Annotation("compare param: {$this->paramName} require in BigThanColumn rule ,but not define in any controller annotation");
-        }
-        $compare = $list[$this->paramName]->parsedValue();
-        if($itemData > $compare){
-            return true;
-        }else{
+        $compare = $this->requireTargetParam($validateRequest, $this->paramName)->parsedValue();
+        if (!is_numeric($itemData) || !is_numeric($compare)) {
             return false;
         }
+        return $itemData > $compare;
     }
 
     public static function ruleName(): string

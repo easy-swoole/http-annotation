@@ -7,7 +7,7 @@ use EasySwoole\HttpAnnotation\AnnotationController;
 use EasySwoole\HttpAnnotation\Attributes\Api;
 use EasySwoole\HttpAnnotation\Attributes\Param;
 use EasySwoole\HttpAnnotation\Exception\ParamValidateFail;
-use EasySwoole\HttpAnnotation\Utility;
+use EasySwoole\HttpAnnotation\Validator\AbstractInterface\AbstractValidator;
 use EasySwoole\HttpAnnotation\Validator\Bean\ValidateRequest;
 use EasySwoole\HttpAnnotation\Validator\Required;
 use EasySwoole\HttpAnnotation\Validator\MsgMap\ChineseMap;
@@ -21,7 +21,7 @@ class ControllerMessageMapTest extends TestCase
         $param = new Param('ticket', type: null, validate: [new Required()]);
         $param->parsedValue(new Request());
         try {
-            Utility::validateParam(new ValidateRequest($param));
+            AbstractValidator::validateParam(new ValidateRequest($param));
             $this->fail('Expected required validation failure');
         } catch (ParamValidateFail $error) {
             $this->assertStringStartsWith('ticket is required', $error->getMessage());

@@ -2,7 +2,6 @@
 
 namespace EasySwoole\HttpAnnotation\Validator;
 
-use EasySwoole\HttpAnnotation\Exception\Annotation;
 use EasySwoole\HttpAnnotation\Validator\AbstractInterface\AbstractValidator;
 use EasySwoole\HttpAnnotation\Validator\Bean\ValidateRequest;
 
@@ -20,13 +19,7 @@ class DateAfterColumn extends AbstractValidator
 
     protected function validate(ValidateRequest $validateRequest): bool
     {
-        $list = $validateRequest->allDefineParams;
-
-        if (!isset($list[$this->compare])) {
-            throw new Annotation("compare param: {$this->compare} require in DateAfterColumn rule, but not define in any controller annotation");
-        }
-
-        $compareValue = $list[$this->compare]->parsedValue();
+        $compareValue = $this->requireTargetParam($validateRequest, $this->compare)->parsedValue();
 
         // 定义存在但值无效属于请求校验失败，不作为配置异常抛出。
         if ((!is_string($compareValue) && !is_int($compareValue))
@@ -56,11 +49,7 @@ class DateAfterColumn extends AbstractValidator
             return false;
         }
 
-        if ($unixTime > $afterUnixTime) {
-            return true;
-        }
-
-        return false;
+        return $unixTime > $afterUnixTime;
     }
 
     public static function ruleName(): string

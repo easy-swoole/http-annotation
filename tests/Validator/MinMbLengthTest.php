@@ -38,18 +38,6 @@ class MinMbLengthTest extends TestCase
         $request = new ValidateRequest($param);
         $rule = new MinMbLength(minLen: 5);
         $this->assertEquals(true, $rule->execute( $request));
-
-        // 数组
-        $request = new Request();
-        $request->withQueryParams([
-            "str" => ['apple', 'grape', 'orange']
-        ]);
-
-        $param = new Param(type: null, name:"str");
-        $param->parsedValue($request);
-        $request = new ValidateRequest($param);
-        $rule = new MinMbLength(minLen: 3);
-        $this->assertEquals(true, $rule->execute( $request));
     }
 
     /*
@@ -68,7 +56,7 @@ class MinMbLengthTest extends TestCase
         $request = new ValidateRequest($param);
         $rule = new MinMbLength(minLen: 5);
         $this->assertEquals(false, $rule->execute( $request));
-        $this->assertEquals('str must have character length (or array element count) at least 5',$rule->errorMsg($request->validateParam->name));
+        $this->assertEquals('str must have character length at least 5',$rule->errorMsg($request->validateParam->name));
 
         // 字符串
         $request = new Request();
@@ -81,8 +69,8 @@ class MinMbLengthTest extends TestCase
         $request = new ValidateRequest($param);
         $rule = new MinMbLength(minLen: 6);
         $this->assertEquals(false, $rule->execute( $request));
-        $this->assertEquals('str must have character length (or array element count) at least 6',$rule->errorMsg($request->validateParam->name));
-        // 数组
+        $this->assertEquals('str must have character length at least 6',$rule->errorMsg($request->validateParam->name));
+        // 数组不接受（Mb 系列仅校验字符长度）
         $request = new Request();
         $request->withQueryParams([
             "str" => ['apple', 'grape', 'orange']
@@ -91,9 +79,9 @@ class MinMbLengthTest extends TestCase
         $param = new Param(type: null, name:"str");
         $param->parsedValue($request);
         $request = new ValidateRequest($param);
-        $rule = new MinMbLength(minLen: 4);
+        $rule = new MinMbLength(minLen: 3);
         $this->assertEquals(false, $rule->execute( $request));
-        $this->assertEquals('str must have character length (or array element count) at least 4',$rule->errorMsg($request->validateParam->name));
+        $this->assertEquals('str must have character length at least 3',$rule->errorMsg($request->validateParam->name));
 
         // 对象
         $request = new Request();
@@ -106,7 +94,7 @@ class MinMbLengthTest extends TestCase
         $request = new ValidateRequest($param);
         $rule = new MinMbLength(minLen: 5);
         $this->assertEquals(false, $rule->execute( $request));
-        $this->assertEquals('str must have character length (or array element count) at least 5',$rule->errorMsg($request->validateParam->name));
+        $this->assertEquals('str must have character length at least 5',$rule->errorMsg($request->validateParam->name));
     }
 
     /*

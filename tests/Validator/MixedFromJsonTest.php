@@ -6,7 +6,7 @@ use EasySwoole\Http\Message\Stream;
 use EasySwoole\Http\Request;
 use EasySwoole\HttpAnnotation\Attributes\Param;
 use EasySwoole\HttpAnnotation\Enum\ParamFrom;
-use EasySwoole\HttpAnnotation\Utility;
+use EasySwoole\HttpAnnotation\Validator\AbstractInterface\AbstractValidator;
 use EasySwoole\HttpAnnotation\Validator\Bean\ValidateRequest;
 use EasySwoole\HttpAnnotation\Validator\NotEmpty;
 use PHPUnit\Framework\TestCase;
@@ -46,7 +46,7 @@ class MixedFromJsonTest extends TestCase
             $vReq->callClass = static::class;
             $vReq->callMethod = __FUNCTION__;
 
-            Utility::validateParam($vReq);
+            AbstractValidator::validateParam($vReq);
         });
     }
 }

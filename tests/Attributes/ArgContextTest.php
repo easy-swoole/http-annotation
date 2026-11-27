@@ -40,7 +40,65 @@ class ArgContextTest extends TestCase
             [ParamFrom::XML, '<root><name>alice</name><age>20</age></root>', ['name' => 'alice', 'age' => '20', 'missing' => null]],
             [ParamFrom::JSON, '', ['first' => null, 'second' => null]],
             [ParamFrom::JSON, '{invalid', ['first' => null, 'second' => null]],
+            [ParamFrom::JSON, '"hello"', ['0' => null, 'name' => null]],
+            [ParamFrom::JSON, '123', ['0' => null, 'name' => null]],
+            [ParamFrom::JSON, 'true', ['0' => null, 'name' => null]],
+            [ParamFrom::XML, '', ['first' => null, 'second' => null]],
+            [ParamFrom::XML, '<broken', ['first' => null, 'second' => null]],
         ];
+    }
+
+    public function testScalarJsonAndInvalidXmlReturnEmptyArrayWithoutWarnings(): void
+    {
+        $warnings = [];
+        set_error_handler(static function (int $severity, string $message) use (&$warnings): bool {
+            $warnings[] = [$severity, $message];
+            return true;
+        });
+        try {
+            CoroutineRunner::run(function (): void {
+                foreach (['"hello"', '123', '3.14', 'true', 'false', 'null'] as $scalar) {
+                    $request = new Request();
+                    $request->withBody(new Stream($scalar));
+                    Coroutine::create(function () use ($request): void {
+                        $this->assertSame([], ArgContext::getInstance()->getJson($request));
+                    });
+                }
+                foreach (['', '   ', '<root><unclosed>'] as $invalidXml) {
+                    $request = new Request();
+                    $request->withBody(new Stream($invalidXml));
+                    Coroutine::create(function () use ($request): void {
+                        $this->assertSame([], ArgContext::getInstance()->getXml($request));
+                    });
+                }
+            });
+        } finally {
+            restore_error_handler();
+        }
+        $this->assertSame([], $warnings);
+        $this->assertCachesReleased();
+    }
+
+    public function testOutsideCoroutineDoesNotCacheOrLeak(): void
+    {
+        $this->assertSame(-1, Coroutine::getCid());
+        $cache = ArgContext::getInstance();
+
+        $firstJson = new Request();
+        $firstJson->withBody(new Stream('{"value":"first"}'));
+        $secondJson = new Request();
+        $secondJson->withBody(new Stream('{"value":"second"}'));
+        $this->assertSame(['value' => 'first'], $cache->getJson($firstJson));
+        $this->assertSame(['value' => 'second'], $cache->getJson($secondJson));
+
+        $firstXml = new Request();
+        $firstXml->withBody(new Stream('<root><value>first</value></root>'));
+        $secondXml = new Request();
+        $secondXml->withBody(new Stream('<root><value>second</value></root>'));
+        $this->assertSame(['value' => 'first'], $cache->getXml($firstXml));
+        $this->assertSame(['value' => 'second'], $cache->getXml($secondXml));
+
+        $this->assertCachesReleased();
     }
 
     public function testConcurrentCoroutinesDoNotShareCachedValues(): void

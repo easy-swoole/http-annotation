@@ -6,7 +6,7 @@ use EasySwoole\Http\Request;
 use EasySwoole\HttpAnnotation\Attributes\Param;
 use EasySwoole\HttpAnnotation\Enum\ParamType;
 use EasySwoole\HttpAnnotation\Exception\ParamValidateFail;
-use EasySwoole\HttpAnnotation\Utility;
+use EasySwoole\HttpAnnotation\Validator\AbstractInterface\AbstractValidator;
 use EasySwoole\HttpAnnotation\Validator\Bean\ValidateRequest;
 use EasySwoole\HttpAnnotation\Validator\Integer;
 use EasySwoole\HttpAnnotation\Validator\IsBool;
@@ -74,7 +74,7 @@ class ParamConversionTest extends TestCase
             $param = new Param('value', type: $type, validate: [$rule]);
             $this->assertSame($input, $param->parsedValue($request));
             try {
-                Utility::validateParam(new ValidateRequest($param));
+                AbstractValidator::validateParam(new ValidateRequest($param));
                 $this->fail('Expected validator failure');
             } catch (ParamValidateFail $error) {
                 $this->assertSame('value', $error->getParamName());

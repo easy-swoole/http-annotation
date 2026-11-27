@@ -54,6 +54,15 @@ class NotEmptyTest extends TestCase
         $request = new ValidateRequest($param);
         $this->assertEquals(true, $rule->execute( $request));
 
+        // 浮点 0.0 与布尔 false 均属于有效非空值
+        foreach ([0.0, false, ' '] as $validValue) {
+            $request = new Request();
+            $request->withQueryParams(["val" => $validValue]);
+            $param = new Param(type: null, name: "val");
+            $param->parsedValue($request);
+            $this->assertTrue((new NotEmpty())->execute(new ValidateRequest($param)));
+        }
+
     }
 
     /*
@@ -88,6 +97,20 @@ class NotEmptyTest extends TestCase
         $request = new ValidateRequest($param);
         $this->assertEquals(false, $rule->execute( $request));
         $this->assertEquals('str must not be empty',$rule->errorMsg($request->validateParam->name));
+
+        // 空数组
+        $request = new Request();
+        $request->withQueryParams([
+            "items" => [],
+        ]);
+
+        $param = new Param(type: null, name:"items");
+        $param->parsedValue($request);
+
+        $rule = new NotEmpty();
+        $request = new ValidateRequest($param);
+        $this->assertEquals(false, $rule->execute($request));
+        $this->assertEquals('items must not be empty', $rule->errorMsg($request->validateParam->name));
     }
 
     /*

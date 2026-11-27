@@ -2,10 +2,8 @@
 
 namespace EasySwoole\HttpAnnotation\Validator;
 
-use EasySwoole\HttpAnnotation\Attributes\Param;
 use EasySwoole\HttpAnnotation\Validator\AbstractInterface\AbstractValidator;
 use EasySwoole\HttpAnnotation\Validator\Bean\ValidateRequest;
-use Psr\Http\Message\ServerRequestInterface;
 
 class Required extends AbstractValidator
 {
@@ -18,10 +16,7 @@ class Required extends AbstractValidator
 
     protected function validate(ValidateRequest $validateRequest): bool
     {
-        if(!$validateRequest->validateParam->hasSet()){
-            return false;
-        }
-        return true;
+        return $validateRequest->validateParam->hasSet();
     }
 
     public static function ruleName(): string

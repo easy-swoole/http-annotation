@@ -4,7 +4,6 @@ namespace EasySwoole\HttpAnnotation\Tests\Validator;
 
 use EasySwoole\HttpAnnotation\Attributes\Param;
 use EasySwoole\HttpAnnotation\Exception\ParamValidateFail;
-use EasySwoole\HttpAnnotation\Utility;
 use EasySwoole\HttpAnnotation\Validator\AbstractInterface\AbstractValidator;
 use EasySwoole\HttpAnnotation\Validator\Alpha;
 use EasySwoole\HttpAnnotation\Validator\AlphaDash;
@@ -70,7 +69,7 @@ class ValidatorInputBoundaryTest extends TestCase
     {
         $param = new Param('value', type: null, value: $value, validate: [$rule]);
         try {
-            Utility::validateParam(new ValidateRequest($param));
+            AbstractValidator::validateParam(new ValidateRequest($param));
             self::fail($rule::ruleName() . ' must reject ' . get_debug_type($value));
         } catch (ParamValidateFail $exception) {
             self::assertSame('value', $exception->getParamName());

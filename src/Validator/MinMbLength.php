@@ -2,10 +2,8 @@
 
 namespace EasySwoole\HttpAnnotation\Validator;
 
-use EasySwoole\HttpAnnotation\Attributes\Param;
 use EasySwoole\HttpAnnotation\Validator\AbstractInterface\AbstractValidator;
 use EasySwoole\HttpAnnotation\Validator\Bean\ValidateRequest;
-use Psr\Http\Message\ServerRequestInterface;
 
 
 class MinMbLength extends AbstractValidator
@@ -26,10 +24,7 @@ class MinMbLength extends AbstractValidator
         if (is_numeric($itemData) || is_string($itemData)) {
             return mb_strlen($itemData,mb_internal_encoding()) >= $this->minLen;
         }
-        if (is_array($itemData) && (count($itemData) >= $this->minLen)) {
-            return true;
-        }
-        return  false;
+        return false;
     }
 
     public static function ruleName(): string

@@ -2,10 +2,8 @@
 
 namespace EasySwoole\HttpAnnotation\Validator;
 
-use EasySwoole\HttpAnnotation\Attributes\Param;
 use EasySwoole\HttpAnnotation\Validator\AbstractInterface\AbstractValidator;
 use EasySwoole\HttpAnnotation\Validator\Bean\ValidateRequest;
-use Psr\Http\Message\ServerRequestInterface;
 
 class Between extends AbstractValidator
 {
@@ -24,15 +22,11 @@ class Between extends AbstractValidator
     protected function validate(ValidateRequest $validateRequest): bool
     {
         $data = $validateRequest->validateParam->parsedValue();
-        if (!is_numeric($data) && !is_string($data)) {
+        if (!is_numeric($data)) {
             return false;
         }
 
-        if ($data <= $this->max && $data >= $this->min) {
-            return true;
-        }
-
-        return false;
+        return $data <= $this->max && $data >= $this->min;
     }
 
     public static function ruleName(): string

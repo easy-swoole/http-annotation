@@ -7,7 +7,6 @@ use EasySwoole\HttpAnnotation\Attributes\Param;
 use EasySwoole\HttpAnnotation\Enum\ParamType;
 use EasySwoole\HttpAnnotation\Exception\Annotation;
 use EasySwoole\HttpAnnotation\Exception\ParamValidateFail;
-use EasySwoole\HttpAnnotation\Utility;
 use EasySwoole\HttpAnnotation\Validator\AbstractInterface\AbstractValidator;
 use EasySwoole\HttpAnnotation\Validator\Bean\ValidateRequest;
 use EasySwoole\HttpAnnotation\Validator\IsNumeric;
@@ -132,7 +131,7 @@ class ConditionalRequiredTest extends TestCase
         $rule = new RequiredIf('target', 'yes');
         $context = $this->context($rule, ['target' => 'no', 'value' => 'invalid'], [new IsNumeric()]);
         $this->expectException(ParamValidateFail::class);
-        Utility::validateParam($context);
+        AbstractValidator::validateParam($context);
     }
 
     public function testAllReferencesAreCheckedBeforeEvaluatingCondition(): void

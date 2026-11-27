@@ -8,7 +8,7 @@ use EasySwoole\HttpAnnotation\Enum\ParamFrom;
 use EasySwoole\HttpAnnotation\Enum\ParamType;
 use EasySwoole\HttpAnnotation\Exception\Annotation;
 use EasySwoole\HttpAnnotation\Exception\ParamValidateFail;
-use EasySwoole\HttpAnnotation\Utility;
+use EasySwoole\HttpAnnotation\Validator\AbstractInterface\AbstractValidator;
 use EasySwoole\HttpAnnotation\Validator\Bean\ValidateRequest;
 use EasySwoole\HttpAnnotation\Validator\Each;
 use EasySwoole\HttpAnnotation\Validator\ObjectShape;
@@ -34,7 +34,7 @@ class NestedValidationTest extends TestCase
         $request = new Request();
         $request->withQueryParams([$param->name => $value]);
         $param->parsedValue($request);
-        Utility::validateParam(new ValidateRequest($param, $request), $map ?? ChineseMap::class);
+        AbstractValidator::validateParam(new ValidateRequest($param, $request), $map ?? ChineseMap::class);
         return $param;
     }
 
@@ -84,6 +84,21 @@ class NestedValidationTest extends TestCase
             ])], ignorePassArgWhenNotSet: true),
         ])]);
         self::assertSame([], $this->parse($definition, [])->parsedValue());
+    }
+
+    public function testEachTreatsNullItemAsUnsetConsistentWithOptionalAndRequired(): void
+    {
+        $optionalList = new Param('ids', type: null, validate: [new Each([new Optional(), new Integer()])]);
+        self::assertSame([1, null, 2], $this->parse($optionalList, [1, null, 2])->parsedValue());
+
+        $requiredList = new Param('ids', type: null, validate: [new Each([new Required()])]);
+        try {
+            $this->parse($requiredList, [1, null]);
+            self::fail('Expected null list item to fail Required');
+        } catch (ParamValidateFail $exception) {
+            self::assertSame('ids[1]', $exception->getParamName());
+            self::assertInstanceOf(Required::class, $exception->getFailRule());
+        }
     }
 
     public function testNestedFailureReportsFullPathLeafRuleAndMessageMap(): void
@@ -159,7 +174,7 @@ class NestedValidationTest extends TestCase
             new Param('label', value: 'default'),
         ])]);
         $param->parsedValue(new Request());
-        Utility::validateParam(new ValidateRequest($param));
+        AbstractValidator::validateParam(new ValidateRequest($param));
         self::assertSame(['id' => 2, 'label' => 'default'], $param->parsedValue());
         self::assertFalse($param->hasSet());
         self::assertSame(['id' => '2'], $param->value);
@@ -173,7 +188,7 @@ class NestedValidationTest extends TestCase
         $context = new ValidateRequest($param, allDefineParams: ['ref' => new Param('ref', value: 1)]);
         $this->expectException(Annotation::class);
         $this->expectExceptionMessage('not define');
-        Utility::validateParam($context);
+        AbstractValidator::validateParam($context);
     }
 
     public function testDefaultMapAndStructuralCustomMessages(): void
@@ -182,7 +197,7 @@ class NestedValidationTest extends TestCase
             new Param('id', validate: [new Required()]),
         ])]);
         try {
-            Utility::validateParam(new ValidateRequest($param));
+            AbstractValidator::validateParam(new ValidateRequest($param));
             self::fail('Expected default map failure');
         } catch (ParamValidateFail $exception) {
             self::assertStringStartsWith('data.id is required', $exception->getMessage());

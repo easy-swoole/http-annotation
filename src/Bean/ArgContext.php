@@ -15,33 +15,55 @@ class ArgContext
     private array $cacheXml = [];
     private array $deferRegistered = [];
 
-    public function getJson(ServerRequestInterface $request): mixed
+    public function getJson(ServerRequestInterface $request): array
     {
         $cid = Coroutine::getCid();
-        if (isset($this->cacheJson[$cid])) {
+        if ($cid > 0 && isset($this->cacheJson[$cid])) {
             return $this->cacheJson[$cid];
         }
 
         $body = $request->getBody()->__toString();
-        $data = empty($body) ? [] : (json_decode($body, true) ?: []);
-        $this->registerCleanup($cid);
-        $this->cacheJson[$cid] = $data;
+        $decoded = $body === '' ? [] : json_decode($body, true);
+        $data = is_array($decoded) ? $decoded : [];
+        if ($cid > 0) {
+            $this->registerCleanup($cid);
+            $this->cacheJson[$cid] = $data;
+        }
         return $data;
     }
 
     public function getXml(ServerRequestInterface $request): array
     {
         $cid = Coroutine::getCid();
-        if (isset($this->cacheXml[$cid])) {
+        if ($cid > 0 && isset($this->cacheXml[$cid])) {
             return $this->cacheXml[$cid];
         }
 
-        $body = $request->getBody()->__toString();
-        $data = json_decode(json_encode(simplexml_load_string($body)), true);
-        $data = is_array($data) ? $data : [];
-        $this->registerCleanup($cid);
-        $this->cacheXml[$cid] = $data;
+        $data = $this->decodeXml($request->getBody()->__toString());
+        if ($cid > 0) {
+            $this->registerCleanup($cid);
+            $this->cacheXml[$cid] = $data;
+        }
         return $data;
+    }
+
+    private function decodeXml(string $body): array
+    {
+        if (trim($body) === '') {
+            return [];
+        }
+        $previous = libxml_use_internal_errors(true);
+        try {
+            $xml = simplexml_load_string($body);
+            if ($xml === false) {
+                return [];
+            }
+            $data = json_decode(json_encode($xml), true);
+            return is_array($data) ? $data : [];
+        } finally {
+            libxml_clear_errors();
+            libxml_use_internal_errors($previous);
+        }
     }
 
     private function registerCleanup(int $cid): void

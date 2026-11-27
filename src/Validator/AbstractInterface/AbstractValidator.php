@@ -3,14 +3,22 @@
 namespace EasySwoole\HttpAnnotation\Validator\AbstractInterface;
 
 use EasySwoole\HttpAnnotation\Attributes\Param;
+use EasySwoole\HttpAnnotation\Exception\Annotation;
+use EasySwoole\HttpAnnotation\Exception\ParamValidateFail;
 use EasySwoole\HttpAnnotation\Validator\Bean\ValidateRequest;
 use EasySwoole\HttpAnnotation\Validator\MsgMap\DefaultMap;
-use EasySwoole\HttpAnnotation\Validator\OptionalIfParamSet;
-use EasySwoole\HttpAnnotation\Validator\OptionalIfParamValInArray;
-use EasySwoole\HttpAnnotation\Validator\OptionalIfParamValNoInArray;
 
 abstract class AbstractValidator
 {
+    /** 保持既有跳过规则的判定顺序，避免行为漂移。 */
+    private const SKIP_RULE_ORDER = [
+        'Optional',
+        'IgnoreValidatorWhenEmpty',
+        'OptionalIfParamMiss',
+        'OptionalIfParamSet',
+        'OptionalIfParamValInArray',
+        'OptionalIfParamValNoInArray',
+    ];
     /**
      * @var string|null
      */
@@ -94,91 +102,79 @@ abstract class AbstractValidator
         return $tpl;
     }
 
-    protected function isIgnoreCheck(ValidateRequest $validateRequest):bool
+    /**
+     * 请求语义空值：仅 null、空字符串、空数组为空；0、0.0、'0'、false 等均为有效非空值。
+     */
+    public static function isEmptyValue(mixed $value): bool
     {
-        $param = $validateRequest->validateParam;
-        $rules = $param->validate;
-        if(isset($rules['Optional'])){
-            $isOptional = true;
-        }else{
-            $isOptional = false;
-        }
-        //当配置了option选项，且传参不是null,也就是没传的时候，允许忽略检查
-        if($isOptional && (!$param->hasSet()) && ($param->parsedValue() === null)){
-            return true;
-        }
+        return in_array($value, [null, '', []], true);
+    }
 
-        if(isset($rules['IgnoreValidatorWhenEmpty'])){
-            // 空值采用请求语义，不能用 PHP empty() 将 0、false 一并跳过。
-            if ((!$param->hasSet()) || in_array($param->parsedValue(), [null, '', []], true)) {
-                return true;
+    protected function requireTargetParam(ValidateRequest $validateRequest, string $paramName): Param
+    {
+        if (!isset($validateRequest->allDefineParams[$paramName])) {
+            $rule = static::ruleName();
+            $current = $validateRequest->validateParam->name;
+            $location = $validateRequest->callClass !== null || $validateRequest->callMethod !== null
+                ? " in {$validateRequest->callClass}::{$validateRequest->callMethod}"
+                : '';
+            throw new Annotation("{$rule} on parameter {$current} references undefined parameter {$paramName}, not defined in controller annotation{$location}");
+        }
+        return $validateRequest->allDefineParams[$paramName];
+    }
+
+    public static function validateParam(ValidateRequest $validateRequest, string $validateMsgMapClass = DefaultMap::class): void
+    {
+        $validateRequest->validateMsgMapClass = $validateMsgMapClass;
+        if (self::shouldSkipValidation($validateRequest)) {
+            return;
+        }
+        $rules = $validateRequest->validateParam->validate;
+        /** @var AbstractValidator $rule */
+        foreach ($rules as $rule) {
+            if (!$rule->execute($validateRequest)) {
+                $path = $validateRequest->parameterPath ?? $validateRequest->validateParam->name;
+                $msg = $rule->errorMsg($path, $validateMsgMapClass);
+                $ex = new ParamValidateFail("{$msg} in {$validateRequest->callClass} method {$validateRequest->callMethod}");
+                $ex->setFailRule($rule);
+                $ex->setParamName($path);
+                throw $ex;
+            }
+        }
+    }
+
+    public static function shouldSkipValidation(ValidateRequest $validateRequest): bool
+    {
+        $rules = $validateRequest->validateParam->validate;
+        $evaluated = [];
+
+        foreach (self::SKIP_RULE_ORDER as $ruleName) {
+            if (!isset($rules[$ruleName]) || !$rules[$ruleName] instanceof SkipConditionInterface) {
+                continue;
+            }
+            $evaluated[$ruleName] = true;
+            $decision = $rules[$ruleName]->shouldSkip($validateRequest);
+            if ($decision !== null) {
+                return $decision;
             }
         }
 
-        //如果自己已经传值。则返回fasle
-        if($param->hasSet()){
-            return false;
-        }
-
-        if(isset($rules['OptionalIfParamMiss'])){
-            /** @var OptionalIfParamSet $if */
-            $if = $rules['OptionalIfParamMiss'];
-            $paramName = $if->getRuleArgs()['paramName'];
-            $all = $validateRequest->allDefineParams;
-            if(isset($all[$paramName])){
-                /** @var Param $param */
-                $comParam = $all[$paramName];
-                return !$comParam->hasSet();
+        // 支持自定义 SkipConditionInterface 规则。
+        foreach ($rules as $ruleName => $rule) {
+            if (isset($evaluated[$ruleName]) || !$rule instanceof SkipConditionInterface) {
+                continue;
             }
-            return true;
-        }
-        if(isset($rules['OptionalIfParamSet'])){
-            /** @var OptionalIfParamSet $if */
-            $if = $rules['OptionalIfParamSet'];
-            $paramName = $if->getRuleArgs()['paramName'];
-            $all = $validateRequest->allDefineParams;
-            if(isset($all[$paramName])){
-                /** @var Param $param */
-                $comParam = $all[$paramName];
-                return $comParam->hasSet();
+            $decision = $rule->shouldSkip($validateRequest);
+            if ($decision !== null) {
+                return $decision;
             }
-            return false;
-        }
-
-        if(isset($rules['OptionalIfParamValInArray'])){
-            /** @var OptionalIfParamValInArray $if */
-            $if = $rules['OptionalIfParamValInArray'];
-            $targetParamName = $if->getRuleArgs()['paramName'];
-            $inVal = $if->getRuleArgs()['inVal'];
-            $all = $validateRequest->allDefineParams;
-            if(isset($all[$targetParamName])){
-                /** @var Param $param */
-                $comParam = $all[$targetParamName];
-                if($comParam->hasSet()){
-                    $com = $comParam->parsedValue();
-                    return in_array($com,$inVal);
-                }
-            }
-            return false;
-        }
-
-        if(isset($rules['OptionalIfParamValNoInArray'])){
-            /** @var OptionalIfParamValNoInArray $if */
-            $if = $rules['OptionalIfParamValNoInArray'];
-            $targetParamName = $if->getRuleArgs()['paramName'];
-            $inVal = $if->getRuleArgs()['inVal'];
-            $all = $validateRequest->allDefineParams;
-            if(isset($all[$targetParamName])){
-                /** @var Param $param */
-                $comParam = $all[$targetParamName];
-                if($comParam->hasSet()){
-                    $com = $comParam->parsedValue();
-                    return !in_array($com,$inVal);
-                }
-            }
-            return true;
         }
 
         return false;
+    }
+
+    protected function isIgnoreCheck(ValidateRequest $validateRequest): bool
+    {
+        return self::shouldSkipValidation($validateRequest);
     }
 }

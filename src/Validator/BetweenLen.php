@@ -2,10 +2,8 @@
 
 namespace EasySwoole\HttpAnnotation\Validator;
 
-use EasySwoole\HttpAnnotation\Attributes\Param;
 use EasySwoole\HttpAnnotation\Validator\AbstractInterface\AbstractValidator;
 use EasySwoole\HttpAnnotation\Validator\Bean\ValidateRequest;
-use Psr\Http\Message\ServerRequestInterface;
 
 class BetweenLen extends AbstractValidator
 {
@@ -25,12 +23,14 @@ class BetweenLen extends AbstractValidator
     {
         $data = $validateRequest->validateParam->parsedValue();
 
-        if (!is_numeric($data) && !is_string($data)) {
-            return false;
+        if (is_numeric($data) || is_string($data)) {
+            $len = strlen((string)$data);
+            return $len >= $this->minLen && $len <= $this->maxLen;
         }
 
-        if (strlen($data) >= $this->minLen && strlen($data) <= $this->maxLen) {
-            return true;
+        if (is_array($data)) {
+            $count = count($data);
+            return $count >= $this->minLen && $count <= $this->maxLen;
         }
 
         return false;

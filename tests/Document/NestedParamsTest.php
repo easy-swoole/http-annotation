@@ -12,6 +12,8 @@ use EasySwoole\HttpAnnotation\Enum\HttpMethod;
 use EasySwoole\HttpAnnotation\Enum\ParamFrom;
 use EasySwoole\HttpAnnotation\Enum\ParamType;
 use EasySwoole\HttpAnnotation\Validator\Each;
+use EasySwoole\HttpAnnotation\Validator\Integer;
+use EasySwoole\HttpAnnotation\Validator\Min;
 use EasySwoole\HttpAnnotation\Validator\ObjectShape;
 use EasySwoole\HttpAnnotation\Validator\Required;
 use EasySwoole\HttpAnnotation\Validator\MsgMap\ChineseMap;
@@ -54,5 +56,41 @@ class NestedParamsTest extends TestCase
         self::assertArrayHasKey('name', $params['boxes']['items']['children']['detail']['children']);
         self::assertStringContainsString('箱号', $document->scan2html());
         self::assertArrayNotHasKey('children', $params['flat']);
+    }
+
+    public function testNestedValidationMessagesUseFullParameterPath(): void
+    {
+        $document = new class(__FILE__, __NAMESPACE__) extends Document {
+            public function scanAllApiGroup(): array
+            {
+                $info = new ClassAttribute();
+                $api = new Api(allowMethod: HttpMethod::POST, acceptContentType: ContentType::JSON, requestParam: [
+                    new Param('ids', from: [ParamFrom::JSON], type: null, validate: [
+                        new Each([new Integer(), new Min(1)]),
+                    ]),
+                    new Param('matrix', from: [ParamFrom::JSON], type: null, validate: [
+                        new Each([new Each([new Integer()])]),
+                    ]),
+                    new Param('boxes', from: [ParamFrom::JSON], type: null, validate: [
+                        new Each([new ObjectShape([
+                            new Param('id', type: ParamType::INT, validate: [new Required()]),
+                            new Param('tags', type: null, validate: [new Each([new Integer()])]),
+                        ])]),
+                    ]),
+                ]);
+                $api->relateClass = __NAMESPACE__ . '\\Nested';
+                $api->apiName = 'create';
+                $info->apis['create'] = $api;
+                return ['Nested' => ['apiGroup' => new ApiGroup('Nested'), 'classAttribute' => $info]];
+            }
+        };
+        $document->getConfig()->setValidateMsgMap(ChineseMap::class);
+        $params = $document->scan2ArrayMap()['Nested']['apiList']['create']['requestParams'];
+
+        self::assertSame('ids[] 必须为整数', $params['ids']['items']['validateRules']['Integer']['msg']);
+        self::assertSame('ids[] 不能小于 1', $params['ids']['items']['validateRules']['Min']['msg']);
+        self::assertSame('matrix[][] 必须为整数', $params['matrix']['items']['items']['validateRules']['Integer']['msg']);
+        self::assertSame('boxes[].id 必须传入', $params['boxes']['items']['children']['id']['validateRules']['Required']['msg']);
+        self::assertSame('boxes[].tags[] 必须为整数', $params['boxes']['items']['children']['tags']['items']['validateRules']['Integer']['msg']);
     }
 }

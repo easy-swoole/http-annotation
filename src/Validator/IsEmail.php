@@ -2,10 +2,8 @@
 
 namespace EasySwoole\HttpAnnotation\Validator;
 
-use EasySwoole\HttpAnnotation\Attributes\Param;
 use EasySwoole\HttpAnnotation\Validator\AbstractInterface\AbstractValidator;
 use EasySwoole\HttpAnnotation\Validator\Bean\ValidateRequest;
-use Psr\Http\Message\ServerRequestInterface;
 
 class IsEmail extends AbstractValidator
 {
@@ -24,10 +22,7 @@ class IsEmail extends AbstractValidator
             return false;
         }
 
-        if (!filter_var($itemData, FILTER_VALIDATE_EMAIL)) {
-            return false;
-        }
-        return true;
+        return (bool)filter_var($itemData, FILTER_VALIDATE_EMAIL);
     }
 
     public static function ruleName(): string

@@ -2,11 +2,9 @@
 
 namespace EasySwoole\HttpAnnotation\Validator;
 
-use EasySwoole\HttpAnnotation\Attributes\Param;
 use EasySwoole\HttpAnnotation\Exception\Annotation;
 use EasySwoole\HttpAnnotation\Validator\AbstractInterface\AbstractValidator;
 use EasySwoole\HttpAnnotation\Validator\Bean\ValidateRequest;
-use Psr\Http\Message\ServerRequestInterface;
 
 class Date extends AbstractValidator
 {
@@ -36,10 +34,7 @@ class Date extends AbstractValidator
             throw new Annotation("error arg:date for Date validate rule");
         }
 
-        if(date("Y-m-d",$compare) == date("Y-m-d",$unixTime)){
-            return true;
-        }
-        return false;
+        return date("Y-m-d", $compare) == date("Y-m-d", $unixTime);
     }
 
     public static function ruleName(): string

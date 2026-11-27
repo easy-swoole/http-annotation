@@ -4,7 +4,6 @@ namespace EasySwoole\HttpAnnotation\Bean;
 
 use EasySwoole\HttpAnnotation\Attributes\Api;
 use EasySwoole\HttpAnnotation\Attributes\ApiGroup;
-use EasySwoole\HttpAnnotation\Attributes\ExtendParam;
 
 class ClassAttribute
 {

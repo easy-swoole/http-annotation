@@ -4,7 +4,6 @@ namespace EasySwoole\HttpAnnotation\Validator;
 
 use EasySwoole\HttpAnnotation\Attributes\Param;
 use EasySwoole\HttpAnnotation\Exception\Annotation;
-use EasySwoole\HttpAnnotation\Utility;
 use EasySwoole\HttpAnnotation\Validator\AbstractInterface\AbstractValidator;
 use EasySwoole\HttpAnnotation\Validator\Bean\ValidateRequest;
 use EasySwoole\HttpAnnotation\Validator\MsgMap\DefaultMap;
@@ -47,8 +46,8 @@ class ObjectShape extends AbstractValidator
         if (!is_array($data) || ($data !== [] && array_is_list($data))) {
             return false;
         }
-        if ($validateRequest->depth >= 32) {
-            throw new Annotation('ObjectShape/Each nesting must not exceed 32 levels');
+        if ($validateRequest->depth >= ValidateRequest::MAX_NESTING_DEPTH) {
+            throw new Annotation('ObjectShape/Each nesting must not exceed ' . ValidateRequest::MAX_NESTING_DEPTH . ' levels');
         }
 
         $params = [];
@@ -65,7 +64,7 @@ class ObjectShape extends AbstractValidator
                 $validateRequest->callClass, $validateRequest->callMethod);
             $context->parameterPath = $path . '.' . $name;
             $context->depth = $validateRequest->depth + 1;
-            Utility::validateParam($context, $validateRequest->validateMsgMapClass ?? DefaultMap::class);
+            self::validateParam($context, $validateRequest->validateMsgMapClass ?? DefaultMap::class);
             if ($param->ignorePassArgWhenNotSet && !$param->hasSet()) {
                 unset($data[$name]);
             } else {

@@ -28,18 +28,14 @@ class RequiredWith extends AbstractValidator
 
     protected function validate(ValidateRequest $validateRequest): bool
     {
-        $list = $validateRequest->allDefineParams;
+        $targets = [];
         // Check all definitions before evaluating the condition.
         foreach ($this->paramNames as $paramName) {
-            if (!isset($list[$paramName])) {
-                throw new Annotation("RequiredWith on parameter {$validateRequest->validateParam->name} references undefined parameter {$paramName} in {$validateRequest->callClass}::{$validateRequest->callMethod}");
-            }
+            $targets[] = $this->requireTargetParam($validateRequest, $paramName);
         }
         $required = false;
-        foreach ($this->paramNames as $paramName) {
-            $param = $list[$paramName];
-            $compare = $param->parsedValue();
-            if ($param->hasSet() && $compare !== null && $compare !== '' && $compare !== []) {
+        foreach ($targets as $param) {
+            if ($param->hasSet() && !self::isEmptyValue($param->parsedValue())) {
                 $required = true;
                 break;
             }
@@ -48,9 +44,8 @@ class RequiredWith extends AbstractValidator
             return true;
         }
 
-        $param = $validateRequest->validateParam;
-        $itemData = $param->parsedValue();
-        return $param->hasSet() && $itemData !== null && $itemData !== '' && $itemData !== [];
+        $current = $validateRequest->validateParam;
+        return $current->hasSet() && !self::isEmptyValue($current->parsedValue());
     }
 
     public static function ruleName(): string

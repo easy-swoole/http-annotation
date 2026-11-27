@@ -4,10 +4,8 @@ namespace EasySwoole\HttpAnnotation\Validator;
 
 use DateTime;
 use ValueError;
-use EasySwoole\HttpAnnotation\Attributes\Param;
 use EasySwoole\HttpAnnotation\Validator\AbstractInterface\AbstractValidator;
 use EasySwoole\HttpAnnotation\Validator\Bean\ValidateRequest;
-use Psr\Http\Message\ServerRequestInterface;
 
 class DateFormat extends AbstractValidator
 {

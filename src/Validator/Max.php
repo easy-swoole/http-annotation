@@ -2,10 +2,8 @@
 
 namespace EasySwoole\HttpAnnotation\Validator;
 
-use EasySwoole\HttpAnnotation\Attributes\Param;
 use EasySwoole\HttpAnnotation\Validator\AbstractInterface\AbstractValidator;
 use EasySwoole\HttpAnnotation\Validator\Bean\ValidateRequest;
-use Psr\Http\Message\ServerRequestInterface;
 
 class Max extends AbstractValidator
 {
@@ -25,11 +23,7 @@ class Max extends AbstractValidator
         if(!is_numeric($data)){
             return false;
         }
-        $data = $data * 1;
-        if($data > $this->max){
-            return false;
-        }
-        return true;
+        return ($data * 1) <= $this->max;
     }
 
     public static function ruleName(): string

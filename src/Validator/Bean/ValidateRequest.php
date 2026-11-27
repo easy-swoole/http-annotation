@@ -7,6 +7,8 @@ use Psr\Http\Message\ServerRequestInterface;
 
 class ValidateRequest
 {
+    public const MAX_NESTING_DEPTH = 32;
+
     // 路径只用于错误定位，不修改 Param::name，保证跨字段规则按局部名称查找。
     public ?string $parameterPath = null;
 

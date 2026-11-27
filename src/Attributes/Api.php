@@ -64,14 +64,8 @@ class Api
             if(!empty($item->ignoreAction)){
                 throw new Annotation('ignoreAction cannot set in controller action,only onRequest method allowed');
             }
-            $sources = is_array($item->from) ? $item->from : [$item->from];
-            if (empty($sources)) {
-                throw new Annotation("param {$item->name} must define at least one FROM source");
-            }
-            foreach ($sources as $source) {
-                if (!$source instanceof ParamFrom) {
-                    throw new Annotation("param {$item->name} FROM must be a ParamFrom enum");
-                }
+            // Param 构造阶段已将 from 归一化为非空 ParamFrom 列表，此处仅核验请求体来源与内容类型的一致性。
+            foreach ($item->from as $source) {
                 if (in_array($source, $bodySources, true) && !in_array($source, $acceptedSources, true)) {
                     $contentType = $this->acceptContentType?->name ?? 'NONE';
                     throw new Annotation("param {$item->name} FROM {$source->name} is not allowed for {$this->allowMethod->name} with acceptContentType {$contentType}");

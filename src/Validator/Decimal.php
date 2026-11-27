@@ -2,10 +2,8 @@
 
 namespace EasySwoole\HttpAnnotation\Validator;
 
-use EasySwoole\HttpAnnotation\Attributes\Param;
 use EasySwoole\HttpAnnotation\Validator\AbstractInterface\AbstractValidator;
 use EasySwoole\HttpAnnotation\Validator\Bean\ValidateRequest;
-use Psr\Http\Message\ServerRequestInterface;
 
 class Decimal extends AbstractValidator
 {
@@ -31,19 +29,11 @@ class Decimal extends AbstractValidator
         }
         //没有传参则降级验证为浮点数即可
         if ($this->accuracy === null) {
-            if (is_float($itemData)) {
-                return true;
-            } else {
-                return false;
-            }
+            return is_float($itemData);
         }
         if ($this->accuracy === 0) {
-            if (is_float($itemData)) {
-                // 容错处理 如果小数点后设置0位 则验整数
-                return filter_var($itemData, FILTER_VALIDATE_INT) !== false;
-            } else {
-                return false;
-            }
+            // 容错处理 如果小数点后设置0位 则验整数
+            return is_float($itemData) && filter_var($itemData, FILTER_VALIDATE_INT) !== false;
         }
         return (bool)preg_match( "/^-?(([1-9]\d*)|0)\.\d{1,$this->accuracy}$/", (string)$itemData);
     }

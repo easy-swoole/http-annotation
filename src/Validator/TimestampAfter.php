@@ -2,11 +2,9 @@
 
 namespace EasySwoole\HttpAnnotation\Validator;
 
-use EasySwoole\HttpAnnotation\Attributes\Param;
 use EasySwoole\HttpAnnotation\Exception\Annotation;
 use EasySwoole\HttpAnnotation\Validator\AbstractInterface\AbstractValidator;
 use EasySwoole\HttpAnnotation\Validator\Bean\ValidateRequest;
-use Psr\Http\Message\ServerRequestInterface;
 
 class TimestampAfter extends AbstractValidator
 {
@@ -34,11 +32,7 @@ class TimestampAfter extends AbstractValidator
                 throw new Annotation("error arg:compare for TimestampAfter validate rule");
             }
         }
-        if($itemData > $compare){
-            return true;
-        }
-
-        return false;
+        return $itemData > $compare;
     }
 
     public static function ruleName(): string

@@ -2,11 +2,9 @@
 
 namespace EasySwoole\HttpAnnotation\Validator;
 
-use EasySwoole\HttpAnnotation\Attributes\Param;
 use EasySwoole\HttpAnnotation\Exception\Annotation;
 use EasySwoole\HttpAnnotation\Validator\AbstractInterface\AbstractValidator;
 use EasySwoole\HttpAnnotation\Validator\Bean\ValidateRequest;
-use Psr\Http\Message\ServerRequestInterface;
 
 class DateBefore extends AbstractValidator
 {
@@ -45,11 +43,7 @@ class DateBefore extends AbstractValidator
             return false;
         }
 
-        if ($unixTime < $beforeUnixTime) {
-            return true;
-        }
-
-        return false;
+        return $unixTime < $beforeUnixTime;
     }
 
     public static function ruleName(): string

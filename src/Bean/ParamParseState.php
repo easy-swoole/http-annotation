@@ -7,6 +7,7 @@ use EasySwoole\Component\Di as IOC;
 use EasySwoole\HttpAnnotation\Attributes\Param;
 use EasySwoole\HttpAnnotation\Enum\ParamFrom;
 use EasySwoole\HttpAnnotation\Enum\ParamType;
+use EasySwoole\HttpAnnotation\Validator\AbstractInterface\AbstractValidator;
 use Psr\Http\Message\ServerRequestInterface;
 
 /**
@@ -149,7 +150,7 @@ final class ParamParseState
                 }
                 case ParamType::NULL_WHILE_EMPTY: {
                     // 仅空字符串、空数组和 null 为空；0、0.0、'0'、false 保持原值。
-                    if (in_array($this->parsedValue, [null, '', []], true)) {
+                    if (AbstractValidator::isEmptyValue($this->parsedValue)) {
                         $this->parsedValue = null;
                     }
                     break;

@@ -146,7 +146,7 @@ NotEmpty(string|null $errorMsg = null)
 new NotEmpty();
 ```
 
-拒绝 PHP empty 值，但允许整数 0 和字符串 0；false、空数组、空字符串及浮点 0.0 不通过。
+拒绝空值（null、空字符串、空数组）；整数 0、浮点 0.0、字符串 `'0'`、false 和空白字符串均视为有效非空值，与 `IgnoreValidatorWhenEmpty`、`RequiredIf` 及 `NULL_WHILE_EMPTY` 的空值语义一致。
 
 ### Optional
 
@@ -274,7 +274,7 @@ Between(float|int $min,float|int $max,string|null $errorMsg = null)
 new Between(min: 1, max: 100);
 ```
 
-数值或字符串与 min/max 比较，两端包含；当前实现没有独立的 is_numeric 限制，建议组合 IsNumeric。
+要求 is_numeric，数值介于 min 和 max 之间，两端包含。
 
 ### DateDiffWithColumn
 
@@ -464,7 +464,7 @@ MbLength(int $length,string|null $errorMsg = null)
 new MbLength(length: 10);
 ```
 
-字符串或数字的字符长度等于 length；数组比较元素数量。
+字符串或数字的字符长度等于 length；不接受数组。
 
 ### MinMbLength
 
@@ -473,7 +473,7 @@ MinMbLength(int $minLen,string|null $errorMsg = null)
 new MinMbLength(minLen: 10);
 ```
 
-字符串或数字的字符长度大于等于 minLen；数组比较元素数量。
+字符串或数字的字符长度大于等于 minLen；不接受数组。
 
 ### MaxMbLength
 
@@ -482,7 +482,7 @@ MaxMbLength(int $maxLen,string|null $errorMsg = null)
 new MaxMbLength(maxLen: 10);
 ```
 
-字符串或数字的字符长度小于等于 maxLen；数组比较元素数量。
+字符串或数字的字符长度小于等于 maxLen；不接受数组。
 
 ### BetweenLen
 
@@ -491,7 +491,7 @@ BetweenLen(int $minLen,int $maxLen,string|null $errorMsg = null)
 new BetweenLen(minLen: 2, maxLen: 20);
 ```
 
-字符串或数字长度介于 minLen 和 maxLen，含两端；不接受数组。使用 strlen 字节长度。
+字符串或数字的字节长度（数组为元素数量）介于 minLen 和 maxLen，含两端。使用 strlen 字节长度。
 
 ### BetweenMbLen
 
@@ -591,7 +591,7 @@ BigThanColumn(string $paramName,string|null $errorMsg = null)
 new BigThanColumn(paramName: "min");
 ```
 
-当前值必须严格大于 paramName 指定参数，使用 PHP > 比较。
+要求当前值与 paramName 指定参数均为 is_numeric，且当前值严格大于目标参数。
 
 ### SmallThanColumn
 
@@ -600,7 +600,7 @@ SmallThanColumn(string $paramName,string|null $errorMsg = null)
 new SmallThanColumn(paramName: "max");
 ```
 
-当前值必须严格小于 paramName 指定参数，使用 PHP < 比较。
+要求当前值与 paramName 指定参数均为 is_numeric，且当前值严格小于目标参数。
 
 ## 日期与时间戳
 
@@ -733,7 +733,7 @@ AnnotationController 在 onRequest 参数校验和 action 参数校验阶段均�
 
 ```php
 use EasySwoole\Http\Request;
-use EasySwoole\HttpAnnotation\Utility;
+use EasySwoole\HttpAnnotation\Validator\AbstractInterface\AbstractValidator;
 use EasySwoole\HttpAnnotation\Validator\Bean\ValidateRequest;
 use EasySwoole\HttpAnnotation\Validator\EqualWithColumn;
 
@@ -745,7 +745,7 @@ $confirmation = new Param(name: 'confirmation', type: null, validate: [
 ]);
 $password->parsedValue($request);
 $confirmation->parsedValue($request);
-Utility::validateParam(new ValidateRequest(
+AbstractValidator::validateParam(new ValidateRequest(
     validateParam: $confirmation,
     request: $request,
     allDefineParams: ['password' => $password, 'confirmation' => $confirmation],
@@ -765,7 +765,7 @@ new Param(name: 'avatar', from: [ParamFrom::FILE], type: \EasySwoole\HttpAnnotat
 ]);
 ```
 
-FILE 来源只能单独使用。长度规则用于数组时需要 `type: null`；BetweenLen/BetweenMbLen 只处理字符串或数字，不能用来限制数组数量。多字节长度取决于当前 mbstring 内部编码，日期规则使用服务器默认时区。
+FILE 来源只能单独使用。Length/MinLength/MaxLength/BetweenLen 用于数组时需要 `type: null`；MbLength/MinMbLength/MaxMbLength/BetweenMbLen 只处理字符串或数字，不能用来限制数组数量。多字节长度取决于当前 mbstring 内部编码，日期规则使用服务器默认时区。
 
 ## 自定义验证函数
 

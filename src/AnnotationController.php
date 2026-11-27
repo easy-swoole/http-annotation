@@ -12,6 +12,7 @@ use EasySwoole\HttpAnnotation\Attributes\PreCall;
 use EasySwoole\HttpAnnotation\Bean\PropertyAttribute;
 use EasySwoole\HttpAnnotation\Exception\ParamError;
 use EasySwoole\HttpAnnotation\Exception\RequestMethodNotAllow;
+use EasySwoole\HttpAnnotation\Validator\AbstractInterface\AbstractValidator;
 use EasySwoole\HttpAnnotation\Validator\Bean\ValidateRequest;
 use EasySwoole\HttpAnnotation\Validator\MsgMap\DefaultMap;
 use ReflectionNamedType;
@@ -107,7 +108,7 @@ abstract class AnnotationController extends Controller
             $validateRequest->callClass = static::class;
             $validateRequest->callMethod = $this->getActionName();
             $validateRequest->request = $this->request();
-            Utility::validateParam($validateRequest, $this->__getValidateRuleMapClass());
+            AbstractValidator::validateParam($validateRequest, $this->__getValidateRuleMapClass());
         }
     }
 

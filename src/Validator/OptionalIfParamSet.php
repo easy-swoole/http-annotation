@@ -2,12 +2,11 @@
 
 namespace EasySwoole\HttpAnnotation\Validator;
 
-use EasySwoole\HttpAnnotation\Attributes\Param;
 use EasySwoole\HttpAnnotation\Validator\AbstractInterface\AbstractValidator;
+use EasySwoole\HttpAnnotation\Validator\AbstractInterface\SkipConditionInterface;
 use EasySwoole\HttpAnnotation\Validator\Bean\ValidateRequest;
-use Psr\Http\Message\ServerRequestInterface;
 
-class OptionalIfParamSet extends AbstractValidator
+class OptionalIfParamSet extends AbstractValidator implements SkipConditionInterface
 {
 
     protected string $paramName;
@@ -17,6 +16,15 @@ class OptionalIfParamSet extends AbstractValidator
         if ($errorMsg !== null) {
             $this->errorMsgTpl($errorMsg);
         }
+    }
+
+    public function shouldSkip(ValidateRequest $validateRequest): ?bool
+    {
+        if ($validateRequest->validateParam->hasSet()) {
+            return false;
+        }
+        $target = $validateRequest->allDefineParams[$this->paramName] ?? null;
+        return $target !== null && $target->hasSet();
     }
 
     protected function validate(ValidateRequest $validateRequest): bool
