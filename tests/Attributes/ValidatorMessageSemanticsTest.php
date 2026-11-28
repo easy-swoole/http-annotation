@@ -9,6 +9,7 @@ use EasySwoole\HttpAnnotation\Validator\Money;
 use EasySwoole\HttpAnnotation\Validator\IsFile;
 use EasySwoole\HttpAnnotation\Validator\Equal;
 use EasySwoole\HttpAnnotation\Validator\NotEmpty;
+use EasySwoole\HttpAnnotation\Validator\RequiredIf;
 use EasySwoole\HttpAnnotation\Validator\MsgMap\ChineseMap;
 use EasySwoole\HttpAnnotation\Validator\MsgMap\DefaultMap;
 use PHPUnit\Framework\TestCase;
@@ -55,6 +56,9 @@ class ValidatorMessageSemanticsTest extends TestCase
                 }
             }
         }
+        $this->assertSame('title 在参数 needInvoice 等于 true 时必须传入且非空', (new RequiredIf('needInvoice', true))->errorMsg('title', ChineseMap::class));
+        $this->assertSame('title 在参数 needInvoice 等于 false 时必须传入且非空', (new RequiredIf('needInvoice', false))->errorMsg('title', ChineseMap::class));
+        $this->assertSame('status must be equal to null', (new Equal(null))->errorMsg('status', DefaultMap::class));
     }
 
     public function testBuiltinTemplatesDoNotExposeImplementationDetails(): void

@@ -94,6 +94,10 @@ abstract class AbstractValidator
                 }else{
                     $val = json_encode($val,JSON_UNESCAPED_SLASHES|JSON_UNESCAPED_UNICODE);
                 }
+            }elseif(is_bool($val)){
+                $val = $val ? 'true' : 'false';
+            }elseif($val === null){
+                $val = 'null';
             }else{
                 $val = (string)$val;
             }

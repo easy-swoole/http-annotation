@@ -9,14 +9,36 @@
         let raw = null;
         const bodyKinds = new Set();
         const toXml = text => String(text).replace(/[&<>"']/g, char => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;'})[char]);
+        const isArrayType = type => type === 'array' || type === 'ARRAY';
+        const parseArrayItems = rawValue => {
+            const text = String(rawValue).trim();
+            if (text === '') return [];
+            try {
+                const decoded = JSON.parse(text);
+                if (Array.isArray(decoded)) return decoded.map(item => item == null ? '' : String(item));
+            } catch (_) {}
+            return text.split(',').map(item => item.trim());
+        };
         for (const field of fields) {
             const {name, source, value, type} = field;
             const scalar = value instanceof File ? value : String(value);
-            if (source === 'GET') query.push([name, scalar]);
+            if (source === 'GET') {
+                if (isArrayType(type)) {
+                    const key = name.endsWith('[]') ? name : name + '[]';
+                    for (const item of parseArrayItems(scalar)) query.push([key, item, true]);
+                } else {
+                    query.push([name, scalar, false]);
+                }
+            }
             else if (source === 'HEADER') headers.set(name, scalar);
             else if (source === 'POST') {
                 bodyKinds.add('form');
-                post.append(name, scalar);
+                if (isArrayType(type)) {
+                    const key = name.endsWith('[]') ? name : name + '[]';
+                    for (const item of parseArrayItems(scalar)) post.append(key, item);
+                } else {
+                    post.append(name, scalar);
+                }
             }
             else if (source === 'FILE') {
                 bodyKinds.add('form');
@@ -58,7 +80,10 @@
         if (bodyKinds.size > 1) throw new Error('JSON、XML、原始请求体和表单不能混合发送，请调整参数来源或取消勾选。');
         const url = new URL(path, location.href);
         if (!['http:', 'https:'].includes(url.protocol)) throw new Error('请填写 HTTP 或 HTTPS 请求地址');
-        for (const [name, value] of query) url.searchParams.set(name, value);
+        for (const [name, value, append] of query) {
+            if (append) url.searchParams.append(name, value);
+            else url.searchParams.set(name, value);
+        }
         const options = {method, headers, credentials: 'include'};
         if (bodyKinds.size && ['GET', 'HEAD'].includes(method)) throw new Error(method + ' 请求不能发送请求体');
         if (bodyKinds.has('json')) {

@@ -64,25 +64,34 @@
         const entries = Object.entries(params || {});
         if (!entries.length) return '<p>暂无参数</p>';
         let html = '<div class="parameter-table-scroll" role="region" aria-label="参数表格，可左右滚动" tabindex="0"><table class="parameter-table"><thead><tr><th>名称</th><th>类型</th><th>校验规则</th><th>说明</th><th>默认值</th><th>来源</th></tr></thead><tbody>';
-        const appendRow = (name, param) => {
-            const rules = Object.values(param.validateRules || {})
+        const appendRow = (name, param, depth = 0) => {
+            const ruleMap = param.validateRules || {};
+            const rules = Object.values(ruleMap)
                 .filter(rule => rule.msg != null && String(rule.msg).trim() !== '')
                 .map(rule => escapeHtml(rule.msg)).join('<br>');
+            const isRequired = Object.prototype.hasOwnProperty.call(ruleMap, 'Required')
+                || Object.prototype.hasOwnProperty.call(ruleMap, 'NotEmpty');
             const descriptionEmpty = param.description == null || String(param.description).trim() === '';
-            html += '<tr><td' + (param.deprecated === true ? ' class="param-deprecated"' : '') + '>'
-                + escapeHtml(name) + (param.deprecated === true ? '<span class="param-deprecated-label">已废弃</span>' : '')
-                + '</td><td>' + displayValue(param.type) + '</td><td' + (rules ? '' : ' class="cell-empty"') + '>' + (rules || '-')
+            const depthClass = depth > 0 ? 'param-depth-' + Math.min(depth, 3) : '';
+            const nameClasses = [param.deprecated === true ? 'param-deprecated' : '', depthClass].filter(Boolean).join(' ');
+            const prefix = depth > 0 ? '<span class="param-tree-prefix" aria-hidden="true">└</span>' : '';
+            const typeCell = param.type == null ? '-' : '<span class="param-type-badge">' + displayValue(param.type) + '</span>';
+            html += '<tr><td' + (nameClasses ? ' class="' + nameClasses + '"' : '') + '>'
+                + prefix + escapeHtml(name)
+                + (isRequired ? '<span class="param-required-badge">必填</span>' : '')
+                + (param.deprecated === true ? '<span class="param-deprecated-label">已废弃</span>' : '')
+                + '</td><td>' + typeCell + '</td><td' + (rules ? '' : ' class="cell-empty"') + '>' + (rules || '-')
                 + '</td><td' + (descriptionEmpty ? ' class="cell-empty"' : '') + '>'
                 + (descriptionEmpty ? '-' : displayValue(param.description)) + '</td><td>'
                 + displayValue(param.defaultValue) + '</td><td>'
                 + displayValue(Array.isArray(param.from) ? param.from.join(', ') : param.from) + '</td></tr>';
             for (const [childName, child] of Object.entries(param.children || {})) {
-                appendRow(name + '.' + childName, child);
+                appendRow(name + '.' + childName, child, depth + 1);
             }
-            if (param.items) appendRow(name + '[]', param.items);
+            if (param.items) appendRow(name + '[]', param.items, depth + 1);
         };
         for (const [name, param] of entries) {
-            appendRow(name, param);
+            appendRow(name, param, 0);
         }
         return html + '</tbody></table></div>';
     }
@@ -98,7 +107,11 @@
     }
 
     function examples(items, title) {
-        return items && items.length ? items.map((item, index) => '<h4>' + escapeHtml(title) + ' ' + (index + 1) + '</h4><pre><code>' + escapeHtml(item) + '</code></pre>').join('') : '<p>暂无示例</p>';
+        return items && items.length ? items.map((item, index) =>
+            '<div class="example-header"><h4>' + escapeHtml(title) + ' ' + (index + 1)
+            + '</h4><button type="button" class="copy-btn" data-copy-example="true">复制</button></div>'
+            + '<pre><code>' + escapeHtml(item) + '</code></pre>'
+        ).join('') : '<p>暂无示例</p>';
     }
 
     // 章节导航

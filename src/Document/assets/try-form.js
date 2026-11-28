@@ -1,19 +1,91 @@
+    function sampleValueForParam(param) {
+        if (!param) return '';
+        if (param.defaultValue !== undefined && param.defaultValue !== null) return param.defaultValue;
+        if (param.type === 'object' || param.children) {
+            const obj = {};
+            for (const [childName, child] of Object.entries(param.children || {})) {
+                obj[childName] = sampleValueForParam(child);
+            }
+            return obj;
+        }
+        if (param.type === 'array' || param.items) {
+            return param.items ? [sampleValueForParam(param.items)] : [];
+        }
+        if (param.type === 'INT') return 0;
+        if (param.type === 'FLOAT') return 0.0;
+        if (param.type === 'BOOLEAN') return false;
+        return '';
+    }
+
+    function defaultBodyTemplate(bodyType) {
+        if (activeTryApi && Array.isArray(activeTryApi.requestExamples) && activeTryApi.requestExamples.length) {
+            return String(activeTryApi.requestExamples[0]);
+        }
+        if (bodyType !== 'JSON') return '';
+        const bodyParams = Object.entries(activeTryParams || {}).filter(([, param]) => {
+            const sources = Array.isArray(param.from) ? param.from : (param.from ? [param.from] : []);
+            return sources.includes('JSON');
+        });
+        if (!bodyParams.length) return '';
+        if (bodyParams.length === 1 && bodyParams[0][0] === 'body' && bodyParams[0][1].type === 'array') {
+            return JSON.stringify(sampleValueForParam(bodyParams[0][1]), null, 2);
+        }
+        const skeleton = {};
+        for (const [name, param] of bodyParams) {
+            skeleton[name] = sampleValueForParam(param);
+        }
+        return JSON.stringify(skeleton, null, 2);
+    }
+
     function buildBodyEditor(bodyType, method) {
         const editor = document.createElement('div');
         editor.className = 'try-body-editor';
+        const header = document.createElement('div');
+        header.className = 'try-body-header';
         const label = document.createElement('label');
         label.htmlFor = 'try-raw-body';
         label.textContent = bodyType + ' 请求体';
+        const toolbar = document.createElement('div');
+        toolbar.className = 'try-body-toolbar';
         const input = document.createElement('textarea');
         input.id = 'try-raw-body';
         input.spellcheck = false;
         input.placeholder = bodyType === 'JSON' ? '{"msgId": "123"}' : bodyType === 'XML' ? '<request><msgId>123</msgId></request>' : '填写原始请求体';
+        const initialTemplate = defaultBodyTemplate(bodyType);
+        if (initialTemplate) input.value = initialTemplate;
+
+        if (bodyType === 'JSON') {
+            const formatBtn = document.createElement('button');
+            formatBtn.type = 'button';
+            formatBtn.className = 'try-tool-btn';
+            formatBtn.textContent = '格式化';
+            formatBtn.addEventListener('click', () => {
+                try {
+                    input.value = JSON.stringify(JSON.parse(input.value), null, 2);
+                    saveTryDraft();
+                } catch (_) {}
+            });
+            toolbar.append(formatBtn);
+        }
+        if (initialTemplate) {
+            const resetBtn = document.createElement('button');
+            resetBtn.type = 'button';
+            resetBtn.className = 'try-tool-btn';
+            resetBtn.textContent = '填充示例';
+            resetBtn.addEventListener('click', () => {
+                input.value = initialTemplate;
+                saveTryDraft();
+            });
+            toolbar.append(resetBtn);
+        }
+        header.append(label, toolbar);
+
         const hint = document.createElement('p');
         hint.className = 'try-hint';
         hint.textContent = ['GET', 'HEAD'].includes(method)
             ? method + ' 无法在浏览器中发送请求体，请将 Api::allowMethod 定义为 POST、PUT 或 PATCH。'
             : '将完整内容作为请求体原样发送。';
-        editor.append(label, input, hint);
+        editor.append(header, input, hint);
         return editor;
     }
 
@@ -31,7 +103,8 @@
         }
         const allowed = sources.filter(source =>
             !['DI', 'CONTEXT'].includes(source) && (!['GET', 'HEAD'].includes(method) || !['POST', 'JSON', 'XML', 'RAW_POST', 'FILE'].includes(source)));
-        const required = Object.prototype.hasOwnProperty.call(param.validateRules || {}, 'Required');
+        const required = Object.prototype.hasOwnProperty.call(param.validateRules || {}, 'Required')
+            || Object.prototype.hasOwnProperty.call(param.validateRules || {}, 'NotEmpty');
         const include = document.createElement('input');
         include.type = 'checkbox';
         include.className = 'try-include';
@@ -51,7 +124,11 @@
         value.setAttribute('aria-label', name + ' 参数值');
         const updateType = () => {
             value.type = param.type === 'FILE' || source.value === 'FILE' ? 'file' : 'text';
-            value.placeholder = source.value === 'COOKIE' ? '填写 Cookie ' + name + ' 的值' : source.value === 'HEADER' ? '填写请求头 ' + name + ' 的值' : '填写参数值';
+            const isArrayField = param.type === 'array' || param.type === 'ARRAY';
+            value.placeholder = source.value === 'COOKIE' ? '填写 Cookie ' + name + ' 的值'
+                : source.value === 'HEADER' ? '填写请求头 ' + name + ' 的值'
+                : isArrayField ? '填写数组，如 [1, 2] 或 1, 2'
+                : '填写参数值';
         };
         updateType();
         if (value.type !== 'file' && param.defaultValue != null) {
@@ -146,7 +223,7 @@
             include.checked = !include.disabled && input.type !== 'file' && saved.included;
         }
         const editor = document.getElementById('try-raw-body');
-        if (editor) editor.value = draft.body || '';
+        if (editor && typeof draft.body === 'string') editor.value = draft.body;
         if (draft.url) document.getElementById('try-url').value = draft.url;
         if (draft.timeout) document.getElementById('try-timeout').value = draft.timeout;
     }

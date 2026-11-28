@@ -12,6 +12,12 @@ const field = (name, source, value, type = 'STRING') => ({name, source, value, t
     assert.equal(query.url, 'http://localhost/users?q=a+%26+b');
     assert.equal(query.options.headers.get('X-Token'), 'token');
     assert.equal(query.options.body, undefined);
+    const getArrayJson = build('GET', [field('ids', 'GET', '[1, 2]', 'array')]);
+    assert.deepEqual(new URL(getArrayJson.url).searchParams.getAll('ids[]'), ['1', '2']);
+    const getArrayCsv = build('GET', [field('tags', 'GET', 'a, b, c', 'ARRAY')]);
+    assert.deepEqual(new URL(getArrayCsv.url).searchParams.getAll('tags[]'), ['a', 'b', 'c']);
+    const postArray = build('POST', [field('ids', 'POST', '[10, 20]', 'array')], 'http://localhost/api');
+    assert.deepEqual(postArray.options.body.getAll('ids[]'), ['10', '20']);
     const headerRequest = build('GET', [field('testHeader', 'HEADER', 'test-value')], 'http://localhost/api/common/message/unRead');
     assert.equal(headerRequest.options.headers.get('testHeader'), 'test-value');
     assert.equal(new URL(headerRequest.url).search, '');

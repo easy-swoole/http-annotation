@@ -22,7 +22,21 @@
         const hash = new URLSearchParams({group: JSON.parse(link.dataset.path).join('.'), api: link.dataset.api});
         link.href = '#' + hash.toString();
     }
-    content.addEventListener('click', openTryDialog);
+    content.addEventListener('click', event => {
+        const copyBtn = event.target.closest('button[data-copy-example]');
+        if (copyBtn) {
+            const pre = copyBtn.closest('.example-header')?.nextElementSibling;
+            const text = pre ? pre.textContent : '';
+            if (text && navigator.clipboard && navigator.clipboard.writeText) {
+                navigator.clipboard.writeText(text).then(() => {
+                    copyBtn.textContent = '已复制';
+                    setTimeout(() => { copyBtn.textContent = '复制'; }, 1500);
+                }).catch(() => {});
+            }
+            return;
+        }
+        openTryDialog(event);
+    });
     tryForm.addEventListener('submit', runTryRequest);
     tryForm.addEventListener('input', saveTryDraft);
     tryForm.addEventListener('change', saveTryDraft);
