@@ -226,6 +226,9 @@ class IsDomain extends AbstractValidator
         'ZERO', 'ZIP', 'ZM', 'ZONE', 'ZUERICH', 'ZW',
     ];
 
+    /** @var array<string, int>|null 哈希表缓存，将 TLD 查找从 O(N) 降为 O(1)。 */
+    private static ?array $tldMap = null;
+
     public function __construct(string|null $errorMsg = null)
     {
         if ($errorMsg !== null) {
@@ -235,7 +238,8 @@ class IsDomain extends AbstractValidator
 
     private function checkTLD($input): bool
     {
-        return in_array(mb_strtoupper((string)$input), self::TLD_LIST);
+        self::$tldMap ??= array_flip(self::TLD_LIST);
+        return isset(self::$tldMap[mb_strtoupper((string)$input)]);
     }
 
     private function checkPart($input): bool

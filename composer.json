@@ -21,6 +21,7 @@
         "ext-json": "*",
         "psr/http-message": "^1.0",
         "easyswoole/http": "3.x",
+        "easyswoole/spl": "^2.2",
         "ext-mbstring": "*",
         "ext-dom": "*",
         "ext-simplexml": "*",

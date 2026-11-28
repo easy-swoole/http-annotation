@@ -495,6 +495,13 @@ public function create(array $box_list, ShipperAddressDto $shipper_address, arra
 嵌套字段的约定：
 
 - DTO 类的 `public` 非静态属性上标注 `#[Param]`、`#[ObjectParam]`、`#[ListParam]`；`name`、`type`、`value` 和嵌套 `ObjectParam::class` 默认从属性名、PHP 类型和属性默认值自动推断，显式传入时以显式值为准。DTO 属性禁止定义 `ignoreAction`。
+- **推荐继承 `EasySwoole\HttpAnnotation\Bean\AbstractDto`（继承自 `EasySwoole\Spl\SplBean`）**：
+  - 不强制继承，普通 POPO 类同样可用；
+  - 继承 `AbstractDto`（或 `SplBean`）后，DTO 自动获得 `$dto->toArray()`（递归序列化嵌套 DTO / 列表）、`JsonSerializable`、`__toString()` 能力，且 `DtoSchemaCache::hydrate()` 会在全部字段校验转换完成后通过 `new $class($propData)` 构造，确保 `protected function initialize(): void` 能读取完整的请求数据执行派生计算或清洗。
+- **缺省对象创建与默认值复用说明**：
+  - 声明为可空属性（如 `public ?DangerousDetailDto $detail = null`）并搭配 `Optional()` 时，请求未传该 key 不会自动创建对象，保持 `null`；
+  - 声明为非可空属性（如 `public ConfigDto $config`）且未配置 `Optional`、`Required`、`NotEmpty` 时，请求未传该 key 会自动以空对象进入子字段校验，并为本次请求实例化一个全新的独立 DTO 对象（若子字段有必填则报具体子字段错误）；
+  - 若在 `Param::value` 或属性默认值中直接传入**已创建的对象实例**，该默认对象会按浅拷贝在多次请求间复用；在 Swoole 常驻协程环境下，建议默认值仅使用标量、`null` 或数组，避免可变对象导致请求间互相污染。
 - `ObjectParam` 默认将校验通过的数据实例化为对应 DTO 对象（设置 `asArray: true` 可保留关联数组）。`ListParam` 支持 `itemClass`（`list<Bean>`）、`itemType`/`itemValidate`（标量列表）和 `itemList`（多维列表），三者互斥。
 - `ListParam` 要求连续列表；来源为 `ParamFrom::XML` 时，SimpleXML 退化的单元素会自动归一化为单元素列表。`ObjectParam` 接受关联数组并兼容空对象 `[]`；需要非空时搭配 `NotEmpty`。
 - 所有兄弟字段先解析再校验。`RequiredIf`、`EqualWithColumn` 等跨字段规则仅查找当前对象的兄弟字段，不自动回退到顶层参数。

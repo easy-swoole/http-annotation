@@ -126,7 +126,11 @@ abstract class AnnotationController extends Controller
             if (!isset($finalParams[$name])) {
                 continue;
             }
-            $validateRequest = new ValidateRequest($finalParams[$name]);
+            $param = $finalParams[$name];
+            if ($param->validate === [] && $param::class === Param::class) {
+                continue;
+            }
+            $validateRequest = new ValidateRequest($param);
             $validateRequest->allDefineParams = $finalParams;
             $validateRequest->callClass = static::class;
             $validateRequest->callMethod = $this->getActionName();

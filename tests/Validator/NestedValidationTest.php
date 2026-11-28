@@ -134,6 +134,40 @@ class NestedValidationTest extends TestCase
         self::assertSame([], $this->parse($definition, [])->parsedValue());
     }
 
+    public function testNonNullableObjectParamAutoCreatesFreshInstanceWhileNullableStaysNull(): void
+    {
+        $definition = new ObjectParam('order', class: AutoCreateHolderDto::class);
+        /** @var AutoCreateHolderDto $first */
+        $first = $this->parse($definition, [])->parsedValue();
+        /** @var AutoCreateHolderDto $second */
+        $second = $this->parse($definition, [])->parsedValue();
+
+        // 非可空属性自动创建独立新实例；可空 + Optional 保持 null 不创建
+        self::assertInstanceOf(DefaultConfigDto::class, $first->config);
+        self::assertSame(30, $first->config->timeout);
+        self::assertInstanceOf(DefaultConfigDto::class, $second->config);
+        self::assertNotSame($first->config, $second->config);
+        self::assertNull($first->optionalConfig);
+
+        // 非可空属性若显式配置 Required，缺省仍先被 Required 拦截
+        try {
+            $this->parse(new ObjectParam('order', class: RequiredObjectHolderDto::class), []);
+            self::fail('Expected Required failure');
+        } catch (ParamValidateFail $exception) {
+            self::assertSame('order.config', $exception->getParamName());
+            self::assertInstanceOf(Required::class, $exception->getFailRule());
+        }
+
+        // 非可空属性未配 Required，但内部子字段必填时，自动进入子字段并精准报错
+        try {
+            $this->parse(new ObjectParam('order', class: NonNullableRequiredChildHolderDto::class), []);
+            self::fail('Expected child Required failure');
+        } catch (ParamValidateFail $exception) {
+            self::assertSame('order.detail.id', $exception->getParamName());
+            self::assertInstanceOf(Required::class, $exception->getFailRule());
+        }
+    }
+
     public function testNestedFailureReportsFullPathLeafRuleAndMessageMap(): void
     {
         $definition = new ListParam('boxes', itemClass: DeepFailureOuterDto::class);
@@ -288,6 +322,110 @@ class NestedValidationTest extends TestCase
         $this->expectException(ParamValidateFail::class);
         $this->parse($definition, ['length' => '1.2345']);
     }
+
+    public function testAbstractDtoHydratesThroughSplBeanWithInitializeAndToArray(): void
+    {
+        $definition = new ObjectParam('order', class: SplBeanOrderDto::class);
+        /** @var SplBeanOrderDto $dto */
+        $dto = $this->parse($definition, [
+            'first_name' => 'Zhang',
+            'last_name' => 'San',
+            'address' => ['city' => 'Xiamen'],
+            'items' => [
+                ['sku' => 'A1', 'qty' => '2'],
+                ['sku' => 'B2', 'qty' => '3'],
+            ],
+        ])->parsedValue();
+
+        self::assertInstanceOf(SplBeanOrderDto::class, $dto);
+        self::assertSame('Zhang San', $dto->fullName);
+        self::assertSame('Xiamen', $dto->address->city);
+        self::assertCount(2, $dto->items);
+        self::assertSame([
+            'firstName' => 'Zhang',
+            'lastName' => 'San',
+            'fullName' => 'Zhang San',
+            'address' => ['city' => 'Xiamen'],
+            'items' => [
+                ['sku' => 'A1', 'qty' => 2],
+                ['sku' => 'B2', 'qty' => 3],
+            ],
+        ], $dto->toArray());
+        self::assertStringContainsString('"city":"Xiamen"', (string)$dto);
+    }
+
+    public function testExplicitNullInObjectParamIsNotReplacedByDefaultValue(): void
+    {
+        $definition = new ObjectParam('holder', class: ExplicitNullHolderDto::class);
+        /** @var ExplicitNullHolderDto $dto */
+        $dto = $this->parse($definition, ['nickname' => null])->parsedValue();
+        self::assertNull($dto->nickname);
+        self::assertNull($dto->noDefaultNullable);
+
+        // 未传可空无默认值且 ignorePassArgWhenNotSet=true 的字段，应初始化为 null 而不是未初始化
+        /** @var ExplicitNullHolderDto $emptyDto */
+        $emptyDto = $this->parse($definition, [])->parsedValue();
+        self::assertSame('guest', $emptyDto->nickname);
+        self::assertNull($emptyDto->noDefaultNullable);
+
+        // 非空 ObjectParam 显式传 null 应校验失败，而不是当作未传自动创建默认对象
+        $autoHolder = new ObjectParam('auto', class: AutoCreateHolderDto::class);
+        try {
+            $this->parse($autoHolder, ['config' => null]);
+            self::fail('Expected explicit null on non-nullable ObjectParam to fail');
+        } catch (ParamValidateFail) {
+            $this->addToAssertionCount(1);
+        }
+
+        // 嵌套字段显式传 null 必须被 Required 拒绝
+        $requiredDto = new ObjectParam('req', class: RequiredIdDto::class);
+        try {
+            $this->parse($requiredDto, ['id' => null]);
+            self::fail('Expected explicit null on Required nested field to fail');
+        } catch (ParamValidateFail $e) {
+            self::assertSame('Required', $e->getFailRule()::ruleName());
+        }
+
+        // 自定义构造器的 SplBean 子类不应把整个 $propData 误传给第一个构造参数
+        $customCtorDef = new ObjectParam('custom', class: CustomCtorSplBeanDto::class);
+        /** @var CustomCtorSplBeanDto $customDto */
+        $customDto = $this->parse($customCtorDef, ['name' => 'ok', 'tags' => ['a', 'b']])->parsedValue();
+        self::assertSame('ok', $customDto->name);
+        self::assertSame(['a', 'b'], $customDto->tags);
+        self::assertSame([], $customDto->ctorReceived);
+
+        // 重写 execute() 的自定义验证器不得被绕过
+        $customRule = new CustomExecuteOverrideValidator();
+        $param = new Param('x', validate: [$customRule]);
+        $param->parseValue('val', true);
+        try {
+            \EasySwoole\HttpAnnotation\Validator\AbstractInterface\AbstractValidator::validateParam(
+                new ValidateRequest($param, new Request(), ['x' => $param])
+            );
+            self::fail('Expected overridden execute() to reject');
+        } catch (ParamValidateFail) {
+            self::assertTrue($customRule->executeCalled);
+        }
+
+        // 省略字段时，构造器已初始化的可空属性必须保留构造器设置的值，不能被覆盖为 null
+        $ctorInitDef = new ObjectParam('ctorInit', class: CtorInitializedNullableDto::class);
+        /** @var CtorInitializedNullableDto $ctorInitDto */
+        $ctorInitDto = $this->parse($ctorInitDef, [])->parsedValue();
+        self::assertSame('guest', $ctorInitDto->name);
+
+        // 非可空无默认值 ObjectParam 不能同时启用 ignorePassArgWhenNotSet
+        try {
+            $this->parse(new ObjectParam('conflict', class: ConflictingIgnoreObjectDto::class), []);
+            self::fail('Expected Annotation exception for conflicting ignorePassArgWhenNotSet');
+        } catch (Annotation $e) {
+            self::assertStringContainsString('ignorePassArgWhenNotSet', $e->getMessage());
+        }
+
+        // 但无条件 Required 的非可空 ObjectParam 允许搭配 ignorePassArgWhenNotSet
+        /** @var RequiredIgnoreObjectDto $reqIgnoreDto */
+        $reqIgnoreDto = $this->parse(new ObjectParam('reqIgnore', class: RequiredIgnoreObjectDto::class), ['config' => []])->parsedValue();
+        self::assertSame(30, $reqIgnoreDto->config->timeout);
+    }
 }
 
 class EmptyDto {}
@@ -396,4 +534,140 @@ class NestedCountingCallback implements ValidateFuncInterface
     public int $calls = 0;
     public function execute(ValidateRequest $validateRequest): bool { return ++$this->calls === 1; }
     public function functionName(): string { return 'nested counter'; }
+}
+
+class DefaultConfigDto
+{
+    #[Param]
+    public int $timeout = 30;
+}
+
+class AutoCreateHolderDto
+{
+    #[ObjectParam]
+    public DefaultConfigDto $config;
+
+    #[ObjectParam(validate: [new Optional()])]
+    public ?DefaultConfigDto $optionalConfig = null;
+}
+
+class RequiredObjectHolderDto
+{
+    #[ObjectParam(validate: [new Required()])]
+    public DefaultConfigDto $config;
+}
+
+class NonNullableRequiredChildHolderDto
+{
+    #[ObjectParam]
+    public RequiredIdDto $detail;
+}
+
+class SplBeanAddressDto extends \EasySwoole\HttpAnnotation\Bean\AbstractDto
+{
+    #[Param(validate: [new Required()])]
+    public string $city;
+}
+
+class SplBeanItemDto extends \EasySwoole\HttpAnnotation\Bean\AbstractDto
+{
+    #[Param(validate: [new Required()])]
+    public string $sku;
+
+    #[Param(validate: [new Required(), new Integer()])]
+    public int $qty;
+}
+
+class SplBeanOrderDto extends \EasySwoole\HttpAnnotation\Bean\AbstractDto
+{
+    #[Param(name: 'first_name', validate: [new Required()])]
+    public string $firstName;
+
+    #[Param(name: 'last_name', validate: [new Required()])]
+    public string $lastName;
+
+    public string $fullName = '';
+
+    #[\EasySwoole\Spl\Attribute\ConvertBean(SplBeanAddressDto::class)]
+    #[ObjectParam]
+    public SplBeanAddressDto $address;
+
+    /** @var list<SplBeanItemDto> */
+    #[ListParam(itemClass: SplBeanItemDto::class)]
+    public array $items = [];
+
+    protected function initialize(): void
+    {
+        $this->fullName = trim($this->firstName . ' ' . $this->lastName);
+    }
+}
+
+class ExplicitNullHolderDto extends \EasySwoole\HttpAnnotation\Bean\AbstractDto
+{
+    #[Param(validate: [new Optional()], ignorePassArgWhenNotSet: true)]
+    public ?string $nickname = 'guest';
+
+    #[Param(validate: [new Optional()], ignorePassArgWhenNotSet: true)]
+    public ?string $noDefaultNullable;
+}
+
+class CustomCtorSplBeanDto extends \EasySwoole\HttpAnnotation\Bean\AbstractDto
+{
+    public array $ctorReceived = [];
+
+    #[Param(validate: [new Required()])]
+    public string $name = '';
+
+    #[ListParam(itemType: ParamType::STRING)]
+    public array $tags = [];
+
+    public function __construct(array $initialTags = [])
+    {
+        $this->ctorReceived = $initialTags;
+        parent::__construct();
+    }
+}
+
+class CustomExecuteOverrideValidator extends \EasySwoole\HttpAnnotation\Validator\AbstractInterface\AbstractValidator
+{
+    public bool $executeCalled = false;
+
+    public function execute(ValidateRequest $request): bool
+    {
+        $this->executeCalled = true;
+        return false;
+    }
+
+    protected function validate(ValidateRequest $validateRequest): bool
+    {
+        return true;
+    }
+
+    public static function ruleName(): string
+    {
+        return 'CustomExecuteOverride';
+    }
+}
+
+class CtorInitializedNullableDto
+{
+    #[Param(validate: [new Optional()], ignorePassArgWhenNotSet: true)]
+    public ?string $name;
+
+    public function __construct()
+    {
+        $this->name = 'guest';
+    }
+}
+
+class ConflictingIgnoreObjectDto
+{
+    #[ObjectParam(ignorePassArgWhenNotSet: true)]
+    public DefaultConfigDto $config;
+}
+
+class RequiredIgnoreObjectDto
+{
+    #[ObjectParam(validate: [new Required()], ignorePassArgWhenNotSet: true)]
+    public DefaultConfigDto $config;
 }

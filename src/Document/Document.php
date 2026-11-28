@@ -334,6 +334,9 @@ class Document
             );
         } elseif ($api->requestParam instanceof ListParam) {
             $info['requestParams'] = $this->buildRequestParams(['body' => $api->requestParam]);
+            if (isset($info['requestParams']['body'])) {
+                $info['requestParams']['body']['isRoot'] = true;
+            }
         } else {
             $info['requestParams'] = $this->buildRequestParams($api->requestParam);
         }

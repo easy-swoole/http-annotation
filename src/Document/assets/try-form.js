@@ -1,33 +1,69 @@
     function sampleValueForParam(param) {
         if (!param) return '';
         if (param.defaultValue !== undefined && param.defaultValue !== null) return param.defaultValue;
-        if (param.type === 'object' || param.children) {
+        const type = String(param.type || '').toUpperCase();
+        if (type === 'OBJECT' || param.children) {
             const obj = {};
             for (const [childName, child] of Object.entries(param.children || {})) {
                 obj[childName] = sampleValueForParam(child);
             }
             return obj;
         }
-        if (param.type === 'array' || param.items) {
+        if (type === 'ARRAY' || param.items) {
             return param.items ? [sampleValueForParam(param.items)] : [];
         }
-        if (param.type === 'INT') return 0;
-        if (param.type === 'FLOAT') return 0.0;
-        if (param.type === 'BOOLEAN') return false;
+        if (type === 'INT') return 0;
+        if (type === 'FLOAT') return 0.0;
+        if (type === 'BOOLEAN') return false;
+        return '';
+    }
+
+    function pickMatchingRequestExample(bodyType, expectRootArray) {
+        if (!activeTryApi || !Array.isArray(activeTryApi.requestExamples) || !activeTryApi.requestExamples.length) {
+            return '';
+        }
+        for (const item of activeTryApi.requestExamples) {
+            const text = String(item || '').trim();
+            if (!text) continue;
+            if (bodyType === 'JSON') {
+                try {
+                    const decoded = JSON.parse(text);
+                    if (expectRootArray) {
+                        if (Array.isArray(decoded)) return String(item);
+                    } else if (decoded !== null && typeof decoded === 'object' && !Array.isArray(decoded)) {
+                        return String(item);
+                    }
+                } catch (_) {}
+            } else if (bodyType === 'XML') {
+                if (text.startsWith('<')) {
+                    try {
+                        const parsed = new DOMParser().parseFromString(text, 'application/xml');
+                        if (!parsed.querySelector('parsererror')) return String(item);
+                    } catch (_) {}
+                }
+            } else {
+                return String(item);
+            }
+        }
         return '';
     }
 
     function defaultBodyTemplate(bodyType) {
-        if (activeTryApi && Array.isArray(activeTryApi.requestExamples) && activeTryApi.requestExamples.length) {
-            return String(activeTryApi.requestExamples[0]);
-        }
-        if (bodyType !== 'JSON') return '';
         const bodyParams = Object.entries(activeTryParams || {}).filter(([, param]) => {
             const sources = Array.isArray(param.from) ? param.from : (param.from ? [param.from] : []);
             return sources.includes('JSON');
         });
+        const expectRootArray = bodyType === 'JSON'
+            && bodyParams.length === 1
+            && bodyParams[0][1].isRoot === true
+            && String(bodyParams[0][1].type || '').toUpperCase() === 'ARRAY';
+        const matchedExample = pickMatchingRequestExample(bodyType, expectRootArray);
+        if (matchedExample) {
+            return matchedExample;
+        }
+        if (bodyType !== 'JSON') return '';
         if (!bodyParams.length) return '';
-        if (bodyParams.length === 1 && bodyParams[0][0] === 'body' && bodyParams[0][1].type === 'array') {
+        if (expectRootArray) {
             return JSON.stringify(sampleValueForParam(bodyParams[0][1]), null, 2);
         }
         const skeleton = {};
@@ -35,6 +71,53 @@
             skeleton[name] = sampleValueForParam(param);
         }
         return JSON.stringify(skeleton, null, 2);
+    }
+
+    function formatJsonPreservingNumbers(raw) {
+        JSON.parse(raw);
+        let out = '';
+        let indent = 0;
+        let inString = false;
+        let escaped = false;
+        for (let i = 0; i < raw.length; i++) {
+            const ch = raw[i];
+            if (inString) {
+                out += ch;
+                if (escaped) {
+                    escaped = false;
+                } else if (ch === '\\') {
+                    escaped = true;
+                } else if (ch === '"') {
+                    inString = false;
+                }
+                continue;
+            }
+            if (ch === ' ' || ch === '\t' || ch === '\n' || ch === '\r') continue;
+            if (ch === '"') {
+                inString = true;
+                out += ch;
+            } else if (ch === '{' || ch === '[') {
+                let j = i + 1;
+                while (j < raw.length && (raw[j] === ' ' || raw[j] === '\t' || raw[j] === '\n' || raw[j] === '\r')) j++;
+                if ((ch === '{' && raw[j] === '}') || (ch === '[' && raw[j] === ']')) {
+                    out += ch + raw[j];
+                    i = j;
+                } else {
+                    indent++;
+                    out += ch + '\n' + '  '.repeat(indent);
+                }
+            } else if (ch === '}' || ch === ']') {
+                indent = Math.max(0, indent - 1);
+                out += '\n' + '  '.repeat(indent) + ch;
+            } else if (ch === ',') {
+                out += ',\n' + '  '.repeat(indent);
+            } else if (ch === ':') {
+                out += ': ';
+            } else {
+                out += ch;
+            }
+        }
+        return out;
     }
 
     function buildBodyEditor(bodyType, method) {
@@ -61,7 +144,7 @@
             formatBtn.textContent = '格式化';
             formatBtn.addEventListener('click', () => {
                 try {
-                    input.value = JSON.stringify(JSON.parse(input.value), null, 2);
+                    input.value = formatJsonPreservingNumbers(input.value);
                     saveTryDraft();
                 } catch (_) {}
             });

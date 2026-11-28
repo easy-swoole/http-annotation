@@ -10,22 +10,114 @@
         const bodyKinds = new Set();
         const toXml = text => String(text).replace(/[&<>"']/g, char => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;'})[char]);
         const isArrayType = type => type === 'array' || type === 'ARRAY';
-        const parseArrayItems = rawValue => {
+        const splitTopLevelJson = inner => {
+            const trimmed = inner.trim();
+            if (trimmed === '') return [];
+            const parts = [];
+            let start = 0;
+            let depth = 0;
+            let inString = false;
+            let escaped = false;
+            for (let i = 0; i < trimmed.length; i++) {
+                const ch = trimmed[i];
+                if (inString) {
+                    if (escaped) escaped = false;
+                    else if (ch === '\\') escaped = true;
+                    else if (ch === '"') inString = false;
+                    continue;
+                }
+                if (ch === '"') inString = true;
+                else if (ch === '[' || ch === '{') depth++;
+                else if (ch === ']' || ch === '}') depth--;
+                else if (ch === ',' && depth === 0) {
+                    parts.push(trimmed.slice(start, i).trim());
+                    start = i + 1;
+                }
+            }
+            parts.push(trimmed.slice(start).trim());
+            return parts;
+        };
+        const decodeScalarToken = token => {
+            if (token === 'null') return '';
+            if (token.startsWith('"')) {
+                return String(JSON.parse(token));
+            }
+            return token;
+        };
+        const expandJsonValueToPairs = (baseKey, token, pairs, fieldName) => {
+            if (token.startsWith('[')) {
+                const items = splitTopLevelJson(token.slice(1, -1));
+                if (items.length === 0) {
+                    throw new Error(fieldName + ' 为空数组或包含空数组，GET/POST 表单无法无损编码，请改用 JSON 请求体');
+                }
+                const allScalar = items.every(item => !item.startsWith('[') && !item.startsWith('{'));
+                items.forEach((item, index) => {
+                    if (allScalar) {
+                        pairs.push([baseKey + '[]', decodeScalarToken(item)]);
+                    } else {
+                        expandJsonValueToPairs(baseKey + '[' + index + ']', item, pairs, fieldName);
+                    }
+                });
+                return;
+            }
+            if (token.startsWith('{')) {
+                const entries = splitTopLevelJson(token.slice(1, -1));
+                if (entries.length === 0) {
+                    throw new Error(fieldName + ' 包含空对象，GET/POST 表单无法无损编码，请改用 JSON 请求体');
+                }
+                for (const entry of entries) {
+                    let colon = -1;
+                    let inString = false;
+                    let escaped = false;
+                    for (let i = 0; i < entry.length; i++) {
+                        const ch = entry[i];
+                        if (inString) {
+                            if (escaped) escaped = false;
+                            else if (ch === '\\') escaped = true;
+                            else if (ch === '"') inString = false;
+                            continue;
+                        }
+                        if (ch === '"') inString = true;
+                        else if (ch === ':') { colon = i; break; }
+                    }
+                    if (colon === -1) continue;
+                    const propName = String(JSON.parse(entry.slice(0, colon).trim()));
+                    if (propName === '' || /[[\]\0]/.test(propName)) {
+                        throw new Error(fieldName + ' 包含无法在 GET/POST 表单键中安全编码的属性名：' + propName);
+                    }
+                    const propVal = entry.slice(colon + 1).trim();
+                    expandJsonValueToPairs(baseKey + '[' + propName + ']', propVal, pairs, fieldName);
+                }
+                return;
+            }
+            pairs.push([baseKey, decodeScalarToken(token)]);
+        };
+        const parseArrayFieldPairs = (name, rawValue) => {
             const text = String(rawValue).trim();
             if (text === '') return [];
-            try {
-                const decoded = JSON.parse(text);
-                if (Array.isArray(decoded)) return decoded.map(item => item == null ? '' : String(item));
-            } catch (_) {}
-            return text.split(',').map(item => item.trim());
+            const baseKey = name.endsWith('[]') ? name.slice(0, -2) : name;
+            if (text.startsWith('[')) {
+                let decoded;
+                try {
+                    decoded = JSON.parse(text);
+                } catch (_) {
+                    throw new Error(name + ' 的 JSON 数组格式错误');
+                }
+                if (!Array.isArray(decoded)) {
+                    throw new Error(name + ' 必须是有效的 JSON 数组');
+                }
+                const pairs = [];
+                expandJsonValueToPairs(baseKey, text, pairs, name);
+                return pairs;
+            }
+            return text.split(',').map(item => [baseKey + '[]', item.trim()]);
         };
         for (const field of fields) {
             const {name, source, value, type} = field;
             const scalar = value instanceof File ? value : String(value);
             if (source === 'GET') {
                 if (isArrayType(type)) {
-                    const key = name.endsWith('[]') ? name : name + '[]';
-                    for (const item of parseArrayItems(scalar)) query.push([key, item, true]);
+                    for (const [key, item] of parseArrayFieldPairs(name, scalar)) query.push([key, item, true]);
                 } else {
                     query.push([name, scalar, false]);
                 }
@@ -34,8 +126,7 @@
             else if (source === 'POST') {
                 bodyKinds.add('form');
                 if (isArrayType(type)) {
-                    const key = name.endsWith('[]') ? name : name + '[]';
-                    for (const item of parseArrayItems(scalar)) post.append(key, item);
+                    for (const [key, item] of parseArrayFieldPairs(name, scalar)) post.append(key, item);
                 } else {
                     post.append(name, scalar);
                 }
@@ -144,7 +235,7 @@
             onResponse(response);
             const text = await response.text();
             let body = text;
-            try { body = JSON.stringify(JSON.parse(text), null, 2); } catch (_) {}
+            try { body = formatJsonPreservingNumbers(text); } catch (_) {}
             return {body: body || '（空响应）', error: null};
         } catch (error) {
             return {body: '', error: timedOut ? '请求超时（' + timeoutMs / 1000 + ' 秒）'

@@ -14,6 +14,9 @@ use EasySwoole\HttpAnnotation\Enum\ParamFrom;
 use EasySwoole\HttpAnnotation\Enum\ParamType;
 use EasySwoole\HttpAnnotation\Exception\ParamValidateFail;
 use EasySwoole\HttpAnnotation\Tests\Support\CoroutineRunner;
+use EasySwoole\HttpAnnotation\Validator\AbstractInterface\ValidateFuncInterface;
+use EasySwoole\HttpAnnotation\Validator\Bean\ValidateRequest;
+use EasySwoole\HttpAnnotation\Validator\Func;
 use EasySwoole\HttpAnnotation\Validator\Integer;
 use EasySwoole\HttpAnnotation\Validator\IsList;
 use EasySwoole\HttpAnnotation\Validator\IsObject;
@@ -22,6 +25,7 @@ use EasySwoole\HttpAnnotation\Validator\MsgMap\ChineseMap;
 use EasySwoole\HttpAnnotation\Validator\NotEmpty;
 use EasySwoole\HttpAnnotation\Validator\Required;
 use PHPUnit\Framework\TestCase;
+use Swoole\Coroutine;
 
 class NestedControllerTest extends TestCase
 {
@@ -151,6 +155,81 @@ class NestedControllerTest extends TestCase
             }
         });
     }
+
+    public function testConcurrentCoroutinesDoNotPolluteDtoInstancesOrValidators(): void
+    {
+        $results = [];
+        CoroutineRunner::run(function () use (&$results): void {
+            foreach ([101, 202] as $id) {
+                Coroutine::create(function () use ($id, &$results): void {
+                    $request = new Request();
+                    $request->withMethod('POST');
+                    $request->getBody()->write(json_encode([
+                        'boxes' => [['id' => (string)$id]],
+                        'flat' => (string)$id,
+                    ]));
+                    $controller = new ConcurrentDtoController($request, new Response(), 'create');
+                    $controller->__hook();
+                    $results[$id] = $controller->received;
+                });
+            }
+        });
+
+        self::assertCount(2, $results);
+        self::assertInstanceOf(ConcurrentOrderDto::class, $results[101]);
+        self::assertInstanceOf(ConcurrentOrderDto::class, $results[202]);
+        self::assertNotSame($results[101], $results[202]);
+        self::assertNotSame($results[101]->boxes[0], $results[202]->boxes[0]);
+        self::assertSame(101, $results[101]->flat);
+        self::assertSame(101, $results[101]->boxes[0]->id);
+        self::assertSame(202, $results[202]->flat);
+        self::assertSame(202, $results[202]->boxes[0]->id);
+    }
+}
+
+class CoroutineYieldValidator implements ValidateFuncInterface
+{
+    public int $calls = 0;
+
+    public function execute(ValidateRequest $validateRequest): bool
+    {
+        $this->calls++;
+        Coroutine::sleep(0.005);
+        return $this->calls === 1;
+    }
+
+    public function functionName(): string
+    {
+        return 'coroutine_yield';
+    }
+}
+
+class ConcurrentBoxDto
+{
+    #[Param(validate: [new Required(), new Integer(), new Func(new CoroutineYieldValidator())])]
+    public int $id;
+}
+
+class ConcurrentOrderDto
+{
+    #[ListParam(itemClass: ConcurrentBoxDto::class, validate: [new NotEmpty()])]
+    public array $boxes = [];
+
+    #[Param(validate: [new Integer()])]
+    public int $flat;
+}
+
+class ConcurrentDtoController extends AnnotationController
+{
+    public ?ConcurrentOrderDto $received = null;
+
+    #[Api(allowMethod: HttpMethod::POST, requestParam: new ObjectParam(from: ParamFrom::JSON, class: ConcurrentOrderDto::class))]
+    public function create(ConcurrentOrderDto $order): void
+    {
+        $this->received = $order;
+    }
+
+    protected function __getValidateRuleMapClass(): string { return ChineseMap::class; }
 }
 
 class RootOrderDto

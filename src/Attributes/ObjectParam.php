@@ -73,10 +73,18 @@ class ObjectParam extends Param
 
         $definitions = DtoSchemaCache::getInstance()->getFields($this->class);
         $params = [];
+        $explicitKeys = [];
         $hitSource = $this->hitSource();
         foreach ($definitions as $fieldName => $definition) {
             $param = clone $definition;
-            $param->parseValue($data[$fieldName] ?? null, isset($data[$fieldName]), $hitSource);
+            $keyExists = array_key_exists($fieldName, $data);
+            $explicitKeys[$fieldName] = $keyExists;
+            $hasSet = $keyExists && $data[$fieldName] !== null;
+            $param->parseValue($data[$fieldName] ?? null, $hasSet, $hitSource);
+            // 显式传入 null 时保持 hasSet=false（与单层 Required 语义一致），同时保留 null 不被默认值覆盖。
+            if ($keyExists && $data[$fieldName] === null) {
+                $param->setParsedValue(null);
+            }
             $params[$fieldName] = $param;
         }
 
@@ -93,7 +101,7 @@ class ObjectParam extends Param
             $context->depth = $validateRequest->depth + 1;
             AbstractValidator::validateParam($context, $validateMsgMapClass);
 
-            if ($param->ignorePassArgWhenNotSet && !$param->hasSet()) {
+            if ($param->ignorePassArgWhenNotSet && !$explicitKeys[$fieldName]) {
                 unset($data[$fieldName]);
             } else {
                 $data[$fieldName] = $param->parsedValue();
