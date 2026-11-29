@@ -167,6 +167,16 @@ class Param
     }
 
     /**
+     * 命中参数来源并完成类型转换后的统一归一化钩子（例如 ListParam 的 XML 单元素包装）。
+     * 仅在 hasSet 为 true 时由 ParamParseState 调用，缺省值保持原样。
+     * @internal
+     */
+    public function normalizeParsedValue(mixed $value, ?ParamFrom $hitSource): mixed
+    {
+        return $value;
+    }
+
+    /**
      * 校验参数自身的结构（如 ObjectParam / ListParam 的子字段与元素）。
      * 普通标量 Param 无需额外结构校验。
      * @internal

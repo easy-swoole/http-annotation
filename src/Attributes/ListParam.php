@@ -11,7 +11,6 @@ use EasySwoole\HttpAnnotation\Exception\Annotation;
 use EasySwoole\HttpAnnotation\Validator\AbstractInterface\AbstractValidator;
 use EasySwoole\HttpAnnotation\Validator\Bean\ValidateRequest;
 use EasySwoole\HttpAnnotation\Validator\IsList;
-use Psr\Http\Message\ServerRequestInterface;
 
 #[Attribute(Attribute::TARGET_METHOD | Attribute::TARGET_PROPERTY | Attribute::IS_REPEATABLE)]
 class ListParam extends Param
@@ -69,52 +68,18 @@ class ListParam extends Param
         return $this->itemTemplate;
     }
 
-    public function parsedValue(?ServerRequestInterface $request = null)
-    {
-        $wasUnparsed = $request !== null && !$this->hasSet();
-        $value = parent::parsedValue($request);
-        if ($wasUnparsed && $this->hasSet()) {
-            $value = $this->normalizeXmlSingleItem($value);
-        }
-        return $value;
-    }
-
-    /** @internal */
-    public function parseRootValue(ServerRequestInterface $request): mixed
-    {
-        $wasUnparsed = !$this->hasSet();
-        $value = parent::parseRootValue($request);
-        if ($wasUnparsed && $this->hasSet()) {
-            $value = $this->normalizeXmlSingleItem($value);
-        }
-        return $value;
-    }
-
-    /** @internal */
-    public function parseValue(mixed $value, bool $hasSet = true, ?ParamFrom $hitSource = null): void
-    {
-        parent::parseValue($value, $hasSet, $hitSource);
-        if ($hasSet) {
-            $this->normalizeXmlSingleItem(parent::parsedValue());
-        }
-    }
-
     /**
      * XML 同名子节点仅出现 1 次时，SimpleXML 解码会退化为标量或关联数组；
      * 在明确声明为 ListParam 且来源为 XML 时，将其归一化为单元素列表。
+     * @internal
      */
-    private function normalizeXmlSingleItem(mixed $value): mixed
+    public function normalizeParsedValue(mixed $value, ?ParamFrom $hitSource): mixed
     {
-        if ($this->hitSource() !== ParamFrom::XML) {
-            return $value;
-        }
-        if ($value === null || $value === []) {
+        if ($hitSource !== ParamFrom::XML || $value === null || $value === []) {
             return $value;
         }
         if (!is_array($value) || !array_is_list($value)) {
-            $wrapped = [$value];
-            $this->setParsedValue($wrapped);
-            return $wrapped;
+            return [$value];
         }
         return $value;
     }
@@ -138,15 +103,7 @@ class ListParam extends Param
         foreach ($data as $index => $value) {
             $itemParam = clone $this->itemTemplate;
             $itemParam->parseValue($value, $value !== null, $hitSource);
-            $context = new ValidateRequest(
-                $itemParam,
-                $validateRequest->request,
-                [],
-                $validateRequest->callClass,
-                $validateRequest->callMethod
-            );
-            $context->parameterPath = $path . '[' . $index . ']';
-            $context->depth = $validateRequest->depth + 1;
+            $context = $validateRequest->forChild($itemParam, $path . '[' . $index . ']');
             AbstractValidator::validateParam($context, $validateMsgMapClass);
             $data[$index] = $itemParam->parsedValue();
         }

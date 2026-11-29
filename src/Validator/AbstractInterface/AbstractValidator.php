@@ -127,20 +127,30 @@ abstract class AbstractValidator
         return $validateRequest->allDefineParams[$paramName];
     }
 
-    public static function validateParam(ValidateRequest $validateRequest, string $validateMsgMapClass = DefaultMap::class): void
+    /** @return bool 执行了校验返回 true，被跳过条件豁免返回 false。 */
+    public static function validateParam(ValidateRequest $validateRequest, string $validateMsgMapClass = DefaultMap::class): bool
     {
         $validateRequest->validateMsgMapClass = $validateMsgMapClass;
-        if (self::shouldSkipValidation($validateRequest)) {
-            return;
-        }
-        $rules = $validateRequest->validateParam->validate;
-        /** @var AbstractValidator $rule */
-        foreach ($rules as $rule) {
-            if (!$rule->execute($validateRequest)) {
-                self::fail($rule, $validateRequest, $validateMsgMapClass);
+        $previousSkipCache = $validateRequest->skipValidationCache;
+        $validateRequest->skipValidationCache = null;
+        try {
+            $shouldSkip = self::shouldSkipValidation($validateRequest);
+            $validateRequest->skipValidationCache = $shouldSkip;
+            if ($shouldSkip) {
+                return false;
             }
+            $rules = $validateRequest->validateParam->validate;
+            /** @var AbstractValidator $rule */
+            foreach ($rules as $rule) {
+                if (!$rule->execute($validateRequest)) {
+                    self::fail($rule, $validateRequest, $validateMsgMapClass);
+                }
+            }
+            $validateRequest->validateParam->validateStructure($validateRequest, $validateMsgMapClass);
+            return true;
+        } finally {
+            $validateRequest->skipValidationCache = $previousSkipCache;
         }
-        $validateRequest->validateParam->validateStructure($validateRequest, $validateMsgMapClass);
     }
 
     public static function fail(AbstractValidator $rule, ValidateRequest $validateRequest, string $validateMsgMapClass, ?string $path = null): never
@@ -186,6 +196,6 @@ abstract class AbstractValidator
 
     protected function isIgnoreCheck(ValidateRequest $validateRequest): bool
     {
-        return self::shouldSkipValidation($validateRequest);
+        return $validateRequest->skipValidationCache ?? self::shouldSkipValidation($validateRequest);
     }
 }

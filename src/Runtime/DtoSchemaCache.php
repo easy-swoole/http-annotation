@@ -22,7 +22,7 @@ class DtoSchemaCache
 {
     use Singleton;
 
-    /** @var array<string, array{fields: array<string, Param>, propertyMap: array<string, string>, propertyMeta: array<string, array{nullable: bool, property: ReflectionProperty}>, reflection: ReflectionClass, canDirectNew: bool, constructSplBeanWithData: bool}> */
+    /** @var array<string, array{fields: array<string, Param>, properties: array<string, array{name: string, nullable: bool, property: ReflectionProperty}>, reflection: ReflectionClass, canDirectNew: bool, constructSplBeanWithData: bool}> */
     private array $cache = [];
 
     public static function assertValidDtoClass(string $class, string $context): void
@@ -44,22 +44,21 @@ class DtoSchemaCache
 
     public function isFieldNullable(string $class, string $fieldName): bool
     {
-        return $this->parse($class)['propertyMeta'][$fieldName]['nullable'] ?? true;
+        return $this->parse($class)['properties'][$fieldName]['nullable'] ?? true;
     }
 
     public function hydrate(string $class, array $data): object
     {
         $schema = $this->parse($class);
-        $propertyMeta = $schema['propertyMeta'];
         if ($schema['constructSplBeanWithData']) {
             $propData = [];
-            foreach ($schema['propertyMap'] as $fieldName => $propertyName) {
+            foreach ($schema['properties'] as $fieldName => $meta) {
                 if (array_key_exists($fieldName, $data)) {
                     $val = $data[$fieldName];
-                    if ($val === null && !$propertyMeta[$fieldName]['nullable']) {
+                    if ($val === null && !$meta['nullable']) {
                         continue;
                     }
-                    $propData[$propertyName] = $val;
+                    $propData[$meta['name']] = $val;
                 }
             }
             return new $class($propData);
@@ -69,23 +68,22 @@ class DtoSchemaCache
             ? new $class()
             : $schema['reflection']->newInstanceWithoutConstructor();
 
-        foreach ($schema['propertyMap'] as $fieldName => $propertyName) {
-            $meta = $propertyMeta[$fieldName];
+        foreach ($schema['properties'] as $fieldName => $meta) {
             if (array_key_exists($fieldName, $data)) {
                 $val = $data[$fieldName];
                 if ($val === null && !$meta['nullable']) {
                     continue;
                 }
-                $instance->{$propertyName} = $val;
+                $instance->{$meta['name']} = $val;
             } elseif ($meta['nullable'] && !$meta['property']->isInitialized($instance)) {
                 // 仅当可空属性确实未被构造器初始化时补写 null，保留构造器已设置的值。
-                $instance->{$propertyName} = null;
+                $instance->{$meta['name']} = null;
             }
         }
         return $instance;
     }
 
-    /** @return array{fields: array<string, Param>, propertyMap: array<string, string>, propertyMeta: array<string, array{nullable: bool, property: ReflectionProperty}>, reflection: ReflectionClass, canDirectNew: bool, constructSplBeanWithData: bool} */
+    /** @return array{fields: array<string, Param>, properties: array<string, array{name: string, nullable: bool, property: ReflectionProperty}>, reflection: ReflectionClass, canDirectNew: bool, constructSplBeanWithData: bool} */
     private function parse(string $class): array
     {
         if (isset($this->cache[$class])) {
@@ -95,8 +93,7 @@ class DtoSchemaCache
 
         $reflection = new ReflectionClass($class);
         $fields = [];
-        $propertyMap = [];
-        $propertyMeta = [];
+        $properties = [];
 
         foreach ($reflection->getProperties(ReflectionProperty::IS_PUBLIC) as $property) {
             if ($property->isStatic()) {
@@ -160,8 +157,8 @@ class DtoSchemaCache
 
             $propType = $property->getType();
             $fields[$param->name] = $param;
-            $propertyMap[$param->name] = $property->getName();
-            $propertyMeta[$param->name] = [
+            $properties[$param->name] = [
+                'name' => $property->getName(),
                 'nullable' => $propType === null || $propType->allowsNull(),
                 'property' => $property,
             ];
@@ -176,8 +173,7 @@ class DtoSchemaCache
             && $constructor->getDeclaringClass()->getName() === SplBean::class;
         return $this->cache[$class] = [
             'fields' => $fields,
-            'propertyMap' => $propertyMap,
-            'propertyMeta' => $propertyMeta,
+            'properties' => $properties,
             'reflection' => $reflection,
             'canDirectNew' => $canDirectNew,
             'constructSplBeanWithData' => $constructSplBeanWithData,

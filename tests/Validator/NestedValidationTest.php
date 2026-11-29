@@ -440,6 +440,24 @@ class NestedValidationTest extends TestCase
                 self::assertSame('scalar.' . $field, $e->getParamName());
             }
         }
+
+        // 同一轮 validateParam() 中跳过判定仅评估一次，被后续规则 execute() 复用
+        $countingSkip = new CountingSkipConditionValidator();
+        $multiRuleParam = new Param('num', validate: [$countingSkip, new Integer(), new Min(1)]);
+        $multiRuleParam->parseValue('5', true);
+        self::assertTrue(\EasySwoole\HttpAnnotation\Validator\AbstractInterface\AbstractValidator::validateParam(
+            new ValidateRequest($multiRuleParam, new Request(), ['num' => $multiRuleParam])
+        ));
+        self::assertSame(1, $countingSkip->skipChecks);
+
+        // validateParam() 退出后必须恢复 skipValidationCache，复用同一 ValidateRequest 调用 execute() 不得命中过期缓存
+        $intRule = new Integer();
+        $reusedParam = new Param('age', validate: [new Optional(), $intRule]);
+        $reusedParam->parseValue(null, false);
+        $reusedRequest = new ValidateRequest($reusedParam, new Request(), ['age' => $reusedParam]);
+        self::assertFalse(\EasySwoole\HttpAnnotation\Validator\AbstractInterface\AbstractValidator::validateParam($reusedRequest));
+        $reusedParam->parseValue('invalid', true);
+        self::assertFalse($intRule->execute($reusedRequest));
     }
 }
 
@@ -694,4 +712,25 @@ class NonNullableScalarDto
 
     #[Param]
     public string $role = 'guest';
+}
+
+class CountingSkipConditionValidator extends \EasySwoole\HttpAnnotation\Validator\AbstractInterface\AbstractValidator implements \EasySwoole\HttpAnnotation\Validator\AbstractInterface\SkipConditionInterface
+{
+    public int $skipChecks = 0;
+
+    public function shouldSkip(ValidateRequest $validateRequest): ?bool
+    {
+        $this->skipChecks++;
+        return false;
+    }
+
+    protected function validate(ValidateRequest $validateRequest): bool
+    {
+        return true;
+    }
+
+    public static function ruleName(): string
+    {
+        return 'CountingSkipCondition';
+    }
 }

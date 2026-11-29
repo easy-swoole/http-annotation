@@ -91,23 +91,19 @@ class ObjectParam extends Param
 
         // 先解析全部兄弟字段，再逐个校验，支持跨字段规则；未知字段在数组模式下原样保留。
         foreach ($params as $fieldName => $param) {
-            $context = new ValidateRequest(
+            $context = $validateRequest->forChild(
                 $param,
-                $validateRequest->request,
-                $params,
-                $validateRequest->callClass,
-                $validateRequest->callMethod
+                $path === '' ? $fieldName : $path . '.' . $fieldName,
+                $params
             );
-            $context->parameterPath = $path === '' ? $fieldName : $path . '.' . $fieldName;
-            $context->depth = $validateRequest->depth + 1;
-            AbstractValidator::validateParam($context, $validateMsgMapClass);
+            $validated = AbstractValidator::validateParam($context, $validateMsgMapClass);
 
             // 非可空 DTO 属性收到显式 null 且未被跳过规则豁免时，在校验阶段直接拒绝，避免进入 action 后未初始化或被默认值静默覆盖。
-            if (!$this->asArray
+            if ($validated
+                && !$this->asArray
                 && $explicitKeys[$fieldName]
                 && $param->parsedValue() === null
                 && !DtoSchemaCache::getInstance()->isFieldNullable($this->class, $fieldName)
-                && !AbstractValidator::shouldSkipValidation($context)
             ) {
                 AbstractValidator::fail(new Required(), $context, $validateMsgMapClass, $context->parameterPath);
             }

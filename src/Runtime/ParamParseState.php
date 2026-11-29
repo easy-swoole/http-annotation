@@ -30,7 +30,7 @@ final class ParamParseState
         $this->hitSource = null;
 
         $this->readSources($param, $request);
-        $this->convertType($param);
+        $this->finalizeValue($param);
     }
 
     /**
@@ -87,6 +87,7 @@ final class ParamParseState
 
             if ($this->hasSet) {
                 $this->hitSource = $source;
+                $this->parsedValue = $param->normalizeParsedValue($this->parsedValue, $this->hitSource);
                 break;
             }
         }
@@ -157,7 +158,15 @@ final class ParamParseState
         $this->hasSet = $hasSet;
         $this->parsedValue = $hasSet ? $value : $param->value;
         $this->hitSource = $hitSource;
+        $this->finalizeValue($param);
+    }
+
+    private function finalizeValue(Param $param): void
+    {
         $this->convertType($param);
+        if ($this->hasSet) {
+            $this->parsedValue = $param->normalizeParsedValue($this->parsedValue, $this->hitSource);
+        }
     }
 
     private function readField(mixed $data, string $name): void
