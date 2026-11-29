@@ -42,7 +42,12 @@ class DtoSchemaCache
         return $this->parse($class)['fields'];
     }
 
-    public function hydrate(string $class, array $data, array $parsedParams): object
+    public function isFieldNullable(string $class, string $fieldName): bool
+    {
+        return $this->parse($class)['propertyMeta'][$fieldName]['nullable'] ?? true;
+    }
+
+    public function hydrate(string $class, array $data): object
     {
         $schema = $this->parse($class);
         $propertyMeta = $schema['propertyMeta'];
@@ -80,7 +85,7 @@ class DtoSchemaCache
         return $instance;
     }
 
-    /** @return array{fields: array<string, Param>, propertyMap: array<string, string>, reflection: ReflectionClass} */
+    /** @return array{fields: array<string, Param>, propertyMap: array<string, string>, propertyMeta: array<string, array{nullable: bool, property: ReflectionProperty}>, reflection: ReflectionClass, canDirectNew: bool, constructSplBeanWithData: bool} */
     private function parse(string $class): array
     {
         if (isset($this->cache[$class])) {

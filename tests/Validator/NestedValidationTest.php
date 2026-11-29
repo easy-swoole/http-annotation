@@ -425,6 +425,21 @@ class NestedValidationTest extends TestCase
         /** @var RequiredIgnoreObjectDto $reqIgnoreDto */
         $reqIgnoreDto = $this->parse(new ObjectParam('reqIgnore', class: RequiredIgnoreObjectDto::class), ['config' => []])->parsedValue();
         self::assertSame(30, $reqIgnoreDto->config->timeout);
+
+        // 非可空标量字段显式传入 null 时应在校验阶段拒绝，返回具体字段路径；未传 key 时仍保留默认值
+        $nonNullScalarDef = new ObjectParam('scalar', class: NonNullableScalarDto::class);
+        /** @var NonNullableScalarDto $defaultScalar */
+        $defaultScalar = $this->parse($nonNullScalarDef, ['name' => 'ok'])->parsedValue();
+        self::assertSame('guest', $defaultScalar->role);
+
+        foreach (['name', 'role'] as $field) {
+            try {
+                $this->parse($nonNullScalarDef, [$field => null]);
+                self::fail("Expected explicit null on non-nullable scalar {$field} to fail");
+            } catch (ParamValidateFail $e) {
+                self::assertSame('scalar.' . $field, $e->getParamName());
+            }
+        }
     }
 }
 
@@ -670,4 +685,13 @@ class RequiredIgnoreObjectDto
 {
     #[ObjectParam(validate: [new Required()], ignorePassArgWhenNotSet: true)]
     public DefaultConfigDto $config;
+}
+
+class NonNullableScalarDto
+{
+    #[Param]
+    public string $name;
+
+    #[Param]
+    public string $role = 'guest';
 }

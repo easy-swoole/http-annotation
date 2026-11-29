@@ -53,18 +53,18 @@
             const sources = Array.isArray(param.from) ? param.from : (param.from ? [param.from] : []);
             return sources.includes('JSON');
         });
-        const expectRootArray = bodyType === 'JSON'
-            && bodyParams.length === 1
-            && bodyParams[0][1].isRoot === true
-            && String(bodyParams[0][1].type || '').toUpperCase() === 'ARRAY';
+        const rootArrayEntry = bodyType === 'JSON'
+            ? bodyParams.find(([, param]) => param.isRoot === true && String(param.type || '').toUpperCase() === 'ARRAY')
+            : null;
+        const expectRootArray = Boolean(rootArrayEntry);
         const matchedExample = pickMatchingRequestExample(bodyType, expectRootArray);
         if (matchedExample) {
             return matchedExample;
         }
         if (bodyType !== 'JSON') return '';
         if (!bodyParams.length) return '';
-        if (expectRootArray) {
-            return JSON.stringify(sampleValueForParam(bodyParams[0][1]), null, 2);
+        if (rootArrayEntry) {
+            return JSON.stringify(sampleValueForParam(rootArrayEntry[1]), null, 2);
         }
         const skeleton = {};
         for (const [name, param] of bodyParams) {

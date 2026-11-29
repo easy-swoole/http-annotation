@@ -1,7 +1,7 @@
 const assert = require('node:assert/strict');
 const vm = require('node:vm');
 const template = require('./load-template.cjs')();
-const source = template.slice(template.indexOf('    function buildTryRequest('), template.indexOf("    async function runTryRequest("));
+const source = template.slice(template.indexOf('    function formatJsonPreservingNumbers('), template.indexOf("    async function runTryRequest("));
 const context = vm.createContext({Headers, URL, URLSearchParams, FormData, File, AbortController,
     setTimeout, clearTimeout, location: {href: 'http://localhost/docs/'}, tryController: null});
 vm.runInContext(source, context);
@@ -18,6 +18,31 @@ const field = (name, source, value, type = 'STRING') => ({name, source, value, t
     assert.deepEqual(new URL(getArrayCsv.url).searchParams.getAll('tags[]'), ['a', 'b', 'c']);
     const postArray = build('POST', [field('ids', 'POST', '[10, 20]', 'array')], 'http://localhost/api');
     assert.deepEqual(postArray.options.body.getAll('ids[]'), ['10', '20']);
+
+    // GET 与 POST 共用的数组编码表驱动回归用例（成功用例断言精确键值对，失败用例断言直接抛错）
+    const arraySuccessCases = [
+        ['ids', '[9007199254740993]', [['ids[]', '9007199254740993']]],
+        ['items', '[{"id":7,"big":9007199254740993}]', [['items[0][id]', '7'], ['items[0][big]', '9007199254740993']]],
+        ['matrix', '[[1,2],[3]]', [['matrix[0][]', '1'], ['matrix[0][]', '2'], ['matrix[1][]', '3']]],
+    ];
+    for (const [name, raw, expectedPairs] of arraySuccessCases) {
+        const getReq = build('GET', [field(name, 'GET', raw, 'array')]);
+        assert.deepEqual(Array.from(new URL(getReq.url).searchParams.entries()), expectedPairs);
+        const postReq = build('POST', [field(name, 'POST', raw, 'array')], 'http://localhost/api');
+        assert.deepEqual(Array.from(postReq.options.body.entries()), expectedPairs);
+    }
+    const arrayFailureCases = [
+        ['items', '[]', /空数组/],
+        ['items', '[{},{"id":7}]', /空对象/],
+        ['items', '[[],[1]]', /空数组/],
+        ['items', '[{"a]b":7}]', /安全编码的属性名/],
+        ['items', '[{"a\\u0000b":7}]', /安全编码的属性名/],
+        ['items', '[1,]', /JSON 数组格式错误/],
+    ];
+    for (const [name, raw, pattern] of arrayFailureCases) {
+        assert.throws(() => build('GET', [field(name, 'GET', raw, 'array')]), pattern);
+        assert.throws(() => build('POST', [field(name, 'POST', raw, 'array')], 'http://localhost/api'), pattern);
+    }
     const headerRequest = build('GET', [field('testHeader', 'HEADER', 'test-value')], 'http://localhost/api/common/message/unRead');
     assert.equal(headerRequest.options.headers.get('testHeader'), 'test-value');
     assert.equal(new URL(headerRequest.url).search, '');
@@ -68,10 +93,10 @@ const field = (name, source, value, type = 'STRING') => ({name, source, value, t
         [field('file', 'FILE', file)], null, 'FORM_URLENCODED'), /不支持文件上传/);
     for (const code of [200, 400, 404, 500]) {
         let status;
-        context.fetch = async () => new Response('{"message":"response"}', {status: code});
+        context.fetch = async () => new Response('{"id":9007199254740993,"message":"response"}', {status: code});
         const result = await context.executeTryRequest(form, 1000, response => status = response.status);
         assert.equal(status, code);
-        assert.match(result.body, /response/);
+        assert.equal(result.body, '{\n  "id": 9007199254740993,\n  "message": "response"\n}');
         assert.equal(result.error, null);
     }
     context.fetch = async () => new Response(null, {status: 204});

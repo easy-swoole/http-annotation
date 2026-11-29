@@ -11,6 +11,7 @@ use EasySwoole\HttpAnnotation\Exception\Annotation;
 use EasySwoole\HttpAnnotation\Validator\AbstractInterface\AbstractValidator;
 use EasySwoole\HttpAnnotation\Validator\Bean\ValidateRequest;
 use EasySwoole\HttpAnnotation\Validator\IsObject;
+use EasySwoole\HttpAnnotation\Validator\Required;
 
 #[Attribute(Attribute::TARGET_METHOD | Attribute::TARGET_PROPERTY | Attribute::IS_REPEATABLE)]
 class ObjectParam extends Param
@@ -101,6 +102,16 @@ class ObjectParam extends Param
             $context->depth = $validateRequest->depth + 1;
             AbstractValidator::validateParam($context, $validateMsgMapClass);
 
+            // 非可空 DTO 属性收到显式 null 且未被跳过规则豁免时，在校验阶段直接拒绝，避免进入 action 后未初始化或被默认值静默覆盖。
+            if (!$this->asArray
+                && $explicitKeys[$fieldName]
+                && $param->parsedValue() === null
+                && !DtoSchemaCache::getInstance()->isFieldNullable($this->class, $fieldName)
+                && !AbstractValidator::shouldSkipValidation($context)
+            ) {
+                AbstractValidator::fail(new Required(), $context, $validateMsgMapClass, $context->parameterPath);
+            }
+
             if ($param->ignorePassArgWhenNotSet && !$explicitKeys[$fieldName]) {
                 unset($data[$fieldName]);
             } else {
@@ -111,7 +122,7 @@ class ObjectParam extends Param
         if ($this->asArray) {
             $this->setParsedValue($data);
         } else {
-            $this->setParsedValue(DtoSchemaCache::getInstance()->hydrate($this->class, $data, $params));
+            $this->setParsedValue(DtoSchemaCache::getInstance()->hydrate($this->class, $data));
         }
     }
 }
