@@ -38,6 +38,7 @@ class DefaultMap implements ValidateMsgMapInterface
         'EqualWithColumn' => '{#validateParam} must be equal to parameter {#compare}',
         'Func' => '{#validateParam} failed validation',
         'IgnoreValidatorWhenEmpty' => '{#validateParam} may be omitted when empty',
+        'IgnoreValidatorWhenValueInArray' => 'Skip validation for {#validateParam} when its value is in {#array}',
         'InArray' => '{#validateParam} must be in {#array}',
         'Integer' => '{#validateParam} must be integer',
         'IsBool' => '{#validateParam} must be true, false, 0 or 1',

@@ -84,7 +84,7 @@ class Param
         $optionalRules = [];
         $requiredRules = [];
         foreach (array_keys($this->validate) as $ruleName) {
-            if (str_starts_with($ruleName, 'Optional') || $ruleName === 'IgnoreValidatorWhenEmpty') {
+            if (str_starts_with($ruleName, 'Optional') || in_array($ruleName, ['IgnoreValidatorWhenEmpty', 'IgnoreValidatorWhenValueInArray'], true)) {
                 $optionalRules[] = $ruleName;
             }
             if (str_starts_with($ruleName, 'Required') || $ruleName === 'NotEmpty') {

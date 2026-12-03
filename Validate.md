@@ -168,6 +168,17 @@ new IgnoreValidatorWhenEmpty();
 
 未传入，或解析值为 null、空字符串、空数组时，跳过该参数全部规则，不受规则声明顺序影响。0、0.0、字符串 `'0'`、false、空白字符串仍执行校验。搭配 `NULL_WHILE_EMPTY` 时，空字符串和空数组先转换为 null；false 和零值保留。与 Required*、NotEmpty 互斥。
 
+### IgnoreValidatorWhenValueInArray
+
+```php
+new Param('amount', validate: [
+    new IgnoreValidatorWhenValueInArray(['auto'], strict: true),
+    new IsNumeric(),
+]);
+```
+
+当前参数的解析值命中数组时，跳过该参数的全部校验；未命中则继续。未传入时按解析得到的默认值匹配。参数与 `InArray` 一致，默认宽松比较，`strict: true` 同时比较类型。与 Required*、NotEmpty 互斥。
+
 ### OptionalIfParamMiss
 
 ```php

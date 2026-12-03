@@ -18,6 +18,7 @@ use EasySwoole\HttpAnnotation\Validator\OptionalIfParamSet;
 use EasySwoole\HttpAnnotation\Validator\OptionalIfParamValInArray;
 use EasySwoole\HttpAnnotation\Validator\OptionalIfParamValNoInArray;
 use EasySwoole\HttpAnnotation\Validator\IgnoreValidatorWhenEmpty;
+use EasySwoole\HttpAnnotation\Validator\IgnoreValidatorWhenValueInArray;
 use EasySwoole\HttpAnnotation\Validator\RequiredIf;
 use EasySwoole\HttpAnnotation\Validator\RequiredWith;
 use EasySwoole\HttpAnnotation\Validator\RequiredWithout;
@@ -39,6 +40,19 @@ class ConditionalRequiredTest extends TestCase
             $param->parsedValue($request);
         }
         return new ValidateRequest($params['value'], $request, $params, 'Example', 'save');
+    }
+
+    public function testIgnoreValidatorWhenValueInArray(): void
+    {
+        $rule = new IgnoreValidatorWhenValueInArray(['auto'], strict: true);
+        self::assertFalse(AbstractValidator::validateParam($this->context($rule, ['value' => 'auto'], [new IsNumeric()])));
+        self::assertTrue(AbstractValidator::validateParam($this->context($rule, ['value' => 7], [new IsNumeric()])));
+        foreach ([false, true] as $strict) {
+            $rule = new IgnoreValidatorWhenValueInArray([1], strict: $strict);
+            self::assertSame($strict, AbstractValidator::validateParam($this->context($rule, ['value' => '1'])));
+        }
+        $this->expectException(ParamValidateFail::class);
+        AbstractValidator::validateParam($this->context($rule, ['value' => 'invalid'], [new IsNumeric()]));
     }
 
     public function testTriggeredRequiredValues(): void
@@ -99,7 +113,7 @@ class ConditionalRequiredTest extends TestCase
 
     public function testOptionalAndRequiredRulesAreMutuallyExclusive(): void
     {
-        $optionalRules = [new Optional(), new IgnoreValidatorWhenEmpty(),
+        $optionalRules = [new Optional(), new IgnoreValidatorWhenEmpty(), new IgnoreValidatorWhenValueInArray([0]),
             new OptionalIfParamMiss('target'), new OptionalIfParamSet('target'),
             new OptionalIfParamValInArray('target', ['yes']), new OptionalIfParamValNoInArray('target', ['yes'])];
         foreach ($optionalRules as $optional) {

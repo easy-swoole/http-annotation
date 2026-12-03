@@ -14,6 +14,7 @@ abstract class AbstractValidator
     private const SKIP_RULE_ORDER = [
         'Optional',
         'IgnoreValidatorWhenEmpty',
+        'IgnoreValidatorWhenValueInArray',
         'OptionalIfParamMiss',
         'OptionalIfParamSet',
         'OptionalIfParamValInArray',

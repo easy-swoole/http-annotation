@@ -38,6 +38,7 @@ class ChineseMap implements ValidateMsgMapInterface
         'EqualWithColumn' => '{#validateParam} 必须与参数 {#compare} 相同',
         'Func' => '{#validateParam} 未通过校验',
         'IgnoreValidatorWhenEmpty' => '{#validateParam} 为空时可不填写',
+        'IgnoreValidatorWhenValueInArray' => '{#validateParam} 的值属于 {#array} 时跳过校验',
         'InArray' => '{#validateParam} 必须属于 {#array}',
         'Integer' => '{#validateParam} 必须为整数',
         'IsBool' => '{#validateParam} 必须为 true、false、0 或 1',
