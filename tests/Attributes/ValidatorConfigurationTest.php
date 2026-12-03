@@ -10,6 +10,7 @@ use EasySwoole\HttpAnnotation\Exception\Annotation;
 use EasySwoole\HttpAnnotation\Validator\AbstractInterface\AbstractValidator;
 use EasySwoole\HttpAnnotation\Validator\Bean\ValidateRequest;
 use EasySwoole\HttpAnnotation\Validator\Min;
+use EasySwoole\HttpAnnotation\Validator\Optional;
 use EasySwoole\HttpAnnotation\Validator\Required;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
@@ -34,6 +35,16 @@ class ValidatorConfigurationTest extends TestCase
     {
         return [[null], [false], [1], ['Required'], [Required::class], [[]], [new stdClass()],
             [static fn() => true], [new FakeNamedRule()]];
+    }
+
+    public function testCustomNamedSkipConditionConflictsWithRequired(): void
+    {
+        $skip = new class extends Optional {
+            public static function ruleName(): string { return 'SkipForGuest'; }
+        };
+        $this->expectException(Annotation::class);
+        $this->expectExceptionMessage('optional rules [SkipForGuest] and required rules [Required]');
+        new Param('age', validate: [$skip, new Required()]);
     }
 
     public function testValidInstancesKeepNormalizationAndDuplicateBehavior(): void

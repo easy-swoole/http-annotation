@@ -141,8 +141,8 @@ abstract class AbstractValidator
         }
         $optional = [];
         $required = [];
-        foreach (array_keys($indexed) as $name) {
-            if (str_starts_with($name, 'Optional') || in_array($name, ['IgnoreValidatorWhenEmpty', 'IgnoreValidatorWhenValueInArray'], true)) {
+        foreach ($indexed as $name => $rule) {
+            if ($rule instanceof SkipConditionInterface) {
                 $optional[] = $name;
             }
             if (str_starts_with($name, 'Required') || $name === 'NotEmpty') {
