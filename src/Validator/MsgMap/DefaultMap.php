@@ -23,6 +23,7 @@ class DefaultMap implements ValidateMsgMapInterface
         'Between' => '{#validateParam} must be between {#min} and {#max}, inclusive',
         'BetweenLen' => '{#validateParam} byte length (or array element count) must be between {#minLen} and {#maxLen}, inclusive',
         'BetweenMbLen' => '{#validateParam} character length must be between {#minLen} and {#maxLen}, inclusive',
+        'WhenColumnValueInArray' => '{#validateParam} uses conditional rules based on {#column} and {#values}',
         'BigThanColumn' => '{#validateParam} must be greater than parameter {#paramName}',
         'Date' => '{#validateParam} must have the same calendar date as {#date} (time is ignored)',
         'DateAfter' => '{#validateParam} must be date after {#date}',

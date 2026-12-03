@@ -33,8 +33,7 @@ class Param
         public bool                    $ignorePassArgWhenNotSet = false,
     ) {
         $this->normalizeSources();
-        $this->normalizeValidators();
-        $this->checkRuleConflicts();
+        $this->validate = AbstractValidator::normalizeRules($this->validate, "param {$this->name} validate");
 
         // 普通字符串说明统一包装为 Text，方便文档生成使用同一说明对象接口。
         if (is_string($this->description)) {
@@ -59,41 +58,6 @@ class Param
         if (in_array(ParamFrom::FILE, $this->from, true) && count($this->from) !== 1) {
             $sources = implode(', ', array_map(static fn(ParamFrom $source): string => $source->name, $this->from));
             throw new Annotation("param {$this->name} FROM [{$sources}]: FILE must be the only source");
-        }
-    }
-
-    private function normalizeValidators(): void
-    {
-        // 按静态规则名建立索引，便于查找可选规则；同名规则以后定义的为准。
-        $temp = [];
-        /** @var AbstractValidator $item */
-        foreach ($this->validate as $index => $item) {
-            if (!$item instanceof AbstractValidator) {
-                $type = get_debug_type($item);
-                throw new Annotation("param {$this->name} validate[{$index}] must be an AbstractValidator instance, {$type} given");
-            }
-            $temp[$item::ruleName()] = $item;
-        }
-        $this->validate = $temp;
-    }
-
-    private function checkRuleConflicts(): void
-    {
-        // 在参数定义阶段拒绝“可选”和“必填/非空”的冲突，避免运行时跳过校验产生歧义。
-        // IgnoreValidatorWhenEmpty 同属跳过校验规则，NotEmpty 同属要求非空规则。
-        $optionalRules = [];
-        $requiredRules = [];
-        foreach (array_keys($this->validate) as $ruleName) {
-            if (str_starts_with($ruleName, 'Optional') || in_array($ruleName, ['IgnoreValidatorWhenEmpty', 'IgnoreValidatorWhenValueInArray'], true)) {
-                $optionalRules[] = $ruleName;
-            }
-            if (str_starts_with($ruleName, 'Required') || $ruleName === 'NotEmpty') {
-                $requiredRules[] = $ruleName;
-            }
-        }
-        if ($optionalRules !== [] && $requiredRules !== []) {
-            throw new Annotation("param {$this->name}: optional rules [" . implode(', ', $optionalRules)
-                . '] and required rules [' . implode(', ', $requiredRules) . '] are mutually exclusive');
         }
     }
 

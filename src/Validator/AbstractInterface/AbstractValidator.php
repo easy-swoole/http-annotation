@@ -128,26 +128,62 @@ abstract class AbstractValidator
         return $validateRequest->allDefineParams[$paramName];
     }
 
+    /** @internal 按规则名索引，每组独立检查可选与必填规则的冲突。 */
+    public static function normalizeRules(array $rules, string $context): array
+    {
+        $indexed = [];
+        foreach ($rules as $index => $rule) {
+            if (!$rule instanceof self) {
+                $type = get_debug_type($rule);
+                throw new Annotation("{$context}[{$index}] must be an AbstractValidator instance, {$type} given");
+            }
+            $indexed[$rule::ruleName()] = $rule;
+        }
+        $optional = [];
+        $required = [];
+        foreach (array_keys($indexed) as $name) {
+            if (str_starts_with($name, 'Optional') || in_array($name, ['IgnoreValidatorWhenEmpty', 'IgnoreValidatorWhenValueInArray'], true)) {
+                $optional[] = $name;
+            }
+            if (str_starts_with($name, 'Required') || $name === 'NotEmpty') {
+                $required[] = $name;
+            }
+        }
+        if ($optional && $required) {
+            throw new Annotation("{$context}: optional rules [" . implode(', ', $optional)
+                . '] and required rules [' . implode(', ', $required) . '] are mutually exclusive');
+        }
+        return $indexed;
+    }
+
     /** @return bool 执行了校验返回 true，被跳过条件豁免返回 false。 */
     public static function validateParam(ValidateRequest $validateRequest, string $validateMsgMapClass = DefaultMap::class): bool
     {
         $validateRequest->validateMsgMapClass = $validateMsgMapClass;
+        if (!self::validateRules($validateRequest, $validateRequest->validateParam->validate, $validateMsgMapClass)) {
+            return false;
+        }
+        $validateRequest->validateParam->validateStructure($validateRequest, $validateMsgMapClass);
+        return true;
+    }
+
+    /** @return bool 当前规则组执行返回 true，跳过返回 false。 */
+    protected static function validateRules(ValidateRequest $validateRequest, array $rules, string $validateMsgMapClass): bool
+    {
         $previousSkipCache = $validateRequest->skipValidationCache;
         $validateRequest->skipValidationCache = null;
         try {
-            $shouldSkip = self::shouldSkipValidation($validateRequest);
+            $shouldSkip = self::shouldSkipRules($validateRequest, $rules);
             $validateRequest->skipValidationCache = $shouldSkip;
             if ($shouldSkip) {
                 return false;
             }
-            $rules = $validateRequest->validateParam->validate;
             /** @var AbstractValidator $rule */
             foreach ($rules as $rule) {
                 if (!$rule->execute($validateRequest)) {
                     self::fail($rule, $validateRequest, $validateMsgMapClass);
                 }
             }
-            $validateRequest->validateParam->validateStructure($validateRequest, $validateMsgMapClass);
             return true;
         } finally {
             $validateRequest->skipValidationCache = $previousSkipCache;
@@ -167,7 +203,11 @@ abstract class AbstractValidator
 
     public static function shouldSkipValidation(ValidateRequest $validateRequest): bool
     {
-        $rules = $validateRequest->validateParam->validate;
+        return self::shouldSkipRules($validateRequest, $validateRequest->validateParam->validate);
+    }
+
+    protected static function shouldSkipRules(ValidateRequest $validateRequest, array $rules): bool
+    {
         $evaluated = [];
 
         foreach (self::SKIP_RULE_ORDER as $ruleName) {

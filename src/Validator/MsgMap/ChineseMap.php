@@ -23,6 +23,7 @@ class ChineseMap implements ValidateMsgMapInterface
         'Between' => '{#validateParam} 必须在 {#min} 到 {#max} 之间（包含两端）',
         'BetweenLen' => '{#validateParam} 字节长度（数组为元素数量）必须在 {#minLen} 到 {#maxLen} 之间（包含两端）',
         'BetweenMbLen' => '{#validateParam} 字符长度必须在 {#minLen} 到 {#maxLen} 之间（包含两端）',
+        'WhenColumnValueInArray' => '{#validateParam} 根据 {#column} 是否属于 {#values} 选择校验规则',
         'BigThanColumn' => '{#validateParam} 必须大于参数 {#paramName} 的值',
         'Date' => '{#validateParam} 日期部分必须与 {#date} 相同（忽略时间）',
         'DateAfter' => '{#validateParam} 日期必须晚于 {#date}',

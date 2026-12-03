@@ -168,6 +168,23 @@ new IgnoreValidatorWhenEmpty();
 
 未传入，或解析值为 null、空字符串、空数组时，跳过该参数全部规则，不受规则声明顺序影响。0、0.0、字符串 `'0'`、false、空白字符串仍执行校验。搭配 `NULL_WHILE_EMPTY` 时，空字符串和空数组先转换为 null；false 和零值保留。与 Required*、NotEmpty 互斥。
 
+### WhenColumnValueInArray
+
+在 `maxOrderAmount` 的 `validate` 中配置：
+
+```php
+new WhenColumnValueInArray(
+    column: 'minOrderAmount',
+    values: [0],
+    then: [new Equal(0)],
+    else: [new BigThanColumn('minOrderAmount')],
+    strict: true,
+)
+```
+
+用同层兄弟字段的解析值（含默认值）选分支，分支规则校验当前字段。上例假设最低金额声明为整数：为 0 时最高金额必须等于 0，否则最高金额必须大于最低金额。默认宽松比较，`strict: true` 同时比较类型；`else` 默认为空，空分支直接通过。未定义的兄弟字段会报配置错误。
+每个分支单独检查可选与必填规则冲突，两个分支可以分别使用可选和必填规则。外层跳过规则优先；分支内的跳过规则仅影响选中的分支。失败时上报实际失败的子规则，保留字段路径和自定义错误消息。同一参数重复声明时仅最后一条生效。
+
 ### IgnoreValidatorWhenValueInArray
 
 ```php
