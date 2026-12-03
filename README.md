@@ -717,7 +717,7 @@ file_put_contents(__DIR__ . '/api.html', $document->scan2html());
 2. 请求使用 `credentials: 'include'`。跨域接口应允许文档的具体 Origin、凭据、请求方法和自定义 Header；需要凭据时不能用 `Access-Control-Allow-Origin: *`。HTTPS 文档请求 HTTP 接口还可能被混合内容策略阻止。
 3. 浏览器禁止设置的请求头不能由表单强行发送；跨域响应头的可见范围由服务端 CORS 配置决定。连接失败或 CORS 拦截时通常无法获得 HTTP 状态码。
 4. RAW 试运行默认使用 `text/plain`。当前没有单独配置 RAW MIME 类型的界面。
-5. 当前普通表单在有文件时使用 multipart/form-data，无文件时使用 URL 编码表单；即使 Api 声明 FORM_DATA，也不会强制无文件表单使用 multipart。服务端严格限制内容类型时需要注意这一差异。
+5. “立即尝试”按接口的表单类型发送请求。类型为 `FORM_DATA` 时，即使没有选择文件或填写字段，也使用 `multipart/form-data`。类型为 `FORM_URLENCODED` 时使用 `application/x-www-form-urlencoded`，选择文件会在发送前报错。未指定表单类型时，有文件的表单使用 multipart，无文件的表单使用 URL 编码。
 6. HTML 是生成时的静态快照，示例数据、默认值和说明会写入文件，公开前检查是否包含不应公开的信息。
 
 ## 启动 Swoole HTTP 服务
