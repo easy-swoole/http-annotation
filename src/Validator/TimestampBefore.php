@@ -28,8 +28,8 @@ class TimestampBefore extends AbstractValidator
         $compare = $this->compare;
         if(!is_numeric($compare)){
             $compare = strtotime($compare);
-            if(!$compare){
-                throw new Annotation("error arg:compare for TimestampAfter validate rule");
+            if ($compare === false) {
+                throw new Annotation("error arg:compare for TimestampBefore validate rule");
             }
         }
         return $itemData < $compare;

@@ -22,7 +22,7 @@ class Alpha extends AbstractValidator
             || (is_float($value) && !is_finite($value))) {
             return false;
         }
-        return (bool)preg_match('/^[a-zA-Z]+$/', (string)$value);
+        return (bool)preg_match('/^[a-zA-Z]+$/D', (string)$value);
     }
 
     public static function ruleName(): string

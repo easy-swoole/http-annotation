@@ -4,12 +4,16 @@ namespace EasySwoole\HttpAnnotation\Attributes;
 
 use Attribute;
 use EasySwoole\HttpAnnotation\Bean\Description\Text;
+use EasySwoole\HttpAnnotation\Runtime\DtoReflection;
 use EasySwoole\HttpAnnotation\Runtime\ParamParseState;
 use EasySwoole\HttpAnnotation\Enum\ParamFrom;
 use EasySwoole\HttpAnnotation\Enum\ParamType;
 use EasySwoole\HttpAnnotation\Exception\Annotation;
 use EasySwoole\HttpAnnotation\Validator\AbstractInterface\AbstractValidator;
 use EasySwoole\HttpAnnotation\Validator\Bean\ValidateRequest;
+use EasySwoole\HttpAnnotation\Validator\IsList;
+use EasySwoole\HttpAnnotation\Validator\IsObject;
+use EasySwoole\HttpAnnotation\Validator\MsgMap\DefaultMap;
 use Psr\Http\Message\ServerRequestInterface;
 
 #[Attribute(Attribute::TARGET_METHOD | Attribute::TARGET_PROPERTY | Attribute::IS_REPEATABLE)]
@@ -32,6 +36,9 @@ class Param
         public array                   $ignoreAction = [],
         public bool                    $ignorePassArgWhenNotSet = false,
     ) {
+        if (!DtoReflection::isDataValue($value)) {
+            throw new Annotation("param {$name} default value must contain only scalars, null or arrays without references");
+        }
         $this->normalizeSources();
         $this->validate = AbstractValidator::normalizeRules($this->validate, "param {$this->name} validate");
 
@@ -68,7 +75,7 @@ class Param
     public function parsedValue(?ServerRequestInterface $request = null)
     {
         if ($this->parseState !== null) {
-            return $this->parseState->parsedValue;
+            return $this->parseState->validatedValue;
         }
         if ($request === null) {
             return $this->value;
@@ -81,25 +88,44 @@ class Param
 
         // 同一实例只解析一次，避免跨字段校验重复取值或重复转换。
         $this->parseState = $state;
-        return $state->parsedValue;
+        return $state->validatedValue;
     }
 
     /**
      * 读取整个请求容器作为根参数值（仅用于 Api::requestParam 直接为 ObjectParam / ListParam）。
      * @internal
      */
-    public function parseRootValue(ServerRequestInterface $request): mixed
+    public function parseRootValue(ServerRequestInterface $request, ?ValidateRequest $context = null): mixed
     {
         if ($this->parseState !== null) {
-            return $this->parseState->parsedValue;
+            return $this->parseState->validatedValue;
         }
         $state = new ParamParseState();
-        $state->parseRoot($this, $request);
+        if (!$state->parseRoot($this, $request)) {
+            // 请求体语法错误不能当作缺省值、空对象或单个 XML 列表元素。
+            AbstractValidator::fail(
+                $this instanceof ListParam ? new IsList() : new IsObject(),
+                $context ?? new ValidateRequest($this, $request),
+                $context?->validateMsgMapClass ?? DefaultMap::class
+            );
+        }
         $this->parseState = $state;
-        return $state->parsedValue;
+        return $state->validatedValue;
     }
 
-    // 用于必填判断及 ignorePassArgWhenNotSet，不等同于值是否为空。
+    /** 跨字段校验使用同一层解析完成时的值，不受兄弟字段结构转换顺序影响。 */
+    public function validationValue(): mixed
+    {
+        return $this->parseState === null ? $this->value : $this->parseState->parsedValue;
+    }
+
+    /** @internal 仅在解析嵌套对象时标记缺键，显式 null 仍视为键存在。 */
+    public function fieldMissing(): bool
+    {
+        return $this->parseState?->fieldMissing ?? false;
+    }
+
+    // 用于必填判断及顶层 ignorePassArgWhenNotSet，不等同于值是否为空。
     public function hasSet(): bool
     {
         return $this->parseState?->hasSet ?? false;
@@ -111,8 +137,16 @@ class Param
         return $this->parseState?->hitSource;
     }
 
+    /** @internal 从父对象读取字段，保留缺键与显式 null 的区别。 */
+    public function parseField(array $data, ?ParamFrom $hitSource = null): void
+    {
+        $state = new ParamParseState();
+        $state->parseField($this, $data, $hitSource);
+        $this->parseState = $state;
+    }
+
     /**
-     * 从父对象或列表读取的值建立解析状态，不读取 HTTP 来源。
+     * 从已有值建立解析状态，不读取 HTTP 来源。
      * 仅供嵌套规则使用；参数定义需先 clone，避免回写共享定义。
      * @internal
      */
@@ -123,11 +157,21 @@ class Param
         $this->parseState = $state;
     }
 
-    /** @internal 嵌套校验完成后回填结果，保留原有 hasSet，不重复类型转换。 */
+    /** @internal 设置解析值，同时初始化交付值。 */
     public function setParsedValue(mixed $value): void
     {
         $this->parseState ??= new ParamParseState();
         $this->parseState->parsedValue = $value;
+        $this->parseState->validatedValue = $value;
+    }
+
+    /** @internal 结构转换不改变跨字段比较所用的输入。 */
+    protected function setValidatedValue(mixed $value): void
+    {
+        if ($this->parseState === null) {
+            $this->setParsedValue($this->value);
+        }
+        $this->parseState->validatedValue = $value;
     }
 
     /**
@@ -153,7 +197,6 @@ class Param
     {
         // 控制器从缓存定义克隆参数时，同时克隆验证器，隔离请求间的规则实例状态。
         // 副本从默认值开始重新解析，避免已解析实例的请求状态进入下一次请求。
-        // 对象类型的默认值仍为浅拷贝，此处不自动深拷贝任意业务对象。
         $this->parseState = null;
         /** @var AbstractValidator $item */
         foreach ($this->validate as $item) {

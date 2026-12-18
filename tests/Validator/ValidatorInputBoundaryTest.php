@@ -14,6 +14,13 @@ use EasySwoole\HttpAnnotation\Validator\IsFloat;
 use EasySwoole\HttpAnnotation\Validator\Timestamp;
 use PHPUnit\Framework\TestCase;
 use stdClass;
+use EasySwoole\Http\Message\UploadFile;
+use EasySwoole\HttpAnnotation\Validator\AllDigital;
+use EasySwoole\HttpAnnotation\Validator\IsFile;
+use EasySwoole\HttpAnnotation\Validator\IsPhoneNumber;
+use EasySwoole\HttpAnnotation\Validator\Money;
+use EasySwoole\HttpAnnotation\Validator\TimestampAfter;
+use EasySwoole\HttpAnnotation\Validator\TimestampBefore;
 
 class ValidatorInputBoundaryTest extends TestCase
 {
@@ -65,9 +72,45 @@ class ValidatorInputBoundaryTest extends TestCase
         }
     }
 
+    public function testFullStringRulesRejectWrongTypesAndTrailingNewlines(): void
+    {
+        foreach ([new Money(2), new AllDigital(), new IsPhoneNumber()] as $rule) {
+            foreach ([[], ['123'], new stdClass(), true, false, null, INF, NAN] as $value) {
+                $this->assertRejected($rule, $value);
+            }
+        }
+        foreach ([[new AllDigital(), '123'], [new IsPhoneNumber(), '13800000000'],
+            [new Alpha(), 'abc'], [new AlphaDash(), 'a-b'], [new AlphaNum(), 'abc123'],
+            [new Money(), '10'], [new Money(2), '1.20'], [new Decimal(2), '1.20']] as [$rule, $value]) {
+            $this->assertRejected($rule, $value . "\n");
+        }
+    }
+
+    public function testUploadStatusAndExtension(): void
+    {
+        $rule = new IsFile(1024, ['png']);
+        $this->assertRejected($rule, new UploadFile('', 100, UPLOAD_ERR_PARTIAL, 'image.png'));
+        $this->assertRejected($rule, new UploadFile('', 100, UPLOAD_ERR_OK, 'png'));
+        $this->assertRejected($rule, new UploadFile('', 1025, UPLOAD_ERR_OK, 'image.png'));
+        $file = new UploadFile('', 100, UPLOAD_ERR_OK, 'image.PNG');
+        $param = new Param('file', type: null);
+        $param->parseValue($file);
+        self::assertTrue($rule->execute(new ValidateRequest($param)));
+    }
+
+    public function testEpochIsAValidComparisonDate(): void
+    {
+        $epoch = '1970-01-01 00:00:00 UTC';
+        foreach ([[new TimestampBefore($epoch), -1], [new TimestampAfter($epoch), 1]] as [$rule, $value]) {
+            self::assertTrue($rule->execute(new ValidateRequest(new Param('time', type: null, value: $value))));
+            $this->assertRejected($rule, 0);
+        }
+    }
+
     private function assertRejected(AbstractValidator $rule, mixed $value): void
     {
-        $param = new Param('value', type: null, value: $value, validate: [$rule]);
+        $param = new Param('value', type: null, validate: [$rule]);
+        $param->parseValue($value);
         try {
             AbstractValidator::validateParam(new ValidateRequest($param));
             self::fail($rule::ruleName() . ' must reject ' . get_debug_type($value));

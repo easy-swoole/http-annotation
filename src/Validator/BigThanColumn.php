@@ -17,8 +17,8 @@ class BigThanColumn extends AbstractValidator
 
     protected function validate(ValidateRequest $validateRequest): bool
     {
-        $itemData = $validateRequest->validateParam->parsedValue();
-        $compare = $this->requireTargetParam($validateRequest, $this->paramName)->parsedValue();
+        $itemData = $validateRequest->validateParam->validationValue();
+        $compare = $this->requireTargetParam($validateRequest, $this->paramName)->validationValue();
         if (!is_numeric($itemData) || !is_numeric($compare)) {
             return false;
         }

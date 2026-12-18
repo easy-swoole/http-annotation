@@ -1,12 +1,3 @@
-    function mergeRequestParams(group, api) {
-        // 接口参数覆盖同名公共参数，并排除当前接口忽略的参数。
-        const params = Object.assign({}, group.onRequestParams, api.requestParams);
-        for (const name of Object.keys(params)) {
-            if ((params[name].ignoreAction || []).includes(api.apiName)) delete params[name];
-        }
-        return params;
-    }
-
     function renderGroup(group, path) {
         content.innerHTML = '<h1>' + escapeHtml(path.join('.')) + '</h1>'
             + (group.descriptionHtml || description(group.description))
@@ -15,11 +6,23 @@
                 : '');
     }
 
-    function renderApi(api, params) {
+    function renderApi(api, group) {
+        const common = Object.fromEntries(Object.entries(group.onRequestParams || {})
+            .filter(([, param]) => !(param.ignoreAction || []).includes(api.apiName)));
+        // 根对象和根列表由控制器独立解析，只有普通 action 参数会覆盖公共参数。
+        const params = api.isRootParam ? api.requestParams : {...common, ...api.requestParams};
+        const separate = api.isRootParam && Object.keys(common).length > 0;
+        activeTryApi = api;
+        activeTryParams = Object.entries(params);
+        if (separate) {
+            activeTryParams = Object.entries(common).map(([name, param]) => [name, param, 'common'])
+                .concat(activeTryParams);
+        }
         content.innerHTML = '<div class="api-heading"><h1 class="api-title">' + escapeHtml(api.apiName)
             + (api.deprecated === true ? '<span class="api-deprecated-label">已废弃</span>' : '') + '</h1><button type="button" class="try-button" id="try-open">立即尝试</button></div>'
             + '<h3>请求地址</h3>' + requestAddress(api)
             + '<h3>接口说明</h3>' + (api.descriptionHtml || description(api.description))
+            + (separate ? '<h3>公共请求参数</h3>' + parameterTable(common) : '')
             + '<h3>请求参数</h3>' + parameterTable(params)
             + '<h3>响应参数</h3>' + responseParameterTable(api.responseParams)
             + '<h3>请求示例</h3>' + examples(api.requestExamples, '请求示例')
@@ -46,10 +49,7 @@
             if (!api) return;
             sideBar.querySelectorAll('a.active').forEach(link => link.classList.remove('active'));
             target.classList.add('active');
-            const params = mergeRequestParams(group, api);
-            activeTryApi = api;
-            activeTryParams = params;
-            renderApi(api, params);
+            renderApi(api, group);
         }
         activeDocument = {path, apiName: target.matches('button') ? null : target.dataset.api};
         setDocumentHash();

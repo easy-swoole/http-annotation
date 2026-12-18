@@ -19,7 +19,8 @@ class EnumTest extends TestCase
     #[DataProvider('values')]
     public function testValues(string $enumClass, bool $strict, mixed $value, bool $expected): void
     {
-        $param = new Param('status', type: null, value: $value);
+        $param = new Param('status', type: null);
+        $param->parseValue($value);
         $this->assertSame($expected, (new Enum($enumClass, $strict))->execute(new ValidateRequest($param)));
         $this->assertSame($value, $param->parsedValue());
     }

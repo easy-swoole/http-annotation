@@ -70,7 +70,7 @@ class ApiTest extends TestCase
     }
 
     #[DataProvider('invalidDefinitions')]
-    public function testInvalidDefinitionsThrowAnnotation(HttpMethod $method, array $params): void
+    public function testInvalidDefinitionsThrowAnnotation(HttpMethod $method, array|ObjectParam|ListParam $params): void
     {
         $this->expectException(Annotation::class);
         new Api(allowMethod: $method, requestParam: $params);
@@ -86,6 +86,10 @@ class ApiTest extends TestCase
                     $cases["{$method->name} forbids GET+{$source->name}"] = [$method, [new Param('input', from: [ParamFrom::GET, $source])]];
                 }
             }
+        }
+        foreach ([ParamFrom::HEADER, ParamFrom::DI, ParamFrom::CONTEXT, ParamFrom::FILE, ParamFrom::RAW_POST] as $source) {
+            $cases["unsupported root object {$source->name}"] = [HttpMethod::POST, new ObjectParam(from: $source, class: stdClass::class)];
+            $cases["unsupported root list {$source->name}"] = [HttpMethod::POST, new ListParam(from: $source)];
         }
         $cases['POST conflicts JSON and POST'] = [HttpMethod::POST, [
             new Param('a', from: ParamFrom::JSON),

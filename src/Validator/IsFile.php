@@ -27,21 +27,17 @@ class IsFile extends AbstractValidator
     protected function validate(ValidateRequest $validateRequest): bool
     {
         $file = $validateRequest->validateParam->parsedValue();
-        if(!$file instanceof UploadedFileInterface){
+        if (!$file instanceof UploadedFileInterface || $file->getError() !== UPLOAD_ERR_OK) {
             return false;
         }
 
-        if($this->maxSize){
-            if($file->getSize() > $this->maxSize){
-                return false;
-            }
+        if ($this->maxSize && $file->getSize() > $this->maxSize) {
+            return false;
         }
 
-        if(!empty($this->allowExt)){
-            $name = $file->getClientFilename();
-            $name = explode(".",$name);
-            $name = array_pop($name);
-            if(!in_array(strtolower($name),$this->allowExt)){
+        if (!empty($this->allowExt)) {
+            $ext = strtolower(pathinfo((string)$file->getClientFilename(), PATHINFO_EXTENSION));
+            if ($ext === '' || !in_array($ext, $this->allowExt, true)) {
                 return false;
             }
         }

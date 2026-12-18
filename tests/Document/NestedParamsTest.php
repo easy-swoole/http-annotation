@@ -38,7 +38,9 @@ class NestedParamsTest extends TestCase
             }
         };
         $document->getConfig()->setValidateMsgMap(ChineseMap::class);
-        $params = $document->scan2ArrayMap()['Nested']['apiList']['create']['requestParams'];
+        $api = $document->scan2ArrayMap()['Nested']['apiList']['create'];
+        self::assertFalse($api['isRootParam']);
+        $params = $api['requestParams'];
         self::assertSame(['boxes', 'flat'], array_keys($params));
         self::assertSame('array', $params['boxes']['type']);
         self::assertSame('object', $params['boxes']['items']['type']);
@@ -102,22 +104,47 @@ class NestedParamsTest extends TestCase
                 $rootList->apiName = 'batch';
                 $info->apis['batch'] = $rootList;
 
+                foreach ([
+                    'dtoObject' => new ObjectParam(class: DocArrayOnlyDto::class),
+                    'arrayObject' => new ObjectParam(class: DocArrayOnlyDto::class, asArray: true),
+                    'arrayList' => new ListParam(itemClass: DocArrayOnlyDto::class, asArray: true),
+                ] as $name => $param) {
+                    $api = new Api(requestParam: $param);
+                    $api->relateClass = __NAMESPACE__ . '\\RootDoc';
+                    $api->apiName = $name;
+                    $info->apis[$name] = $api;
+                }
+
                 return ['RootDoc' => ['apiGroup' => new ApiGroup('RootDoc'), 'classAttribute' => $info]];
             }
         };
         $document->getConfig()->setValidateMsgMap(ChineseMap::class);
         $apis = $document->scan2ArrayMap()['RootDoc']['apiList'];
 
+        self::assertTrue($apis['create']['isRootParam']);
         self::assertSame('JSON', $apis['create']['acceptContentType']);
         self::assertSame(['id', 'detail'], array_keys($apis['create']['requestParams']));
         self::assertSame(['JSON'], $apis['create']['requestParams']['id']['from']);
         self::assertSame('id 必须传入', $apis['create']['requestParams']['id']['validateRules']['Required']['msg']);
+        self::assertSame([], $apis['create']['requestParams']['detail']['defaultValue']);
 
+        self::assertTrue($apis['batch']['isRootParam']);
         self::assertSame('JSON', $apis['batch']['acceptContentType']);
         self::assertSame('array', $apis['batch']['requestParams']['body']['type']);
         self::assertSame('object', $apis['batch']['requestParams']['body']['items']['type']);
         self::assertSame('body[].id 必须传入', $apis['batch']['requestParams']['body']['items']['children']['id']['validateRules']['Required']['msg']);
+        $config = $apis['arrayObject']['requestParams']['config'];
+        self::assertSame($config, $apis['dtoObject']['requestParams']['config']);
+        self::assertNull($config['defaultValue']);
+        self::assertArrayHasKey('name', $config['children']);
+        self::assertArrayHasKey('config', $apis['arrayList']['requestParams']['body']['items']['children']);
     }
+}
+
+class DocArrayOnlyDto
+{
+    #[ObjectParam(class: DocDetailDto::class, asArray: true, validate: [new Optional()], ignorePassArgWhenNotSet: true)]
+    public array $config;
 }
 
 class DocDetailDto

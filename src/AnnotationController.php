@@ -48,7 +48,6 @@ abstract class AnnotationController extends Controller
                 $finalPublicParams = $this->parseParameters($publicParams);
                 $this->validateParameters($publicParams, [], $finalPublicParams);
                 $rootParam = clone $apiTag->requestParam;
-                $rootParam->parseRootValue($this->request());
                 $rootRequest = new ValidateRequest(
                     $rootParam,
                     $this->request(),
@@ -56,7 +55,9 @@ abstract class AnnotationController extends Controller
                     static::class,
                     $this->getActionName()
                 );
-                AbstractValidator::validateParam($rootRequest, $this->__getValidateRuleMapClass());
+                $rootRequest->validateMsgMapClass = $this->__getValidateRuleMapClass();
+                $rootParam->parseRootValue($this->request(), $rootRequest);
+                AbstractValidator::validateParam($rootRequest, $rootRequest->validateMsgMapClass);
                 $onRequestArg = $this->buildPublicArguments($publicParams, $finalPublicParams);
                 $actionArg = $this->buildRootActionArguments($rootParam, $finalPublicParams);
             } else {
@@ -99,7 +100,7 @@ abstract class AnnotationController extends Controller
         if (empty($method)) {
             throw new RequestMethodNotAllow('request method is empty');
         }
-        if ($method != $api->allowMethod->name) {
+        if ($method !== $api->allowMethod->name) {
             throw new RequestMethodNotAllow("{$method} method is not allow for this request");
         }
     }
@@ -108,7 +109,7 @@ abstract class AnnotationController extends Controller
     {
         /** @var Param $param */
         foreach ($finalAllParams as $paramName => $param) {
-            if (in_array($this->getActionName(), $param->ignoreAction)) {
+            if (in_array($this->getActionName(), $param->ignoreAction, true)) {
                 unset($finalAllParams[$paramName]);
                 continue;
             }

@@ -170,6 +170,9 @@ abstract class AbstractValidator
     /** @return bool 当前规则组执行返回 true，跳过返回 false。 */
     protected static function validateRules(ValidateRequest $validateRequest, array $rules, string $validateMsgMapClass): bool
     {
+        if ($rules === []) {
+            return true;
+        }
         $previousSkipCache = $validateRequest->skipValidationCache;
         $validateRequest->skipValidationCache = null;
         try {

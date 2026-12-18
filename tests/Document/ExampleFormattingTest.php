@@ -56,6 +56,21 @@ class ExampleFormattingTest extends TestCase
         self::assertSame('中文 & 示例', (string)simplexml_load_string($result)->boxes->box->name);
     }
 
+    public function testFormattingDoesNotClearCallerXmlErrors(): void
+    {
+        $previous = libxml_use_internal_errors(true);
+        try {
+            simplexml_load_string('<caller>');
+            $errors = libxml_get_errors();
+            $this->examples('<root><id>1</id></root>');
+            self::assertTrue(libxml_use_internal_errors());
+            self::assertEquals($errors, libxml_get_errors());
+        } finally {
+            libxml_clear_errors();
+            libxml_use_internal_errors($previous);
+        }
+    }
+
     #[DataProvider('unchangedExamples')]
     public function testPlainInvalidAndWhitespaceSensitiveContentIsUnchanged(string $source): void
     {

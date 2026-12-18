@@ -22,7 +22,7 @@ class AlphaNum extends AbstractValidator
             || (is_float($value) && !is_finite($value))) {
             return false;
         }
-        return (bool)preg_match('/^[a-zA-Z0-9]+$/', (string)$value);
+        return (bool)preg_match('/^[a-zA-Z0-9]+$/D', (string)$value);
     }
 
     public static function ruleName(): string

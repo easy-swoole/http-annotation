@@ -45,7 +45,29 @@ IsList(?string $errorMsg = null)
 - `ListParam(name: ..., from: ..., itemClass: BoxDto::class, validate: [...], asArray: false)`：校验对象列表 `list<Bean>`；标量列表使用 `itemType` + `itemValidate`，多维列表使用 `itemList`，三者互斥。
 - 来源为 `ParamFrom::XML` 时，`ListParam` 会自动将 SimpleXML 退化的单元素归一化为单元素列表；最多嵌套 32 层，错误路径如 `boxes[0].id`。
 
-完整 DTO 注解及自动文档展示方式见 [README 嵌套请求参数](README.md#嵌套请求参数dto--objectparam--listparam)。
+请求 DTO 中的 `ObjectParam` 只接受 DTO 类、可空 DTO 类、`array` 和 `?array` 四种属性声明。数组属性必须指定 `class` 和 `asArray: true`。`ListParam` 属性只接受 `array` 或 `?array`，其 `asArray` 仅控制对象列表的元素类型。读取字段定义时即检查声明，`Optional` 等跳过规则不会放行 `array|int`、`mixed`、`iterable` 或未声明类型的列表属性。详见 [README 嵌套列表的缺省值](README.md#嵌套列表的缺省值)。
+
+嵌套 `ObjectParam` 生成 DTO 对象时，非可空属性不能在字段外层使用实现 `SkipConditionInterface` 的规则，包括 `Optional`、`OptionalIfParamMiss` 和 `IgnoreValidatorWhenValueInArray`。解析 DTO 定义时会抛出 `Annotation`。需要跳过整个对象时，将属性声明为可空。
+
+```php
+#[ObjectParam(validate: [new IgnoreValidatorWhenEmpty()])]
+public ?AddressDto $address = null;
+```
+
+上例中，省略 `address` 或传入空数组都会跳过结构校验，DTO 中的 `address` 为 `null`。外层返回数组时保留显式输入。`WhenColumnValueInArray` 分支内的跳过规则只影响该分支，外层仍会执行对象结构校验。
+
+`ObjectParam(asArray: true)` 在结构校验阶段要求输入数组。DI 或 Context 提供的 DTO 实例只能在对象模式直接交付。`ObjectParam(asArray: true)` 和 `ListParam` 命中跳过规则后，实际写入 DTO 的 `array` 或 `?array` 属性仍需满足以下约束。
+
+- 数组原样交付，不再检查数组形状、校验子字段或转换列表元素。`null` 仅可写入可空属性。
+- 显式传入空字符串、`0` 等非数组且非 `null` 的值，抛出 `ParamValidateFail`。对象字段的失败规则为 `IsObject`，列表字段为 `IsList`，路径如 `users[0].tags`。
+- 缺少键且默认值为上述非法值时抛出 `Annotation`。开启 `ignorePassArgWhenNotSet` 并实际省略赋值时，不检查该默认值的交付类型。
+
+兄弟字段通过 `validationValue()` 比较结构转换前的输入，字段声明顺序不影响结果。
+
+- 普通非可空 `ObjectParam` 缺少键时，若满足自动创建条件，校验输入为 `[]`。例如兄弟字段上的 `new WhenColumnValueInArray('settings', [[]], [new Required()], strict: true)` 会命中 `then` 分支，要求该兄弟字段必填。
+- `ObjectParam(asArray: true)` 的非可空数组字段未声明默认值且存在外层跳过规则时，缺少键的校验输入为 `null`。命中跳过时交付 `[]`，未命中时按空对象校验子字段。兄弟字段读到的值始终为 `null`。
+
+显式 `null` 与缺少键都不满足 `Required`，只有缺少键才应用默认值或触发 `ignorePassArgWhenNotSet`。外层返回 DTO 时，即使跳过结构校验，显式 `null` 也不能写入非可空的 `ObjectParam` 或 `ListParam` 属性，否则会抛出 `ParamValidateFail`。缺少键且跳过后没有合法交付值的配置会抛出 `Annotation`。详见 [README 嵌套字段的缺省与省略赋值](README.md#嵌套字段的缺省与省略赋值)。
 
 ## 倍数校验
 
@@ -277,7 +299,7 @@ AllDigital(string|null $errorMsg = null)
 new AllDigital();
 ```
 
-转换为字符串后必须全是数字字符，允许前导零，不允许正负号或小数点。
+接收字符串或整数，必须全是数字字符，允许前导零，不允许正负号、小数点或末尾换行。
 
 ### Min
 
@@ -458,7 +480,7 @@ IsPhoneNumber(string|null $errorMsg = null)
 new IsPhoneNumber();
 ```
 
-匹配中国大陆手机号：1 开头，第二位 3–9，总计 11 位。
+接收字符串或整数，匹配 1 开头、第二位为 3–9 的 11 位中国大陆手机号，不允许末尾换行。
 
 ### Length
 
@@ -724,7 +746,7 @@ IsFile(int|null $maxSize = null,array|null $allowExt = null,string|null $errorMs
 new IsFile(maxSize: 2097152, allowExt: ["jpg", "png"]);
 ```
 
-要求 UploadedFileInterface；maxSize 单位字节，null/0 不限；allowExt 比较客户端文件名扩展名，不校验 MIME 或内容，应传小写扩展名。
+要求 `UploadedFileInterface` 且上传状态为 `UPLOAD_ERR_OK`。`maxSize` 单位为字节，`null` 或 0 表示不限。配置 `allowExt` 后要求客户端文件名有扩展名，按小写严格比对。此规则不校验 MIME 或文件内容。
 
 ### Func
 
@@ -734,6 +756,8 @@ new Func(func: [TicketValidator::class, "check"]);
 ```
 
 接受 callable 或 ValidateFuncInterface，接收 ValidateRequest，返回真表示通过。
+
+自定义跨字段规则使用 `$request->allDefineParams['items']->validationValue()` 读取同层解析值。以整数列表为例，输入 `["1"]` 时此方法始终返回 `["1"]`，`parsedValue()` 在元素校验和转换完成后返回 `[1]`。
 
 `Func` 属于特殊规则：实现 `ValidateFuncInterface` 的回调对象会随参数克隆；普通 callable 对象、对象方法回调和闭包不会深拷贝，可能共享状态。有状态回调建议实现 `ValidateFuncInterface`，并自行处理内部对象引用的隔离，避免长期保存请求或 `ValidateRequest`。
 

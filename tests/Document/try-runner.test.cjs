@@ -43,6 +43,22 @@ const field = (name, source, value, type = 'STRING') => ({name, source, value, t
         assert.throws(() => build('GET', [field(name, 'GET', raw, 'array')]), pattern);
         assert.throws(() => build('POST', [field(name, 'POST', raw, 'array')], 'http://localhost/api'), pattern);
     }
+    for (const method of ['GET', 'POST']) {
+        for (const type of ['object', 'OBJECT']) {
+            const objectRequest = raw => build(method, [field('user', method, raw, type)]);
+            const request = objectRequest('{"id":9007199254740993,"address":{"city":"杭州"},"tags":[1,2]}');
+            const pairs = method === 'GET' ? new URL(request.url).searchParams : request.options.body;
+            assert.deepEqual([...pairs], [
+                ['user[id]', '9007199254740993'], ['user[address][city]', '杭州'],
+                ['user[tags][]', '1'], ['user[tags][]', '2'],
+            ]);
+            assert.throws(() => objectRequest('{broken'), /JSON 对象格式错误/);
+            for (const raw of ['[]', 'null', '1']) {
+                assert.throws(() => objectRequest(raw), /必须是有效的 JSON 对象/);
+            }
+            assert.throws(() => objectRequest('{}'), /空对象/);
+        }
+    }
     const headerRequest = build('GET', [field('testHeader', 'HEADER', 'test-value')], 'http://localhost/api/common/message/unRead');
     assert.equal(headerRequest.options.headers.get('testHeader'), 'test-value');
     assert.equal(new URL(headerRequest.url).search, '');

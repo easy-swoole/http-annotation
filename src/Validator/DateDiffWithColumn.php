@@ -31,13 +31,13 @@ class DateDiffWithColumn extends AbstractValidator
 
     protected function validate(ValidateRequest $validateRequest): bool
     {
-        $compareValue = $this->requireTargetParam($validateRequest, $this->compare)->parsedValue();
+        $compareValue = $this->requireTargetParam($validateRequest, $this->compare)->validationValue();
         $compareDate = $this->parseDateTime($compareValue);
         if ($compareDate === null) {
             return false;
         }
 
-        $currentDate = $this->parseDateTime($validateRequest->validateParam->parsedValue());
+        $currentDate = $this->parseDateTime($validateRequest->validateParam->validationValue());
         if ($currentDate === null) {
             return false;
         }

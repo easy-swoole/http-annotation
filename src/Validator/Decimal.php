@@ -35,7 +35,7 @@ class Decimal extends AbstractValidator
             // 容错处理 如果小数点后设置0位 则验整数
             return is_float($itemData) && filter_var($itemData, FILTER_VALIDATE_INT) !== false;
         }
-        return (bool)preg_match( "/^-?(([1-9]\d*)|0)\.\d{1,$this->accuracy}$/", (string)$itemData);
+        return (bool)preg_match( "/^-?(([1-9]\d*)|0)\.\d{1,$this->accuracy}$/D", (string)$itemData);
     }
 
     public static function ruleName(): string

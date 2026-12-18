@@ -16,7 +16,11 @@ class IsPhoneNumber extends AbstractValidator
     }
     protected function validate(ValidateRequest $validateRequest): bool
     {
-        return (bool)preg_match( '/^1[3456789]\d{9}$/', (string)$validateRequest->validateParam->parsedValue());
+        $value = $validateRequest->validateParam->parsedValue();
+        if (!is_string($value) && !is_int($value)) {
+            return false;
+        }
+        return (bool)preg_match('/^1[3456789]\d{9}$/D', (string)$value);
     }
 
     public static function ruleName(): string

@@ -87,7 +87,7 @@ class ListParam extends Param
     /** @internal */
     public function validateStructure(ValidateRequest $validateRequest, string $validateMsgMapClass): void
     {
-        $data = $this->parsedValue();
+        $data = $this->validationValue();
         $path = $validateRequest->parameterPath ?? $this->name;
         if (!is_array($data) || !array_is_list($data)) {
             AbstractValidator::fail(new IsList(), $validateRequest, $validateMsgMapClass, $path);
@@ -107,7 +107,7 @@ class ListParam extends Param
             AbstractValidator::validateParam($context, $validateMsgMapClass);
             $data[$index] = $itemParam->parsedValue();
         }
-        $this->setParsedValue($data);
+        $this->setValidatedValue($data);
     }
 
     public function __clone()

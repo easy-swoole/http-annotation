@@ -18,7 +18,11 @@ class AllDigital extends AbstractValidator
 
     protected function validate(ValidateRequest $validateRequest): bool
     {
-        return (bool)preg_match('/^\d+$/', (string)$validateRequest->validateParam->parsedValue());
+        $value = $validateRequest->validateParam->parsedValue();
+        if (!is_string($value) && !is_int($value)) {
+            return false;
+        }
+        return (bool)preg_match('/^\d+$/D', (string)$value);
     }
 
     public static function ruleName(): string

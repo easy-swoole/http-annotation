@@ -48,6 +48,27 @@ class ResponseParamConfigurationTest extends TestCase
         $this->assertSame([], (new Api())->responseParam);
     }
 
+    public function testResponseDtoRequiresAValidClass(): void
+    {
+        $this->expectException(Annotation::class);
+        $this->expectExceptionMessage('DTO class MissingResponseDto does not exist');
+        new Api(responseParam: 'MissingResponseDto');
+    }
+
+    public function testObjectAndListCannotBeDeclaredTogether(): void
+    {
+        $this->expectException(Annotation::class);
+        $this->expectExceptionMessage('class and itemClass are mutually exclusive');
+        new ResParam('result', class: stdClass::class, itemClass: stdClass::class);
+    }
+
+    public function testUnnamedRootRequiresADto(): void
+    {
+        $this->expectException(Annotation::class);
+        $this->expectExceptionMessage('root responseParam must specify class or itemClass');
+        new Api(responseParam: new ResParam());
+    }
+
     public function testScanErrorIdentifiesControllerAndAction(): void
     {
         $this->expectException(Annotation::class);

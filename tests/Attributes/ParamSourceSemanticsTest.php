@@ -6,9 +6,15 @@ use EasySwoole\Component\Context\ContextManager;
 use EasySwoole\Component\Di;
 use EasySwoole\Http\Message\Stream;
 use EasySwoole\Http\Request;
+use EasySwoole\HttpAnnotation\Attributes\ObjectParam;
 use EasySwoole\HttpAnnotation\Attributes\Param;
 use EasySwoole\HttpAnnotation\Enum\ParamFrom;
+use EasySwoole\HttpAnnotation\Exception\ParamValidateFail;
 use EasySwoole\HttpAnnotation\Tests\Support\CoroutineRunner;
+use EasySwoole\HttpAnnotation\Validator\AbstractInterface\AbstractValidator;
+use EasySwoole\HttpAnnotation\Validator\Bean\ValidateRequest;
+use EasySwoole\HttpAnnotation\Validator\IsObject;
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 
 class ParamSourceSemanticsTest extends TestCase
@@ -67,6 +73,41 @@ class ParamSourceSemanticsTest extends TestCase
                 });
             }
         }
+    }
+
+    #[TestWith([ParamFrom::DI])]
+    #[TestWith([ParamFrom::CONTEXT])]
+    public function testInjectedDtoCanOnlyPassThroughInObjectMode(ParamFrom $source): void
+    {
+        CoroutineRunner::run(static function () use ($source): void {
+            $name = 'injected-dto';
+            $dto = new \stdClass();
+            $container = $source === ParamFrom::DI ? Di::getInstance() : ContextManager::getInstance();
+            $container->set($name, $dto);
+            try {
+                $request = new Request();
+                $object = new ObjectParam($name, from: $source, class: \stdClass::class);
+                $object->parsedValue($request);
+                AbstractValidator::validateParam(new ValidateRequest($object, $request));
+                self::assertSame($dto, $object->parsedValue());
+
+                $array = new ObjectParam($name, from: $source, class: \stdClass::class, asArray: true);
+                $array->parsedValue($request);
+                try {
+                    AbstractValidator::validateParam(new ValidateRequest($array, $request));
+                    self::fail('Expected array mode to reject an injected DTO');
+                } catch (ParamValidateFail $error) {
+                    self::assertSame($name, $error->getParamName());
+                    self::assertInstanceOf(IsObject::class, $error->getFailRule());
+                }
+            } finally {
+                if ($source === ParamFrom::DI) {
+                    $container->delete($name);
+                } else {
+                    $container->unset($name);
+                }
+            }
+        });
     }
 
     public function testHeaderAndRawBodyEmptyValuesAreStillSet(): void

@@ -29,7 +29,7 @@ class WhenColumnValueInArray extends AbstractValidator
     protected function validate(ValidateRequest $validateRequest): bool
     {
         $target = $this->requireTargetParam($validateRequest, $this->column);
-        $rules = in_array($target->parsedValue(), $this->values, $this->strict) ? $this->then : $this->else;
+        $rules = in_array($target->validationValue(), $this->values, $this->strict) ? $this->then : $this->else;
         self::validateRules($validateRequest, $rules, $validateRequest->validateMsgMapClass ?? DefaultMap::class);
         return true;
     }

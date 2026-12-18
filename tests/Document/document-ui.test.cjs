@@ -27,7 +27,12 @@ class Element {
     }
     querySelectorAll() { return []; }
     querySelector(selector) {
-        return this.children.find(child => child.className === selector.slice(1));
+        for (const child of this.children) {
+            if (child.className === selector.slice(1)) return child;
+            const match = child.querySelector?.(selector);
+            if (match) return match;
+        }
+        return null;
     }
     contains() { return true; }
     focus() { this.focused = true; }
@@ -66,7 +71,7 @@ const document = {
     createTextNode: text => text,
 };
 const context = vm.createContext({document, window: {scrollTo() {}, addEventListener: document.addEventListener}, location: {href: 'http://localhost/docs'},
-    Event, URL, URLSearchParams, history: {pushState(_state, _title, hash) {context.location.hash = hash;}}, Option: class {constructor(text, value) {this.value = value;}}});
+    Event, URL, URLSearchParams, Headers, File: class {}, history: {pushState(_state, _title, hash) {context.location.hash = hash;}}, Option: class {constructor(text, value) {this.value = value;}}});
 vm.runInContext(script, context);
 
 function selectApi(name) {
@@ -152,6 +157,37 @@ assert.match(context.parameterTable({token: {from: 'HEADER'}}), /<td>HEADER<\/td
 assert.match(context.parameterTable({id: {from: ['GET', 'POST']}}), /<td>GET, POST<\/td>/);
 assert.match(context.parameterTable({id: {from: '<source>'}}), /&lt;source&gt;/);
 console.log('请求参数来源展示检查通过');
+
+// 表格和调试表单共用必填语义。默认值可以预选，但不决定必填标记。
+for (const [validateRules, defaultValue, label, checked] of [
+    [{Required: {}}, null, '必填', true],
+    [{Required: {}, NotEmpty: {}}, 'default', '必填', true],
+    [{NotEmpty: {msg: '不能为空'}}, null, '非空', false],
+    [{NotEmpty: {}}, 0, '非空', true],
+    [{NotEmpty: {}}, false, '非空', true],
+    [{RequiredIf: {}}, null, '条件必填', false],
+    [{RequiredWith: {}}, null, '条件必填', false],
+    [{RequiredWithout: {}}, null, '条件必填', false],
+    [{Required: {}, RequiredIf: {}}, null, '必填', true],
+    [{WhenColumnValueInArray: {args: {then: {Required: []}, else: []}}}, null, '条件必填', false],
+    [{WhenColumnValueInArray: {args: {
+        then: {Optional: []},
+        else: {WhenColumnValueInArray: {then: {Required: []}, else: []}},
+    }}}, null, '条件必填', false],
+    [{WhenColumnValueInArray: {args: {then: {Equal: []}, else: []}}}, null, '', false],
+    [{Optional: {}}, null, '', false],
+    [{}, 'default', '', true],
+]) {
+    const definition = {...param('STRING', 'GET'), validateRules, defaultValue};
+    const table = context.parameterTable({ticket: definition});
+    const badge = table.match(/ticket<span class="[^"]+">([^<]+)<\/span>/);
+    assert.equal(badge?.[1] || '', label);
+    const field = context.buildParameterField('ticket', definition, 'GET', null);
+    const [include, text] = field.children[0].children;
+    assert.equal(text, ' ticket' + (label ? '（' + label + '）' : ''));
+    assert.equal(include.checked, checked);
+}
+console.log('必填、条件必填、非空标记和默认勾选检查通过');
 
 // 当前 Param->from 是单个来源；兼容旧数组格式。
 const headerField = context.buildParameterField('testHeader', param('STRING', 'HEADER'), 'GET', null);
@@ -279,9 +315,61 @@ for (const name of ['boxes', 'boxes[]', 'boxes[].id', 'boxes[].detail', 'boxes[]
 assert.ok(nestedTable.includes('&lt;script&gt;unsafe&lt;/script&gt;'));
 assert.ok(!nestedTable.includes('<script>'));
 assert.ok(nestedTable.includes('<td>0</td>'));
+assert.ok(nestedTable.includes('codes[]<span class="param-required-badge">必填</span>'));
 context.testNestedParams = nestedParams;
-vm.runInContext("activeTryApi = {allowMethod: 'POST', acceptContentType: 'JSON'}; activeTryParams = testNestedParams; buildTryFields();", context);
+vm.runInContext("activeTryApi = {allowMethod: 'POST', acceptContentType: 'JSON'}; activeTryParams = Object.entries(testNestedParams); buildTryFields();", context);
 assert.equal(elements.get('try-fields').children.length, 1);
 assert.equal(elements.get('try-fields').children[0].children[1].id, 'try-raw-body');
 assert.deepEqual(Object.keys(nestedParams), ['boxes', 'codes']);
 console.log('嵌套参数路径、类型、转义及 JSON 调试输入框兼容检查通过');
+
+// 公共 HEADER 与根 DTO、根列表的同名字段都要保留，普通参数仍由 action 覆盖。
+const rootApi = {...group.apiList.detail, apiName: 'login', isRootParam: true,
+    requestParams: {token: param('STRING', 'JSON')}};
+const loginGroup = {onRequestParams: {
+    token: param('STRING', 'HEADER'),
+    unused: {...param('STRING', 'HEADER'), ignoreAction: ['login']},
+}};
+context.renderApi(rootApi, loginGroup);
+const loginHtml = elements.get('content').innerHTML;
+assert.equal(loginHtml.match(/<td>token<\/td>/g).length, 2);
+assert.match(loginHtml, /公共请求参数.*HEADER.*请求参数.*JSON/);
+assert.doesNotMatch(loginHtml, /unused/);
+context.buildTryFields();
+const [editor, tokenRow] = elements.get('try-fields').children;
+assert.deepEqual(JSON.parse(editor.children[1].value), {token: ''});
+tokenRow.querySelector('.try-value').value = 'header-value';
+tokenRow.querySelector('.try-include').checked = true;
+const loginRequest = context.buildTryRequest('/login', 'POST', context.collectTryFields(),
+    {type: 'JSON', value: '{"token":"body-value"}'});
+assert.equal(loginRequest.options.headers.get('token'), 'header-value');
+assert.equal(loginRequest.options.body, '{"token":"body-value"}');
+
+context.renderApi({...rootApi, requestParams: {body: {...param('array', 'JSON'), isRoot: true}}},
+    {onRequestParams: {body: param('STRING', 'HEADER')}});
+context.buildTryFields();
+assert.equal(context.defaultBodyTemplate('JSON'), '[]');
+assert.equal(elements.get('try-fields').children[1].dataset.name, 'body');
+
+const queryApi = {...rootApi, allowMethod: 'GET', acceptContentType: null, requestParams: {token: param('STRING', 'GET')}};
+context.renderApi(queryApi, loginGroup);
+context.buildTryFields();
+vm.runInContext("tryDraftKey = 'root-field-collision'", context);
+const queryFields = elements.get('try-fields').children;
+assert.equal(queryFields.length, 2);
+for (const field of queryFields) {
+    field.querySelector('.try-value').value = field.querySelector('.try-source').value + '-value';
+    field.querySelector('.try-include').checked = true;
+}
+context.saveTryDraft();
+context.buildTryFields();
+context.restoreTryDraft();
+const queryRequest = context.buildTryRequest('/login', 'GET', context.collectTryFields());
+assert.equal(queryRequest.options.headers.get('token'), 'HEADER-value');
+assert.equal(new URL(queryRequest.url).searchParams.get('token'), 'GET-value');
+
+context.renderApi({...queryApi, isRootParam: false}, loginGroup);
+context.buildTryFields();
+assert.equal(elements.get('try-fields').children.length, 1);
+assert.equal(elements.get('try-fields').children[0].querySelector('.try-source').value, 'GET');
+console.log('根对象、根列表同名参数分离、草稿恢复和普通参数覆盖检查通过');

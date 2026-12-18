@@ -551,10 +551,12 @@
         .param-depth-2 { padding-left: 2.4rem !important; }
         .param-depth-3 { padding-left: 3.4rem !important; }
         .param-tree-prefix { color: #9aa8b6; margin-right: .3rem; user-select: none; }
-        .param-required-badge {
+        .param-required-badge, .param-constraint-badge {
             display: inline-block; margin-left: .35rem; padding: 0 .35rem; border-radius: .2rem;
-            background: #fdecec; color: #c93b3b; font-family: inherit; font-size: 11px; line-height: 1.5; font-weight: 500;
+            font-family: inherit; font-size: 11px; line-height: 1.5; font-weight: 500;
         }
+        .param-required-badge { background: #fdecec; color: #c93b3b; }
+        .param-constraint-badge { background: #fff4de; color: #8a5300; }
         .param-type-badge {
             display: inline-block; padding: 1px 6px; border-radius: 4px;
             background: #eef6f4; color: #147a6f; font-family: Monaco, Menlo, Consolas, monospace; font-size: 11px; line-height: 1.5;

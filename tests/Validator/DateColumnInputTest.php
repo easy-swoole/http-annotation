@@ -21,9 +21,11 @@ class DateColumnInputTest extends TestCase
                 $rule = new $ruleClass('other');
                 $param = new Param('date', type: null, value: '2026-01-01', validate: [$rule]);
                 $context = new ValidateRequest($param);
+                $other = new Param('other', type: null);
+                $other->parseValue($value);
                 $context->allDefineParams = [
                     'date' => $param,
-                    'other' => new Param('other', type: null, value: $value),
+                    'other' => $other,
                 ];
                 self::assertFalse($rule->execute($context));
                 try {

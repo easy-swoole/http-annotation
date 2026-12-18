@@ -9,7 +9,7 @@
     const sideBar = document.getElementById('sideBar');
     let activeDocument = {path: [], apiName: null};
     let activeTryApi = null;
-    let activeTryParams = {};
+    let activeTryParams = [];
     let tryController = null;
     let tryDialogTrigger = null;
     let tryDraftKey = null;

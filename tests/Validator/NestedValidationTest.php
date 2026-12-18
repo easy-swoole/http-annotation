@@ -11,6 +11,7 @@ use EasySwoole\HttpAnnotation\Enum\ParamFrom;
 use EasySwoole\HttpAnnotation\Enum\ParamType;
 use EasySwoole\HttpAnnotation\Exception\Annotation;
 use EasySwoole\HttpAnnotation\Exception\ParamValidateFail;
+use EasySwoole\HttpAnnotation\Runtime\DtoSchemaCache;
 use EasySwoole\HttpAnnotation\Tests\Support\CoroutineRunner;
 use EasySwoole\HttpAnnotation\Validator\AbstractInterface\AbstractValidator;
 use EasySwoole\HttpAnnotation\Validator\AbstractInterface\ValidateFuncInterface;
@@ -18,16 +19,23 @@ use EasySwoole\HttpAnnotation\Validator\Bean\ValidateRequest;
 use EasySwoole\HttpAnnotation\Validator\DistinctInArray;
 use EasySwoole\HttpAnnotation\Validator\EqualWithColumn;
 use EasySwoole\HttpAnnotation\Validator\Func;
+use EasySwoole\HttpAnnotation\Validator\IgnoreValidatorWhenEmpty;
+use EasySwoole\HttpAnnotation\Validator\IgnoreValidatorWhenValueInArray;
 use EasySwoole\HttpAnnotation\Validator\Integer;
 use EasySwoole\HttpAnnotation\Validator\IsList;
 use EasySwoole\HttpAnnotation\Validator\IsObject;
 use EasySwoole\HttpAnnotation\Validator\Min;
 use EasySwoole\HttpAnnotation\Validator\MsgMap\ChineseMap;
 use EasySwoole\HttpAnnotation\Validator\MultipleOf;
+use EasySwoole\HttpAnnotation\Validator\NotEmpty;
 use EasySwoole\HttpAnnotation\Validator\Optional;
+use EasySwoole\HttpAnnotation\Validator\OptionalIfParamMiss;
 use EasySwoole\HttpAnnotation\Validator\Required;
 use EasySwoole\HttpAnnotation\Validator\RequiredIf;
+use EasySwoole\HttpAnnotation\Validator\WhenColumnValueInArray;
+use EasySwoole\HttpAnnotation\Validator\OptionalIfParamValInArray;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 use stdClass;
 
@@ -41,6 +49,439 @@ class NestedValidationTest extends TestCase
         $param->parsedValue($request);
         AbstractValidator::validateParam(new ValidateRequest($param, $request), $map ?? ChineseMap::class);
         return $param;
+    }
+
+    public function testSiblingComparisonsUseStableValuesInEitherOrder(): void
+    {
+        foreach ([false, true] as $reverse) {
+            $fields = [
+                'a' => new ObjectParam('a', class: NestedDetailDto::class),
+                'b' => new ObjectParam('b', class: NestedDetailDto::class, validate: [new EqualWithColumn('a', strict: true)]),
+                'ids' => new ListParam('ids', itemType: ParamType::INT),
+                'copy' => new ListParam('copy', itemType: ParamType::INT, validate: [new EqualWithColumn('ids', strict: true)]),
+            ];
+            $fields['a']->parseValue(['count' => '1']);
+            $fields['b']->parseValue(['count' => '1']);
+            $fields['ids']->parseValue(['1']);
+            $fields['copy']->parseValue(['1']);
+            foreach ($reverse ? array_reverse($fields) : $fields as $field) {
+                AbstractValidator::validateParam(new ValidateRequest($field, allDefineParams: $fields));
+            }
+            self::assertSame(['count' => '1'], $fields['a']->validationValue());
+            self::assertSame(1, $fields['a']->parsedValue()->count);
+            self::assertSame(['1'], $fields['ids']->validationValue());
+            self::assertSame([1], $fields['ids']->parsedValue());
+            self::assertNull((clone $fields['ids'])->validationValue());
+        }
+    }
+
+    public function testBranchSkipAndCallbackSeeTheOriginalSiblingStructure(): void
+    {
+        $ids = $this->parse(new ListParam('ids', itemType: ParamType::INT), ['1']);
+        $calls = 0;
+        $check = new Func(static function (ValidateRequest $request) use (&$calls): bool {
+            $calls++;
+            return $request->allDefineParams['ids']->validationValue() === ['1'];
+        });
+        $branch = new Param('value', validate: [
+            new WhenColumnValueInArray('ids', [['1']], [$check], [new Required()], strict: true),
+        ]);
+        self::assertTrue(AbstractValidator::validateParam(new ValidateRequest($branch, allDefineParams: ['ids' => $ids])));
+        self::assertSame(1, $calls);
+
+        $object = $this->parse(new ObjectParam('object', class: NestedDetailDto::class), ['count' => '1']);
+        $optional = new Param('value', validate: [new OptionalIfParamValInArray('object', [['count' => '1']]), new Integer()]);
+        self::assertFalse(AbstractValidator::validateParam(new ValidateRequest($optional, allDefineParams: ['object' => $object])));
+    }
+
+    public function testNestedSiblingComparisonsPreserveChildTypes(): void
+    {
+        $input = ['first' => ['count' => '2'], 'second' => ['count' => '2']];
+        $definition = new ObjectParam('pair', class: SiblingPairDto::class);
+        $pair = $this->parse($definition, $input)->parsedValue();
+        self::assertSame(2, $pair->second->count);
+        $input['second']['count'] = '3';
+        $this->expectException(ParamValidateFail::class);
+        $this->expectExceptionMessage('pair.second');
+        $this->parse($definition, $input);
+    }
+
+    public function testPromotedRequestDefaultsApplyBeforeValidationInBothModes(): void
+    {
+        $definition = new ObjectParam('item', class: PromotedRequestDto::class);
+        $dto = $this->parse($definition, [])->parsedValue();
+        self::assertSame(42, $dto->stock);
+        self::assertNull($dto->label);
+        $definition->asArray = true;
+        self::assertSame(['stock' => 42, 'label' => null], $this->parse($definition, [])->parsedValue());
+        self::assertSame(['stock' => 0, 'label' => 'x'], $this->parse($definition, ['stock' => '0', 'label' => 'x'])->parsedValue());
+    }
+
+    #[TestWith([InvalidPromotedObject::class, 'default value'])]
+    #[TestWith([InvalidNullableObject::class, 'default value'])]
+    #[TestWith([InvalidAttributeObject::class, 'default value'])]
+    #[TestWith([InvalidListDefault::class, 'default value'])]
+    #[TestWith([OverriddenObjectDefault::class, 'default value'])]
+    #[TestWith([OverriddenListDefault::class, 'default value'])]
+    #[TestWith([ThrowingOverriddenDefault::class, 'cannot evaluate default value'])]
+    #[TestWith([ReadonlyInput::class, 'readonly'])]
+    #[TestWith([InvalidOptionalObject::class, 'Optional'])]
+    #[TestWith([InvalidConditionalObject::class, 'OptionalIfParamMiss'])]
+    #[TestWith([InvalidIgnoreObject::class, 'IgnoreValidatorWhenValueInArray'])]
+    #[TestWith([UnionArrayConfig::class, 'array|int'])]
+    #[TestWith([UnionObjectConfig::class, 'DefaultConfigDto|int'])]
+    #[TestWith([NullableUnionConfig::class, 'array|string|null'])]
+    #[TestWith([MixedObjectConfig::class, 'mixed'])]
+    #[TestWith([ScalarObjectConfig::class, 'int'])]
+    #[TestWith([UntypedObjectConfig::class, 'untyped'])]
+    #[TestWith([ArrayInObjectMode::class, 'asArray=false'])]
+    #[TestWith([ObjectInArrayMode::class, 'asArray=true'])]
+    #[TestWith([MissingArrayDtoClass::class, 'must specify a DTO class'])]
+    #[TestWith([IncompatibleObjectConfig::class, RequiredIdDto::class])]
+    #[TestWith([ScalarListConfig::class, 'ListParam requires array or ?array, got string'])]
+    #[TestWith([MixedListConfig::class, 'got mixed'])]
+    #[TestWith([UntypedListConfig::class, 'got untyped'])]
+    #[TestWith([UnionListConfig::class, 'got array|int'])]
+    #[TestWith([IterableListConfig::class, 'got iterable'])]
+    #[TestWith([ParentlessRequest::class, 'parent type requires a parent class'])]
+    public function testInvalidDtoDeclarationsFailWhenReadingFields(string $class, string $reason): void
+    {
+        try {
+            DtoSchemaCache::getInstance()->getFields($class);
+            self::fail('Invalid field was accepted');
+        } catch (Annotation $error) {
+            self::assertStringContainsString($class . '::$config', $error->getMessage());
+            self::assertStringContainsString($reason, $error->getMessage());
+        }
+    }
+
+    #[TestWith([[], true, false, 'fallback'])]
+    #[TestWith([['key' => null], false, false, null])]
+    #[TestWith([['key' => ''], false, true, ''])]
+    #[TestWith([['key' => 0], false, true, 0])]
+    #[TestWith([['key' => '0'], false, true, '0'])]
+    #[TestWith([['key' => false], false, true, false])]
+    #[TestWith([['key' => []], false, true, []])]
+    public function testNestedFieldPresenceBeforeAndAfterConversion(array $input, bool $missing, bool $hasSet, mixed $expected): void
+    {
+        $param = new Param('key', value: 'fallback', type: null);
+        $param->parseField($input);
+        self::assertSame($missing, $param->fieldMissing());
+        self::assertSame($hasSet, $param->hasSet());
+        self::assertSame($expected, $param->validationValue());
+        self::assertSame($expected, $param->parsedValue());
+        self::assertFalse((clone $param)->fieldMissing());
+
+        $param->type = ParamType::NULL_WHILE_EMPTY;
+        $param->parseField($input);
+        self::assertSame($missing, $param->fieldMissing());
+        self::assertSame($hasSet, $param->hasSet());
+        self::assertSame(in_array($expected, ['', []], true) ? null : $expected, $param->parsedValue());
+    }
+
+    #[TestWith(['value', ['timeout' => '8']])]
+    #[TestWith(['request', ['timeout' => '8']])]
+    #[TestWith(['root', ['timeout' => '8']])]
+    #[TestWith(['value', [1]])]
+    #[TestWith(['request', [1]])]
+    #[TestWith(['root', [1]])]
+    public function testDeferredArrayOnlyDefaultsWhenItsParentLacksTheField(string $source, array $input): void
+    {
+        $param = clone DtoSchemaCache::getInstance()->getFields(DeferredConfigHolder::class)['optional'];
+        $request = new Request();
+        $request->withQueryParams($source === 'root' ? $input : ['optional' => $input]);
+        $context = new ValidateRequest($param, $request);
+        match ($source) {
+            'value' => $param->parseValue($input),
+            'request' => $param->parsedValue($request),
+            'root' => $param->parseRootValue($request, $context),
+        };
+        self::assertFalse($param->fieldMissing());
+        if (array_is_list($input)) {
+            $this->expectException(ParamValidateFail::class);
+            $this->expectExceptionMessage('optional');
+        }
+        AbstractValidator::validateParam($context);
+        self::assertSame(['timeout' => 8], $param->parsedValue());
+    }
+
+    public function testObjectTypesAllowCompatibleClassesAndLeavePlainParamsUnchanged(): void
+    {
+        $definition = new ObjectParam('user', class: CompatibleConfigHolder::class);
+        $dto = $this->parse($definition, ['filter' => 0, 'config' => ['base' => []]])->parsedValue();
+        self::assertSame(0, $dto->filter);
+        self::assertInstanceOf(ExtendedConfigDto::class, $dto->config);
+        self::assertInstanceOf(DefaultConfigDto::class, $dto->config->base);
+        self::assertSame(30, $dto->config->base->timeout);
+    }
+
+    public function testAutoCreatedObjectKeepsEmptyArrayForLocalAndSiblingRules(): void
+    {
+        $definition = new ObjectParam('user', class: AutoCreatedSiblingHolder::class);
+        $dto = $this->parse($definition, ['token' => 'ok'])->parsedValue();
+        self::assertSame(30, $dto->config->timeout);
+        $this->expectException(ParamValidateFail::class);
+        $this->expectExceptionMessage('user.token');
+        $this->parse($definition, []);
+    }
+
+    public function testPromotedObjectsAreFreshAndBranchSkipDoesNotSkipHydration(): void
+    {
+        $definition = new ObjectParam('user', class: PromotedConfigHolder::class);
+        $first = $this->parse($definition, ['mode' => 0])->parsedValue();
+        $first->config->timeout = 1;
+        $second = $this->parse($definition, ['mode' => 0])->parsedValue();
+        self::assertNotSame($first->config, $second->config);
+        self::assertSame(30, $second->config->timeout);
+
+        $this->expectException(ParamValidateFail::class);
+        $this->expectExceptionMessage('user.config.id');
+        $this->parse(new ObjectParam('user', class: PromotedRequiredHolder::class), []);
+    }
+
+    public function testSkippedObjectIsNullOnlyWhenConvertingToDto(): void
+    {
+        $definition = new ObjectParam('user', class: SkippedConfigHolder::class);
+        $dto = $this->parse($definition, ['config' => [], 'raw' => [], 'byValue' => 0])->parsedValue();
+        self::assertNull($dto->config);
+        self::assertNull($dto->byValue);
+        self::assertNull($dto->conditional);
+        self::assertSame([], $dto->raw);
+        $dto = $this->parse($definition, ['config' => ['timeout' => '5']])->parsedValue();
+        self::assertSame(5, $dto->config->timeout);
+        $definition->asArray = true;
+        $result = $this->parse($definition, ['config' => [], 'byValue' => 0])->parsedValue();
+        self::assertSame([], $result['config']);
+        self::assertSame(0, $result['byValue']);
+    }
+
+    public function testArrayFieldWaitsForSkipDecisionBeforeApplyingChildDefaults(): void
+    {
+        $definition = new ObjectParam('user', class: DeferredConfigHolder::class);
+        $dto = $this->parse($definition, [])->parsedValue();
+        self::assertSame([], $dto->conditional);
+        self::assertSame([], $dto->optional);
+        self::assertSame([], $dto->empty);
+        self::assertSame(['timeout' => 30], $dto->declared);
+        self::assertSame(['timeout' => 12], $dto->overridden);
+        self::assertNull($dto->nullable);
+        self::assertSame(['timeout' => 30], $dto->byValue);
+
+        $dto = $this->parse($definition, ['id' => 1, 'optional' => [], 'byValue' => []])->parsedValue();
+        self::assertSame(['timeout' => 30], $dto->conditional);
+        self::assertSame(['timeout' => 30], $dto->optional);
+        self::assertSame([], $dto->byValue);
+
+        $explicit = ['conditional' => ['timeout' => '7']];
+        self::assertSame(['timeout' => 7], $this->parse($definition, $explicit)->parsedValue()->conditional);
+        self::assertSame([], $this->parse($definition, [])->parsedValue()->conditional);
+        $definition->asArray = true;
+        $array = $this->parse($definition, ['optional' => null])->parsedValue();
+        self::assertArrayHasKey('optional', $array);
+        self::assertNull($array['optional']);
+        self::assertArrayNotHasKey('omitted', $array);
+    }
+
+    #[TestWith(['config', '', IsObject::class])]
+    #[TestWith(['nullable', '', IsObject::class])]
+    #[TestWith(['nullable', 0, IsObject::class])]
+    #[TestWith(['tags', '', IsList::class])]
+    #[TestWith(['ids', '', IsList::class])]
+    #[TestWith(['ids', 0, IsList::class])]
+    #[TestWith(['ids', false, IsList::class])]
+    public function testSkippedArrayFieldRejectsScalarsOnlyWhenWritingADto(string $name, mixed $value, string $rule): void
+    {
+        $input = [[$name => $value]];
+        $arrays = new ListParam('users', itemClass: SkippedArrayFields::class, asArray: true);
+        self::assertSame($value, $this->parse($arrays, $input)->parsedValue()[0][$name]);
+
+        $objects = new ListParam('users', itemClass: SkippedArrayFields::class);
+        try {
+            $this->parse($objects, $input);
+            self::fail('Expected a validation error before assigning a scalar to an array');
+        } catch (ParamValidateFail $error) {
+            self::assertSame("users[0].{$name}", $error->getParamName());
+            self::assertInstanceOf($rule, $error->getFailRule());
+        }
+    }
+
+    public function testSkippedArrayFieldsKeepAssignableValuesWithoutRevalidating(): void
+    {
+        $definition = new ObjectParam('user', class: SkippedArrayFields::class);
+        $dto = $this->parse($definition, ['nullable' => null])->parsedValue();
+        self::assertSame([], $dto->config);
+        self::assertNull($dto->nullable);
+        self::assertSame(['id' => 7], $dto->omitted);
+        // 跳过时只检查能否赋给数组属性，不再执行对象或子字段校验。
+        $dto = $this->parse($definition, ['config' => [], 'nullable' => [1]])->parsedValue();
+        self::assertSame([], $dto->config);
+        self::assertSame([1], $dto->nullable);
+    }
+
+    public function testListDeliveryKeepsSkippedArraysAndStillConvertsValidatedItems(): void
+    {
+        $definition = new ObjectParam('user', class: SkippedArrayFields::class);
+        $dto = $this->parse($definition, ['ids' => null])->parsedValue();
+        self::assertNull($dto->ids);
+        self::assertSame([], $dto->tags);
+        self::assertSame([7], $dto->omittedList);
+
+        $dto = $this->parse($definition, ['ids' => ['id' => '8'], 'tags' => ['9']])->parsedValue();
+        self::assertSame(['id' => '8'], $dto->ids);
+        self::assertSame([9], $dto->tags);
+    }
+
+    #[TestWith([SkippedScalarDefault::class])]
+    #[TestWith([SkippedListScalarDefault::class])]
+    public function testSkippedScalarDefaultForArrayIsAConfigurationError(string $class): void
+    {
+        $this->expectException(Annotation::class);
+        $this->expectExceptionMessage('user.config');
+        $this->parse(new ObjectParam('user', class: $class), []);
+    }
+
+    public function testArrayModeRejectsPrebuiltDtoInListAtTheItemPath(): void
+    {
+        $items = new ListParam('users', itemClass: DefaultConfigDto::class, asArray: true);
+        $this->expectException(ParamValidateFail::class);
+        $this->expectExceptionMessage('users[1]');
+        $this->parse($items, [['timeout' => 7], new DefaultConfigDto()]);
+    }
+
+    public function testDeferredArrayValidatesRequiredChildrenOnlyWhenNotSkipped(): void
+    {
+        $definition = new ObjectParam('user', class: DeferredRequiredHolder::class);
+        self::assertSame([], $this->parse($definition, [])->parsedValue()->config);
+        foreach ([[['id' => 1], 'user.config.id', Required::class],
+                  [['id' => 1, 'config' => null], 'user.config', IsObject::class]] as [$input, $path, $rule]) {
+            try {
+                $this->parse($definition, $input);
+                self::fail("Expected validation failure for {$path}");
+            } catch (ParamValidateFail $error) {
+                self::assertSame($path, $error->getParamName());
+                self::assertInstanceOf($rule, $error->getFailRule());
+            }
+        }
+    }
+
+    public function testDeferredArrayKeepsTheOriginalSiblingInput(): void
+    {
+        $definition = new ObjectParam('user', class: DeferredSiblingHolder::class);
+        $dto = $this->parse($definition, ['id' => 1])->parsedValue();
+        self::assertSame(['timeout' => 30], $dto->config);
+        self::assertNull($dto->before);
+        self::assertNull($dto->after);
+    }
+
+    public function testDeferredArrayIsIsolatedBetweenListItems(): void
+    {
+        $items = $this->parse(new ListParam('users', itemClass: DeferredConfigHolder::class), [
+            ['id' => 1], [], ['conditional' => ['timeout' => 7]], [],
+        ])->parsedValue();
+        self::assertSame([['timeout' => 30], [], ['timeout' => 7], []], array_column($items, 'conditional'));
+    }
+
+    public function testNotEmptyWithoutDefaultStillRejectsMissingIgnoredObject(): void
+    {
+        $this->expectException(ParamValidateFail::class);
+        $this->expectExceptionMessage('user.config');
+        $this->parse(new ObjectParam('user', class: NotEmptyIgnoredConfig::class), []);
+    }
+
+    #[TestWith([OmittedArrayField::class])]
+    #[TestWith([IgnoredConfigDefault::class])]
+    #[TestWith([IgnoredNotEmptyDefault::class, ['timeout' => 8]])]
+    #[TestWith([SkippedPromotedArrayDefault::class])]
+    #[TestWith([UninitializedInheritedList::class])]
+    #[TestWith([OmittedListField::class])]
+    #[TestWith([OmittedBeanList::class])]
+    public function testOmissionChecksTheParentOutputModeEvenWithCachedFields(string $class, array $config = []): void
+    {
+        $definition = new ObjectParam('user', class: $class, asArray: true);
+        self::assertArrayNotHasKey('config', $this->parse($definition, [])->parsedValue());
+        $definition->asArray = false;
+        $dto = $this->parse($definition, ['config' => $config])->parsedValue();
+        self::assertTrue(isset($dto->config));
+        $this->expectException(Annotation::class);
+        $this->expectExceptionMessage('ignorePassArgWhenNotSet');
+        $this->parse($definition, []);
+    }
+
+    public function testOmittedArrayFieldPreservesItsPhpDefault(): void
+    {
+        $dto = $this->parse(new ObjectParam('user', class: InitializedArrayField::class), [])->parsedValue();
+        self::assertSame(['timeout' => 9], $dto->config);
+    }
+
+    public function testOmissionPreservesConstructorAndBeanDefaultsOnlyForMissingFields(): void
+    {
+        $definition = new ObjectParam('user', class: InitializedConfigHolder::class);
+        $first = $this->parse($definition, [])->parsedValue();
+        self::assertSame(15, $first->config->timeout);
+        self::assertSame(30, $this->parse($definition, ['config' => []])->parsedValue()->config->timeout);
+        $first->config->timeout = 1;
+        self::assertSame(15, $this->parse($definition, [])->parsedValue()->config->timeout);
+
+        $bean = new ObjectParam('user', class: InitializedBeanList::class);
+        self::assertSame([1], $this->parse($bean, [])->parsedValue()->config);
+        self::assertSame([], $this->parse($bean, ['config' => []])->parsedValue()->config);
+    }
+
+    public function testOmissionStillValidatesRequiredChildren(): void
+    {
+        $this->expectException(ParamValidateFail::class);
+        $this->expectExceptionMessage('user.config.id');
+        $this->parse(new ObjectParam('user', class: IgnoredRequiredChild::class), []);
+    }
+
+    #[TestWith([DeferredConfigHolder::class, 'conditional'])]
+    #[TestWith([DeferredConfigHolder::class, 'optional'])]
+    #[TestWith([DeferredConfigHolder::class, 'declared'])]
+    #[TestWith([OmittedArrayField::class, 'config'])]
+    #[TestWith([OmittedListField::class, 'config'])]
+    #[TestWith([InitializedBeanList::class, 'config'])]
+    public function testExplicitNullCannotBeSkippedIntoNonNullableProperties(string $class, string $field): void
+    {
+        $items = new ListParam('users', itemClass: $class, asArray: true);
+        $array = $this->parse($items, [[$field => null]])->parsedValue();
+        self::assertArrayHasKey($field, $array[0]);
+        self::assertNull($array[0][$field]);
+
+        $items = new ListParam('users', itemClass: $class);
+        try {
+            $this->parse($items, [[$field => null]]);
+            self::fail('Expected null to fail before DTO construction');
+        } catch (ParamValidateFail $error) {
+            self::assertSame("users[0].{$field}", $error->getParamName());
+            self::assertInstanceOf(Required::class, $error->getFailRule());
+        }
+    }
+
+    #[TestWith([OptionalListField::class])]
+    #[TestWith([NullDefaultArrayField::class])]
+    public function testSkippedMissingFieldWithoutAssignableDefaultIsAConfigurationError(string $class): void
+    {
+        $definition = new ObjectParam('user', class: $class);
+        self::assertIsArray($this->parse($definition, ['config' => []])->parsedValue()->config);
+        $this->expectException(Annotation::class);
+        $this->expectExceptionMessage($class . ' field user.config');
+        $this->parse($definition, []);
+    }
+
+    public function testOnlyMissingKeysAreOmittedForAliasedAndConvertedFields(): void
+    {
+        $definition = new ObjectParam('user', class: AliasedOptionalFields::class);
+        $dto = $this->parse($definition, [])->parsedValue();
+        self::assertSame([1], $dto->ids);
+        self::assertSame('guest', $dto->label);
+        $input = ['user_ids' => null, 'display_name' => ''];
+        $dto = $this->parse($definition, $input)->parsedValue();
+        self::assertNull($dto->ids);
+        self::assertNull($dto->label);
+
+        $definition->asArray = true;
+        self::assertSame([], $this->parse($definition, [])->parsedValue());
+        self::assertSame(['user_ids' => null, 'display_name' => null], $this->parse($definition, $input)->parsedValue());
     }
 
     public function testNestedDtoHydrationDefaultsAndAsArrayMode(): void
@@ -413,7 +854,7 @@ class NestedValidationTest extends TestCase
         $ctorInitDto = $this->parse($ctorInitDef, [])->parsedValue();
         self::assertSame('guest', $ctorInitDto->name);
 
-        // 非可空无默认值 ObjectParam 不能同时启用 ignorePassArgWhenNotSet
+        // 实际省略非可空 ObjectParam 后，属性不能保持未初始化。
         try {
             $this->parse(new ObjectParam('conflict', class: ConflictingIgnoreObjectDto::class), []);
             self::fail('Expected Annotation exception for conflicting ignorePassArgWhenNotSet');
@@ -558,8 +999,8 @@ class RecursiveNodeDto
     #[Param(validate: [new Required()])]
     public string $name;
 
-    #[ObjectParam(validate: [new Optional()], ignorePassArgWhenNotSet: true)]
-    public ?RecursiveNodeDto $child = null;
+    #[ObjectParam(class: self::class, validate: [new Optional()], ignorePassArgWhenNotSet: true)]
+    public ?Self $child = null;
 }
 
 class NestedCountingCallback implements ValidateFuncInterface
@@ -573,6 +1014,420 @@ class DefaultConfigDto
 {
     #[Param]
     public int $timeout = 30;
+}
+
+class ThrowingConfig
+{
+    public function __construct() { throw new \LogicException('Must not evaluate object default'); }
+}
+
+class InvalidPromotedObject
+{
+    public function __construct(#[ObjectParam] public ThrowingConfig $config = new ThrowingConfig()) {}
+}
+
+class InvalidNullableObject
+{
+    public function __construct(#[ObjectParam] public ?DefaultConfigDto $config = new DefaultConfigDto()) {}
+}
+
+class InvalidAttributeObject
+{
+    #[ObjectParam(value: new DefaultConfigDto())]
+    public DefaultConfigDto $config;
+}
+
+class InvalidListDefault
+{
+    public function __construct(
+        #[ListParam(itemClass: DefaultConfigDto::class)] public array $config = [new DefaultConfigDto()]
+    ) {}
+}
+
+class OverriddenObjectDefault
+{
+    public function __construct(
+        #[ObjectParam(value: null, validate: [new Optional()], ignorePassArgWhenNotSet: true)]
+        public ?RequiredIdDto $config = new RequiredIdDto()
+    ) {}
+}
+
+class OverriddenListDefault
+{
+    public function __construct(
+        #[ListParam(itemClass: RequiredIdDto::class, value: [], ignorePassArgWhenNotSet: true)]
+        public array $config = [new RequiredIdDto()]
+    ) {}
+}
+
+class ThrowingOverriddenDefault
+{
+    public function __construct(#[ObjectParam(value: null)] public ?ThrowingConfig $config = new ThrowingConfig()) {}
+}
+
+class IgnoredConfigDefault
+{
+    #[ObjectParam(value: ['timeout' => 8], ignorePassArgWhenNotSet: true)]
+    public DefaultConfigDto $config;
+}
+
+class IgnoredNotEmptyDefault
+{
+    #[ObjectParam(value: ['timeout' => 8], validate: [new NotEmpty()], ignorePassArgWhenNotSet: true)]
+    public DefaultConfigDto $config;
+}
+
+class NotEmptyIgnoredConfig
+{
+    #[ObjectParam(validate: [new NotEmpty()], ignorePassArgWhenNotSet: true)]
+    public DefaultConfigDto $config;
+}
+
+class OmittedArrayField
+{
+    #[ObjectParam(class: DefaultConfigDto::class, asArray: true, validate: [new Optional()], ignorePassArgWhenNotSet: true)]
+    public array $config;
+}
+
+class InitializedArrayField
+{
+    #[ObjectParam(class: DefaultConfigDto::class, asArray: true, ignorePassArgWhenNotSet: true)]
+    public array $config = ['timeout' => 9];
+}
+
+class SkippedPromotedArrayDefault
+{
+    public function __construct(
+        public int $id,
+        #[ObjectParam(class: DefaultConfigDto::class, asArray: true, ignorePassArgWhenNotSet: true)]
+        public array $config = [],
+    ) {}
+}
+
+class AutoCreatedSiblingHolder
+{
+    #[Param(validate: [new EqualWithColumn('config', strict: true)])] public array $before = [];
+    #[ObjectParam(validate: [new IsObject()])] public DefaultConfigDto $config;
+    #[Param(validate: [new EqualWithColumn('config', strict: true)])] public array $after = [];
+    #[Param(validate: [new WhenColumnValueInArray('config', [[]], [new Required()], strict: true)])]
+    public ?string $token;
+}
+
+class InitializedConfigHolder
+{
+    #[ObjectParam(ignorePassArgWhenNotSet: true)]
+    public DefaultConfigDto $config;
+
+    public function __construct()
+    {
+        $this->config = new DefaultConfigDto();
+        $this->config->timeout = 15;
+    }
+}
+
+class IgnoredRequiredChild
+{
+    #[ObjectParam(ignorePassArgWhenNotSet: true)]
+    public RequiredIdDto $config;
+}
+
+class OptionalListField
+{
+    #[ListParam(validate: [new Optional()])]
+    public array $config;
+}
+
+class ScalarListConfig
+{
+    #[ListParam]
+    public string $config;
+}
+
+class MixedListConfig
+{
+    #[ListParam(asArray: true, itemClass: DefaultConfigDto::class)]
+    public mixed $config;
+}
+
+class UntypedListConfig
+{
+    #[ListParam]
+    public $config;
+}
+
+class UnionListConfig
+{
+    #[ListParam(validate: [new IgnoreValidatorWhenValueInArray([0], strict: true)])]
+    public array|int $config;
+}
+
+class IterableListConfig
+{
+    #[ListParam]
+    public iterable $config;
+}
+
+trait RequestParentField
+{
+    #[ObjectParam(validate: [new Optional()])]
+    public ?parent $config;
+}
+
+class ParentlessRequest
+{
+    use RequestParentField;
+}
+
+class AliasedOptionalFields
+{
+    #[ListParam('user_ids', validate: [new Optional()], ignorePassArgWhenNotSet: true)]
+    public ?array $ids = [1];
+
+    #[Param('display_name', type: ParamType::NULL_WHILE_EMPTY, ignorePassArgWhenNotSet: true)]
+    public ?string $label = 'guest';
+}
+
+class NullDefaultArrayField
+{
+    #[ObjectParam(class: DefaultConfigDto::class, asArray: true, value: null, validate: [new Optional()])]
+    public array $config;
+}
+
+class OmittedListField
+{
+    #[ListParam(validate: [new Optional()], ignorePassArgWhenNotSet: true)]
+    public array $config;
+}
+
+class PromotedListDefault
+{
+    public function __construct(
+        #[ListParam(ignorePassArgWhenNotSet: true)]
+        public array $config = [],
+    ) {}
+}
+
+class UninitializedInheritedList extends PromotedListDefault
+{
+    // 未调用父构造器，父类的提升属性没有实际赋值。
+    public function __construct() {}
+}
+
+class OmittedBeanList extends \EasySwoole\HttpAnnotation\Bean\AbstractDto
+{
+    #[ListParam(validate: [new Optional()], ignorePassArgWhenNotSet: true)]
+    public array $config;
+
+    protected function initialize(): void
+    {
+        // 构造器返回之前就会读取属性。
+        $this->config = array_values($this->config);
+    }
+}
+
+class InitializedBeanList extends OmittedBeanList
+{
+    #[ListParam(validate: [new Optional()], ignorePassArgWhenNotSet: true)]
+    public array $config = [1];
+}
+
+class DeferredConfigHolder
+{
+    #[Param] public ?int $id = null;
+    #[ObjectParam(class: DefaultConfigDto::class, asArray: true, validate: [new OptionalIfParamMiss('id')])]
+    public array $conditional;
+    #[ObjectParam(class: DefaultConfigDto::class, asArray: true, validate: [new Optional()])]
+    public array $optional;
+    #[ObjectParam(class: DefaultConfigDto::class, asArray: true, validate: [new IgnoreValidatorWhenEmpty()])]
+    public array $empty;
+    #[ObjectParam(class: DefaultConfigDto::class, asArray: true, validate: [new Optional()])]
+    public array $declared = [];
+    #[ObjectParam(class: DefaultConfigDto::class, asArray: true, validate: [new Optional()], value: ['timeout' => 12])]
+    public array $overridden = ['timeout' => 9];
+    #[ObjectParam(class: DefaultConfigDto::class, asArray: true, validate: [new Optional()])]
+    public ?array $nullable;
+    #[ObjectParam(class: DefaultConfigDto::class, asArray: true, validate: [new IgnoreValidatorWhenValueInArray([[]], strict: true)])]
+    public array $byValue;
+    #[ObjectParam(class: DefaultConfigDto::class, asArray: true, validate: [new Optional()], ignorePassArgWhenNotSet: true)]
+    public ?array $omitted;
+}
+
+class SkippedArrayFields
+{
+    #[ListParam(itemType: ParamType::INT, validate: [new IgnoreValidatorWhenEmpty()])]
+    public array $tags = [];
+
+    #[ListParam(itemType: ParamType::INT, validate: [
+        new IgnoreValidatorWhenEmpty(), new IgnoreValidatorWhenValueInArray([0, false, ['id' => '8']], strict: true),
+    ])]
+    public ?array $ids = null;
+
+    #[ListParam(value: '', validate: [new IgnoreValidatorWhenEmpty()], ignorePassArgWhenNotSet: true)]
+    public array $omittedList = [7];
+
+    #[ObjectParam(class: RequiredIdDto::class, asArray: true, validate: [new IgnoreValidatorWhenEmpty()])]
+    public array $config;
+
+    #[ObjectParam(class: RequiredIdDto::class, asArray: true, validate: [
+        new IgnoreValidatorWhenEmpty(), new IgnoreValidatorWhenValueInArray([0, [1]], strict: true),
+    ])]
+    public ?array $nullable;
+
+    #[ObjectParam(class: RequiredIdDto::class, asArray: true, value: 0, validate: [new IgnoreValidatorWhenEmpty()], ignorePassArgWhenNotSet: true)]
+    public array $omitted = ['id' => 7];
+}
+
+class SkippedScalarDefault
+{
+    #[ObjectParam(class: RequiredIdDto::class, asArray: true, value: 0, validate: [new IgnoreValidatorWhenEmpty()])]
+    public array $config;
+}
+
+class SkippedListScalarDefault
+{
+    #[ListParam(value: '', validate: [new IgnoreValidatorWhenEmpty()])]
+    public array $config = [];
+}
+
+class DeferredRequiredHolder
+{
+    #[Param] public ?int $id = null;
+    #[ObjectParam(class: RequiredIdDto::class, asArray: true, validate: [new OptionalIfParamMiss('id')])]
+    public array $config;
+}
+
+class DeferredSiblingHolder
+{
+    #[Param] public ?int $id = null;
+    #[Param(validate: [new EqualWithColumn('config', strict: true)])] public ?array $before;
+    #[ObjectParam(class: DefaultConfigDto::class, asArray: true, validate: [new OptionalIfParamMiss('id')])]
+    public array $config;
+    #[Param(validate: [new EqualWithColumn('config', strict: true)])] public ?array $after;
+}
+
+class ReadonlyInput
+{
+    public function __construct(#[Param] public readonly int $config = 1) {}
+}
+
+class ExtendedConfigDto extends DefaultConfigDto
+{
+    #[ObjectParam(validate: [new Optional()])]
+    public ?PARENT $base;
+}
+
+class CompatibleConfigHolder
+{
+    #[Param(type: null)]
+    public array|int $filter;
+
+    #[ObjectParam(class: ExtendedConfigDto::class)]
+    public DefaultConfigDto $config;
+}
+
+class UnionArrayConfig
+{
+    #[ObjectParam(class: DefaultConfigDto::class, asArray: true, validate: [new IgnoreValidatorWhenValueInArray([0], strict: true)])]
+    public array|int $config;
+}
+
+class UnionObjectConfig
+{
+    #[ObjectParam(class: DefaultConfigDto::class)]
+    public DefaultConfigDto|int $config;
+}
+
+class NullableUnionConfig
+{
+    #[ObjectParam(class: DefaultConfigDto::class, asArray: true)]
+    public array|string|null $config = null;
+}
+
+class MixedObjectConfig
+{
+    #[ObjectParam(class: DefaultConfigDto::class)]
+    public mixed $config;
+}
+
+class ScalarObjectConfig
+{
+    #[ObjectParam(class: DefaultConfigDto::class)]
+    public int $config;
+}
+
+class UntypedObjectConfig
+{
+    #[ObjectParam(class: DefaultConfigDto::class)]
+    public $config;
+}
+
+class ArrayInObjectMode
+{
+    #[ObjectParam(class: DefaultConfigDto::class)]
+    public ?array $config;
+}
+
+class ObjectInArrayMode
+{
+    #[ObjectParam(asArray: true)]
+    public DefaultConfigDto $config;
+}
+
+class MissingArrayDtoClass
+{
+    #[ObjectParam(asArray: true)]
+    public array $config;
+}
+
+class IncompatibleObjectConfig
+{
+    #[ObjectParam(class: RequiredIdDto::class)]
+    public ?DefaultConfigDto $config;
+}
+
+class InvalidOptionalObject
+{
+    #[ObjectParam(validate: [new Optional()])]
+    public DefaultConfigDto $config;
+}
+
+class InvalidConditionalObject
+{
+    #[ObjectParam(validate: [new OptionalIfParamMiss('id')])]
+    public DefaultConfigDto $config;
+}
+
+class InvalidIgnoreObject
+{
+    #[ObjectParam(validate: [new IgnoreValidatorWhenValueInArray([0])])]
+    public DefaultConfigDto $config;
+}
+
+class PromotedConfigHolder
+{
+    public function __construct(
+        #[ObjectParam(validate: [new WhenColumnValueInArray('mode', [0], [new IgnoreValidatorWhenEmpty()])])]
+        public DefaultConfigDto $config,
+        #[Param] public int $mode = 0,
+    ) {}
+}
+
+class PromotedRequiredHolder
+{
+    public function __construct(#[ObjectParam] public RequiredIdDto $config) {}
+}
+
+class SkippedConfigHolder
+{
+    #[ObjectParam(validate: [new Optional(), new IgnoreValidatorWhenValueInArray([0], strict: true)])]
+    public ?DefaultConfigDto $byValue;
+    #[ObjectParam(validate: [new IgnoreValidatorWhenEmpty()])]
+    public ?DefaultConfigDto $config = null;
+    #[ObjectParam(validate: [new OptionalIfParamMiss('id')])]
+    public ?DefaultConfigDto $conditional = null;
+    #[Param] public ?int $id = null;
+    #[ObjectParam(class: DefaultConfigDto::class, validate: [new IgnoreValidatorWhenEmpty()], asArray: true)]
+    public array $raw = [];
 }
 
 class AutoCreateHolderDto
@@ -733,4 +1588,20 @@ class CountingSkipConditionValidator extends \EasySwoole\HttpAnnotation\Validato
     {
         return 'CountingSkipCondition';
     }
+}
+
+class SiblingPairDto
+{
+    #[ObjectParam]
+    public NestedDetailDto $first;
+    #[ObjectParam(validate: [new EqualWithColumn('first', strict: true)])]
+    public NestedDetailDto $second;
+}
+
+class PromotedRequestDto
+{
+    public function __construct(
+        #[Param(validate: [new Integer()])] public int $stock = 42,
+        #[Param(value: null)] public ?string $label = 'not used',
+    ) {}
 }

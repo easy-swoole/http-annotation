@@ -12,6 +12,11 @@ enum HttpMethod
     case PATCH;
     case OPTIONS;
 
+    public function allowsRequestBody(): bool
+    {
+        return $this !== self::GET && $this !== self::HEAD;
+    }
+
     function toString():string
     {
         return $this->name;

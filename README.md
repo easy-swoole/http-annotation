@@ -10,6 +10,13 @@ composer require easyswoole/http-annotation
 
 需要 PHP **8.1 或以上**，以及 JSON、mbstring、DOM、SimpleXML、libxml 扩展。HTTP 处理依赖 `easyswoole/http` 3.x；运行下面的 Swoole 服务示例还需要实际安装 Swoole 扩展，IDE helper 不提供运行能力。
 
+## 升级兼容性说明
+
+- `Param`、`ObjectParam` 和 `ListParam` 的默认值仅允许标量、`null` 和不含对象或引用的纯数据数组。原先使用枚举实例作为默认值的接口，请改用接口约定的整数或字符串，例如将 `OrderStatus::PAID` 改为对应的标量值。
+- 请求 DTO 的 `ObjectParam` 属性必须与对象或数组模式匹配。`ListParam` 属性必须声明为 `array` 或 `?array`。原有的 `mixed`、`iterable`、`array|int` 和未标注类型的列表属性需要迁移。读取 DTO 定义时会检查这些声明，生成接口文档时也会检查。
+- `ObjectParam` 和 `ListParam` 跳过结构校验后，显式输入若无法写入 DTO 数组属性，会抛出带字段路径的 `ParamValidateFail`。原先通过 `0` 或空字符串表示无列表的接口，可以改用 `?array` 配合 `Optional` 接收 `null`，或按业务约定传入 `[]`。
+- `ObjectParam(asArray: true)` 执行结构校验时不再直接放行 DTO 实例。使用 DI 或 Context 注入时，请提供数组，或使用对象模式接收实例。
+
 ## 定义控制器
 
 控制器继承 `AnnotationController`。`ApiGroup` 定义文档分组，公开的非静态方法通过 `Api` 定义接口。
@@ -242,7 +249,7 @@ $routeCollector->addRoute('GET', '/api/messages', function (Request $request, Re
 
 ## 请求方法、Content-Type 与参数来源
 
-`Api::allowMethod` 为单个 `HttpMethod` 枚举，默认 `GET`，不接受方法数组。`Api::$acceptContentType` 无需在构造参数中手动指定，会根据 `requestParam` 的请求体来源自动推导，供文档展示与“立即尝试”使用：
+`Api::allowMethod` 为单个 `HttpMethod` 枚举，默认 `GET`，不接受方法数组。控制器按枚举名称严格匹配请求方法，区分大小写。`Api::$acceptContentType` 无需在构造参数中手动指定，会根据 action 和生效的公共参数自动推导，供文档展示与“立即尝试”使用。
 
 | 请求体参数来源 | 自动推导的 `acceptContentType` | 说明 |
 | --- | --- | --- |
@@ -253,7 +260,7 @@ $routeCollector->addRoute('GET', '/api/messages', function (Request $request, Re
 | `XML` | `XML` | XML 请求体 |
 | `RAW_POST` | `RAW` | 原始请求体 |
 
-`GET`、`HEADER`、`COOKIE`、`DI`、`CONTEXT` 不属于请求体来源，可与上述任意一种请求体来源组合使用；同一接口内混用互斥的请求体来源（如 `JSON` 与 `POST`/`XML`）会在构造时抛出 `Exception\Annotation`。
+`GET`、`HEADER`、`COOKIE`、`DI`、`CONTEXT` 不属于请求体来源，可与请求体参数一起使用。构造 `Api` 时检查 action 自身，扫描控制器时再检查继承、同名覆盖和 `ignoreAction` 处理后生效的公共参数。例如 POST 接口只有公共 JSON 字段时会推导出 `JSON`，若 action 另有表单字段则抛出 `Exception\Annotation`。
 
 特别注意：
 
@@ -261,7 +268,8 @@ $routeCollector->addRoute('GET', '/api/messages', function (Request $request, Re
 - `from` 可以是单个枚举或数组。数组不能为空，每一项都必须合规；不能把不合规来源当作“备用来源”。读取时按数组顺序选择第一个命中的来源。
 - `requestParam` 必须由 `Param`（或其子类 `ObjectParam`/`ListParam`）对象组成，同一接口内不允许重复参数名称。
 - 这里校验的是 **Api 定义**。当前控制器运行时会检查 HTTP 方法，但没有单独核验实际请求的 `Content-Type` Header。需要严格限制实际请求头时，应在业务层增加检查。
-- `onRequest` 中的公共 `Param` 不经过 `Api` 构造函数这项来源校验，公共参数也应根据使用它的接口合理定义。
+- `GET` 和 `HEAD` 接口的 action 参数和生效的 `onRequest` 公共参数均可使用 `GET`、`HEADER`、`COOKIE`、`DI`、`CONTEXT`。例如公共 `token` 可以只从 `HEADER` 读取，无需额外声明 `GET`。
+- 扫描控制器时，公共参数只要包含请求体来源（如 `[ParamFrom::GET, ParamFrom::POST]`），就不能用于 `GET` 或 `HEAD`。共用控制器时，可在对应 action 中用同名参数覆盖公共定义，或用公共参数的 `ignoreAction` 排除该 action。
 
 ## Param 常用配置
 
@@ -270,7 +278,7 @@ $routeCollector->addRoute('GET', '/api/messages', function (Request $request, Re
 | `name` | 参数名，用于取值和方法形参匹配 |
 | `from` | 参数来源数组，默认 `[ParamFrom::GET]`，兼容单个枚举 |
 | `type` | 默认 `ParamType::STRING`；设置为 `null` 可保留原值 |
-| `value` | 未取到参数时的默认值，默认 `null` |
+| `value` | 未取到参数时的默认值，默认 `null`。仅允许标量、`null` 和由它们组成的数组 |
 | `validate` | 校验器对象数组，默认空数组 |
 | `description` | 普通字符串或 `Text`；参数说明不接受 `Markdown` |
 | `deprecated` | 标记废弃，文档显示“已废弃”，不会禁止调用 |
@@ -301,7 +309,7 @@ INT、BOOLEAN、FLOAT 可分别配合 `Integer()`、`IsBool()`、`IsFloat()` 判
 
 `Param::value` 始终保存声明的默认值，请求取值及类型转换不会覆盖它。解析结果通过 `parsedValue()` 获取，是否实际取到参数通过 `hasSet()` 判断；解析结果在当前实例中缓存，克隆 `Param` 会清除解析状态并保留默认值，供新请求重新解析。
 
-`ignorePassArgWhenNotSet: true` 只在 action 使用**单个数组形参收集全部接口参数，且该形参没有同名最终参数定义**时生效：没有取到参数（`hasSet() === false`）时，不将该参数加入传给 action 的数组。按名称绑定单个字段时不应用此选项，即使该字段自身是数组。它不跳过参数校验，因此配置 `Required` 等规则时，未传参数仍可能校验失败。
+`ignorePassArgWhenNotSet: true` 在 action 顶层绑定中，只对**单个数组形参收集全部接口参数，且该形参没有同名最终参数定义**的情况生效。没有取到参数（`hasSet() === false`）时，不将该参数加入传给 action 的数组。按名称绑定单个字段时不应用此选项，即使该字段自身是数组。嵌套字段的省略规则见[嵌套对象的默认值与跳过规则](#嵌套对象的默认值与跳过规则)。它不跳过参数校验，因此配置 `Required` 等规则时，未传参数仍可能校验失败。
 
 GET、POST、JSON 字段通过 `isset` 判断是否存在，未传字段和显式传入 `null` 均视为未设置；空字符串 `''`、整数 `0`、字符串 `'0'`、`false` 则视为已设置，仍会传入。声明了默认 `value` 也不会改变 `hasSet()`，未设置时仍会省略该参数。
 
@@ -380,10 +388,11 @@ public function update(array $params): void
 - 未从声明来源取到参数时，不做类型转换，`value` 默认值原样保留；只有实际取到的值才按 `type` 转换。文档默认值列展示声明时的原值，保留 `0`、`false`、空字符串，`null` 显示为 `-`。
 - `Required` 检查是否设置参数，`NotEmpty` 检查值是否为空，两者含义不同。Header 参数还应根据需要使用 `NotEmpty`，缺失请求头不会标记为已设置。
 - `RequiredIf`、`RequiredWith`、`RequiredWithout` 支持条件必填；同一参数的 `Optional*`（包括 `IgnoreValidatorWhenEmpty`）与 `Required*`、`NotEmpty` 互斥，同时定义会直接抛出配置异常。
-- 想用 `Optional` 保留“未传入且为 null”的语义时，应显式设置 `type: null`，避免默认 STRING 将 `null` 转成空字符串。
+- `Optional` 在参数未设置且解析值为 `null` 时跳过校验。未传参数不会触发 `STRING` 转换，无需特意设置 `type: null`。
 - BOOLEAN 仅转换明确的布尔表示：字符串 `'false'` 转为 `false`，`'true'` 转为 `true`；不识别的输入保留原值，建议搭配 `IsBool()`。
 - JSON 参数按字段名从请求体解码结果取值；XML 参数从根节点的直接子节点取值；RAW_POST 返回整个请求体。
-- JSON/XML 解析在 Swoole 协程中运行：`ArgContext` 按协程 ID 分别缓存两种格式的解码结果，公共参数和 action 参数可共享；每个协程只注册一次 `defer`，结束时清理缓存，不使用通用 `ContextManager` 的键。约定一个请求对应一个协程，请求体在首次解析后不再修改；子协程拥有独立缓存。CLI 测试涉及 JSON/XML 解析时也需在协程中执行。
+- `ArgContext` 按协程 ID 和格式缓存命名参数使用的 JSON/XML 解码结果。根参数会复用公共参数已读取的结果，只有根参数读取请求体时不额外缓存。每个使用缓存的协程只注册一次 `defer`，结束时清理缓存。约定一个请求对应一个协程，请求体在首次解析后不再修改。子协程拥有独立缓存，协程外解析不缓存。
+- XML 解析禁用网络访问，不接受带有 DTD 声明的文档。注释或 CDATA 中的 `<!DOCTYPE` 文本不触发此限制。JSON/XML 格式错误或 XML 含 DTD 时，命名参数按当前来源未取到字段处理，可继续尝试其他来源。需要拒绝整个非法请求体时请使用根参数。
 
 内置校验器位于 `src/Validator`，包括必填、长度、数值、日期、邮箱、文件和字段比较等。控制器在公共参数和 action 参数校验阶段均传入已解析的 `allDefineParams`，支持跨字段比较及条件可选规则；action 同名参数优先，ignoreAction 排除的参数不会进入该集合。
 
@@ -494,19 +503,146 @@ public function create(array $box_list, ShipperAddressDto $shipper_address, arra
 
 嵌套字段的约定：
 
-- DTO 类的 `public` 非静态属性上标注 `#[Param]`、`#[ObjectParam]`、`#[ListParam]`；`name`、`type`、`value` 和嵌套 `ObjectParam::class` 默认从属性名、PHP 类型和属性默认值自动推断，显式传入时以显式值为准。DTO 属性禁止定义 `ignoreAction`。
+- DTO 类的 `public` 非静态属性上标注 `#[Param]`、`#[ObjectParam]`、`#[ListParam]`；`name`、`type`、`value` 和嵌套 `ObjectParam::class` 默认从属性名、PHP 类型和属性默认值自动推断，显式传入时以显式值为准。请求字段必须可写，禁止使用 `readonly` 或定义 `ignoreAction`。
+- 构造器提升属性也会读取对应形参的默认值。默认值参与校验，不会让 `hasSet()` 变为 `true`。显式 `value: null` 优先于属性默认值。注解和属性上的默认值会分别检查，即使显式指定了 `value`，也不能在属性上声明对象实例默认值。反射读取可空类型和数组的提升参数默认值时，PHP 可能执行其中的 `new` 表达式。
+- 框架实例化普通 DTO 时，若构造器没有必填参数，会先无参调用构造器，再写入校验后的字段。此时构造器必须为 `public`。有必填参数时，框架跳过构造器。请勿依赖构造器处理请求字段。
+- PHP 8.4 及以上版本的请求属性需允许框架从外部写入。请避免使用 `private(set)`、`protected(set)` 或仅提供 getter 的只读虚拟属性。
+- DTO 属性类型用于推断转换方式。请按业务要求显式声明校验规则，例如 `#[Param(validate: [new Required(), new IsBool()])] public bool $enabled;`。未校验的值在 PHP 赋值时可能被隐式转换或触发类型错误。普通 `Param` 对应的非可空属性缺少默认值时也可能保持未初始化。
 - **推荐继承 `EasySwoole\HttpAnnotation\Bean\AbstractDto`（继承自 `EasySwoole\Spl\SplBean`）**：
   - 不强制继承，普通 POPO 类同样可用；
-  - 继承 `AbstractDto`（或 `SplBean`）后，DTO 自动获得 `$dto->toArray()`（递归序列化嵌套 DTO / 列表）、`JsonSerializable`、`__toString()` 能力，且 `DtoSchemaCache::hydrate()` 会在全部字段校验转换完成后通过 `new $class($propData)` 构造，确保 `protected function initialize(): void` 能读取完整的请求数据执行派生计算或清洗。
-- **缺省对象创建与默认值复用说明**：
-  - 声明为可空属性（如 `public ?DangerousDetailDto $detail = null`）并搭配 `Optional()` 时，请求未传该 key 不会自动创建对象，保持 `null`；
-  - 声明为非可空属性（如 `public ConfigDto $config`）且未配置 `Optional`、`Required`、`NotEmpty` 时，请求未传该 key 会自动以空对象进入子字段校验，并为本次请求实例化一个全新的独立 DTO 对象（若子字段有必填则报具体子字段错误）；
-  - 若在 `Param::value` 或属性默认值中直接传入**已创建的对象实例**，该默认对象会按浅拷贝在多次请求间复用；在 Swoole 常驻协程环境下，建议默认值仅使用标量、`null` 或数组，避免可变对象导致请求间互相污染。
+  - 继承 `AbstractDto`（或 `SplBean`）且沿用 `SplBean` 构造器时，DTO 自动获得 `$dto->toArray()`（递归序列化嵌套 DTO / 列表）、`JsonSerializable`、`__toString()` 能力，且 `DtoSchemaCache::hydrate()` 会在全部字段校验转换完成后通过 `new $class($propData)` 构造，确保 `protected function initialize(): void` 能读取完整的请求数据执行派生计算或清洗。
 - `ObjectParam` 默认将校验通过的数据实例化为对应 DTO 对象（设置 `asArray: true` 可保留关联数组）。`ListParam` 支持 `itemClass`（`list<Bean>`）、`itemType`/`itemValidate`（标量列表）和 `itemList`（多维列表），三者互斥。
+- DI、Context 等来源可以直接提供目标 DTO 的实例。对象模式保留该实例。`asArray: true` 执行结构校验时要求输入数组，传入 DTO 实例会触发 `ParamValidateFail`，框架不会自动调用 `toArray()`。这也适用于 `ListParam(itemClass: ..., asArray: true)` 的每个元素，错误路径包含元素下标。
 - `ListParam` 要求连续列表；来源为 `ParamFrom::XML` 时，SimpleXML 退化的单元素会自动归一化为单元素列表。`ObjectParam` 接受关联数组并兼容空对象 `[]`；需要非空时搭配 `NotEmpty`。
 - 所有兄弟字段先解析再校验。`RequiredIf`、`EqualWithColumn` 等跨字段规则仅查找当前对象的兄弟字段，不自动回退到顶层参数。
+- 跨字段规则读取当前层的解析值，比较对象或列表时使用子字段转换和 DTO 实例化之前的结构。自定义 `Func` 比较兄弟字段请使用 `$request->allDefineParams['ids']->validationValue()`，`parsedValue()` 在结构校验完成后仍返回最终 DTO 或列表。
 - 校验失败仍抛出 `ParamValidateFail`；`getParamName()` 和消息中包含完整路径，例如 `box_list[1].dangerous_detail.id`。嵌套层级最多 32 层，超限抛出 `Annotation`。
 - 文档自动展开成 `box_list`、`box_list[]`、`box_list[].box_length` 等参数行，并自动防护自引用 DTO 的环状展开；JSON 的“立即尝试”仍填写完整请求体。
+
+### 嵌套对象的默认值与跳过规则
+
+请求 DTO 的 `#[ObjectParam]` 属性只支持以下四种声明。表中的 `asArray` 指该字段自己的配置，即使外层返回数组，也会检查字段声明。
+
+| PHP 属性类型 | `asArray` | 缺少键时自动创建 | 允许字段外层跳过规则 |
+| --- | --- | --- | --- |
+| `SettingsDto` | `false`（默认） | 是 | 否 |
+| `?SettingsDto` | `false` | 否 | 是 |
+| `array` | `true` | 是 | 是 |
+| `?array` | `true` | 否 | 是 |
+
+对象模式从属性类型推断 DTO 类。`self` 和 `parent` 不区分大小写，分别指声明该属性的类及其父类。显式指定的 `class` 必须可赋给该属性。数组模式需要同时指定 `class: SettingsDto::class` 和 `asArray: true`。只有未声明默认值且没有外层 `Required` 或 `NotEmpty` 时，非可空字段才会自动创建。
+
+`SettingsDto|null` 和 `array|null` 分别等价于表中的两种可空声明。属性类型不符合要求时，框架会抛出包含类名和属性名的 `Annotation`。若 trait 声明的字段类型为 `parent`，使用该 trait 的 DTO 必须有父类。
+
+请求参数定义会跨请求缓存。`Param`、`ObjectParam` 和 `ListParam` 的默认值只允许标量、`null` 和纯数据数组。数组中也不能包含 PHP 引用（如 `['name' => &$name]`），避免克隆后仍共享可变数据。**禁止使用对象实例作为默认值**，包括构造器提升属性的 `= new SettingsDto()`、`#[ObjectParam(value: new SettingsDto())]` 和列表默认值 `[new SettingsDto()]`。解析到这些定义会抛出 `Annotation`。通过 DI、Context 等来源在请求期间取得的对象不受此限制。
+
+```php
+class SettingsDto
+{
+    #[Param]
+    public string $theme = 'dark';
+}
+
+class UserDto
+{
+    #[ObjectParam]
+    public SettingsDto $settings;
+
+    #[ObjectParam(validate: [new Optional()])]
+    public ?SettingsDto $preview = null;
+}
+```
+
+请求传入 `{}` 时，每次都会得到独立的 `$user->settings`，其中 `theme` 为 `'dark'`，`$user->preview` 为 `null`。使用构造器提升属性时，同样写成 `public function __construct(#[ObjectParam] public SettingsDto $settings) {}`，省略对象默认值。
+
+| 嵌套字段声明 | 请求未传该字段时的行为 |
+| --- | --- |
+| 非可空对象，无默认值、无 `Required` 或 `NotEmpty` | 按空对象执行子字段校验，通过后创建 DTO。子字段必填时报告具体路径，如 `settings.id` |
+| 声明 `Required` 或 `NotEmpty` 且无默认值 | 在对象字段本身校验失败 |
+| 非可空对象，外层声明 `Optional` 等跳过规则 | 解析 DTO 定义时抛出 `Annotation`，需要跳过时请改用可空属性 |
+| 可空对象，外层跳过规则命中 | 跳过子字段校验，嵌套 DTO 属性取 `null` |
+
+上例中，缺少 `settings` 时，兄弟字段的 `WhenColumnValueInArray`、`EqualWithColumn` 等规则读取到 `[]`，即使 `settings` 已经转换成 DTO，这个比较值也保持不变。显式传入 `null` 不触发自动创建。仅声明可空类型不会自动跳过校验，允许省略时请搭配 `Optional`。
+
+#### 嵌套字段的缺省与省略赋值
+
+下表适用于 `ObjectParam` 内部的字段。`ignorePassArgWhenNotSet: true` 仅在缺少键时省略赋值，字段和子字段仍须通过相应校验。例如 `settings.id` 必填时，即使省略 `settings` 的赋值，缺少 `id` 仍会报告 `settings.id`。
+
+| 原始输入 | `fieldMissing()` | `hasSet()` | 应用缺省值 | 开启 `ignorePassArgWhenNotSet` 后省略赋值 |
+| --- | --- | --- | --- | --- |
+| 缺少键 | true | false | 是 | 是 |
+| 显式 `null` | false | false | 否 | 否 |
+| `0`、`'0'`、`false`、空字符串、`[]` 或其他非 null 值 | false | true | 否 | 否 |
+| 已传入的空字符串或 `[]` 经 `NULL_WHILE_EMPTY` 转成 `null` | false | true | 否 | 否 |
+
+`fieldMissing()` 是内部状态，只有从父对象读取字段并确认缺少该键时才为 `true`。直接解析已有值、读取 HTTP 参数、根对象或列表元素时，不会触发嵌套字段的缺键补值。
+
+只有实际省略赋值时才检查属性初始化情况。注解的 `value` 参与校验，但会随字段一起省略。
+
+- 外层返回数组时，结果中不包含该键。
+- 普通 DTO 保留 PHP 属性默认值或构造器已设置的值。可空属性尚未初始化时补写 `null`。非可空的 `ObjectParam` 或 `ListParam` 属性仍未初始化时抛出 `Annotation`。构造器有必填参数时框架会跳过构造器，提升属性的默认值也不会生效。
+- 沿用 `SplBean` 原生构造器的 DTO 会在构造期间执行 `initialize()`。省略非可空的 `ObjectParam` 或 `ListParam` 属性时，必须声明 PHP 属性默认值，否则框架会在构造前抛出 `Annotation`。
+
+#### 嵌套字段使用数组接收
+
+```php
+class UserQueryDto
+{
+    #[Param]
+    public ?int $id = null;
+
+    #[ObjectParam(
+        class: SettingsDto::class,
+        asArray: true,
+        validate: [new OptionalIfParamMiss('id')],
+    )]
+    public array $settings;
+}
+```
+
+`settings` 是非可空数组，没有声明默认值。缺少该键时，框架先判断外层跳过规则，再决定是否校验子字段。沿用上面的 `SettingsDto`，结果如下。
+
+| 请求 | 交付的 `settings` | 原因 |
+| --- | --- | --- |
+| `{}` | `[]` | 缺少 `id`，跳过子字段校验 |
+| `{"id":1}` | `['theme' => 'dark']` | 未跳过，按空对象校验并填入子字段默认值 |
+| `{"settings":null}` | `ParamValidateFail` | 跳过了结构校验，但非可空数组不能接收 `null` |
+| `{"id":1,"settings":null}` | 校验失败 | 显式 `null` 不触发自动创建 |
+| `{"settings":{"theme":"light"}}` | `['theme' => 'light']` | 已传入对象，正常校验 |
+
+同样的字段改用 `Optional()` 时，缺省得到 `[]`，显式传入 `{}` 会应用子字段默认值。若属性本身声明了 `= []`，这个显式默认值会参与校验，`Optional()` 不会因缺少该键而跳过。可空数组允许保留 `null`。返回数组时，`ignorePassArgWhenNotSet: true` 仍会省略未传入的键。
+
+跳过校验时，外层返回数组会保留显式输入。外层返回 DTO 时，若 `ObjectParam` 或 `ListParam` 的非可空属性收到显式 `null`，会抛出带完整字段路径的 `ParamValidateFail`，即使该属性有默认值。
+
+对于 `ObjectParam(asArray: true)`，跳过结构校验后，框架只检查最终要写入 DTO 数组属性的值。以 `IgnoreValidatorWhenEmpty` 为例，`?settings=` 传入的空字符串会触发带字段路径的 `ParamValidateFail`（`IsObject`），`[]` 则按原样交付，不再校验子字段。如果缺少键且跳过后需要写入的默认值既不是数组也不是 `null`（例如 `0`），框架会抛出配置异常 `Annotation`。已省略赋值的字段不做此检查。
+
+如果原先用 `array|int` 表达“`0` 代表没有配置”，可以改用可空 DTO 接收。下面的声明允许省略字段，也允许用整数 `0` 跳过校验。两种情况在 DTO 中都得到 `null`，传入对象时则校验并创建 `SettingsDto`。
+
+```php
+#[ObjectParam(validate: [
+    new Optional(),
+    new IgnoreValidatorWhenValueInArray([0], strict: true),
+])]
+public ?SettingsDto $settings;
+```
+
+#### 嵌套列表的缺省值
+
+请求 DTO 中的 `#[ListParam]` 属性只支持 `array` 或 `?array`。`asArray` 仅控制 `itemClass` 对应的列表元素是否以数组交付。即使外层以数组返回，框架也会检查 DTO 的属性声明。列表不会自动创建，允许省略时可以按业务含义选择以下声明。
+
+```php
+#[ListParam(itemType: ParamType::INT, validate: [new Optional()])]
+public array $ids = [];      // 缺少键得到 []，显式 null 校验失败
+
+#[ListParam(itemType: ParamType::INT, validate: [new Optional()])]
+public ?array $tags = null;  // 缺少键或显式 null 都得到 null
+```
+
+如果声明 `public array $ids;` 且没有设置默认值，缺少键时 `Optional` 会跳过校验，框架无法给非可空属性赋值，抛出 `Annotation`。非可空的 `ObjectParam(asArray: true)` 若显式配置 `value: null` 并在缺省时跳过校验，也适用这一规则。
+
+例如 `#[ListParam(validate: [new IgnoreValidatorWhenEmpty()])] public array $tags = [];`，缺少 `tags` 时得到 `[]`。显式传入 `{"tags":""}` 时，空字符串命中跳过规则，但无法写入数组属性，框架会抛出 `ParamValidateFail`，失败规则为 `IsList`。若父对象返回数组，则保留显式输入。跳过后已是数组的值原样交付，不再检查下标或转换元素。
+
+### 根对象与根列表
 
 `Api::requestParam` 也支持直接传入单个 `ObjectParam` 或 `ListParam`，将整份请求直接映射为根 DTO 或顶层 JSON 数组：
 
@@ -524,15 +660,28 @@ public function create(OrderDto $order): void {}
 public function batchCreate(array $boxes): void {}
 ```
 
+根参数只支持 `GET`、`POST`、`COOKIE`、`JSON` 和 `XML`，仍需满足请求方法的来源限制。使用 `HEADER` 等来源时请将其作为普通命名参数。
+
+| 根参数读取 JSON/XML 时的输入 | 处理方式 |
+| --- | --- |
+| 空请求体或纯空白 | 继续尝试下一个来源，均未命中时按默认值和校验规则处理 |
+| 合法 JSON，包括 `null`、`0`、`false` 和字符串 | 已命中，保留原值供跳过规则判断，未跳过时正常校验对象或列表结构 |
+| 合法 XML，包括 `<root/>` | 已命中，使用解码结果，空根节点得到 `[]` |
+| 非空请求体格式错误或 XML 含 DTD | 在跳过规则前抛出 `ParamValidateFail`，失败规则为 `IsObject` 或 `IsList`，不再尝试其他来源 |
+
 尺寸示例使用 `MultipleOf(0.001)` 判断数值是否为千分之一的整数倍，允许 `11`、`1.234`，不执行四舍五入；它不检查原始文本末尾零的数量。`Decimal` 的既有语义不变。
 
 ## 公共参数与继承
 
-在 `onRequest` 上使用可重复的 `#[Param]` 定义公共参数。接口定义的同名参数优先覆盖公共定义。
+在 `onRequest` 上可重复声明 `#[Param]`、`#[ObjectParam]` 和 `#[ListParam]`。公共参数都必须有名称，`ObjectParam` 还需显式指定 `class`。根对象和根列表只能通过 `Api::requestParam` 声明。
+
+**升级提示** 旧版本会忽略 `onRequest` 上的 `ObjectParam` 和 `ListParam`。升级后它们会参与来源检查、校验、传参和文档生成。共用 GET 和 POST 接口时，请检查是否需要用 `ignoreAction` 排除不读取请求体的接口。
+
+根 DTO 和根列表独立解析。文档与“立即尝试”会分开处理生效的公共参数和根字段，并保留各自的草稿。例如公共请求头 `token` 和根 JSON 对象中的 `token` 可以分别填写，根列表在文档中使用的 `body` 也不会覆盖同名公共参数。
 
 ### 参数覆盖、校验与传递规则
 
-控制器先合并定义，再统一解析最终参数。action 同名参数会**完整覆盖**公共参数的来源、类型、默认值和验证规则，不合并两份验证规则。每个最终参数在单次请求中只执行一次校验，避免 `Func` 等自定义规则重复执行。
+使用普通命名参数时，控制器先合并定义，再统一解析最终参数。action 同名参数会**完整覆盖**公共参数的来源、类型、默认值和验证规则，不合并两份验证规则。每个最终参数在单次请求中只执行一次校验，避免 `Func` 等自定义规则重复执行。
 
 | 参数定义情况 | 最终使用的定义 | 校验次数 | 参数传递位置 |
 | --- | --- | --- | --- |
@@ -563,11 +712,39 @@ abstract class BaseController extends AnnotationController
 }
 ```
 
+例如 POST 接口收到 `{"account":{"id":7},"ids":["1","2"]}` 时，下面的公共参数会交付 `AccountDto` 和整数列表 `[1, 2]`。
+
+```php
+use EasySwoole\HttpAnnotation\AnnotationController;
+use EasySwoole\HttpAnnotation\Attributes\{ListParam, ObjectParam, Param};
+use EasySwoole\HttpAnnotation\Enum\{ParamFrom, ParamType};
+use EasySwoole\HttpAnnotation\Validator\{Integer, Required};
+
+class AccountDto
+{
+    #[Param(validate: [new Required(), new Integer()])]
+    public int $id;
+}
+
+abstract class BatchController extends AnnotationController
+{
+    #[ObjectParam('account', from: ParamFrom::JSON, class: AccountDto::class)]
+    #[ListParam('ids', from: ParamFrom::JSON, itemType: ParamType::INT, itemValidate: [new Integer()])]
+    public function onRequest(?string $action, ?array $data = null): ?bool
+    {
+        // $data['account']->id 为 7，$data['ids'] 为 [1, 2]。
+        return true;
+    }
+}
+```
+
+公共参数和根参数读取同一份请求体。例如根 JSON 列表 `[{"id":1}]` 中没有顶层的 `account` 字段。此时可将公共信息放在请求头或查询参数中，或通过 `ignoreAction` 排除该公共参数。
+
 覆盖父类 `onRequest` 后，使用 `#[ExtendParam]` 合并父类的公共参数；使用 `#[ExtendParam(parentParamsName: ['token'])]` 只继承指定参数，子类同名定义优先。`ExtendParam` 仅对 `onRequest` 有效。
 
-`ignoreAction` 可用于公共参数豁免，例如开放接口不要求 token。不要在单数组传参模式中对接口自身的参数使用 `ignoreAction`：当前数组收集分支仍会访问这些被移除的参数。
+`ignoreAction` 仅允许用于 `onRequest` 公共参数，例如开放接口不要求 token。在 action 参数或 DTO 属性中配置该选项会抛出 `Annotation`。
 
-同一个 `onRequest` 内不能重复声明同名 `#[Param]`，否则定义检查会抛出异常，指出参数名、控制器和方法。使用 `ExtendParam` 时子类覆盖父类同名参数，以及 action 覆盖公共同名参数，仍然允许。
+同一个 `onRequest` 内不能重复声明同名公共参数，即使使用不同的参数注解也会抛出异常。使用 `ExtendParam` 时子类覆盖父类同名参数，以及 action 覆盖公共同名参数，仍然允许。控制器扫描包装底层异常时，可通过 `getPrevious()` 查看原始异常。
 
 ## 前置回调与属性注入
 
@@ -657,9 +834,9 @@ public function login(): void
 }
 ```
 
-`ResParam` 依次接收 `name`、`exampleValue`、`paramType`、`description`，类型支持 `ResParamType::object`、`array`、`string`、`int`、`bool`、`float`；说明支持字符串或 `Text`。`responseParam` 只接受 `ResParam`，不再接受请求参数对象 `Param`；空名称、纯空白名称和重复字段名会在构造 Api 时抛出配置异常，扫描控制器时还会附加类名及方法名。
+`ResParam` 的前四个参数依次是 `name`、`exampleValue`、`paramType`、`description`，类型支持 `ResParamType::object`、`array`、`string`、`int`、`bool`、`float`，说明支持字符串或 `Text`。使用数组声明 `responseParam` 时，数组元素必须是 `ResParam`。空名称、纯空白名称和重复字段名会在构造 Api 时抛出配置异常。
 
-嵌套字段使用点分名称，按声明顺序逐行展示，不会据此自动构造响应 JSON。数组字段可以这样描述，`[]` 仅为文档中的名称约定：
+手写嵌套字段时使用点分名称，按声明顺序逐行展示。数组元素用 `[]` 表示。
 
 ```php
 new ResParam('result.items', [['id' => 1]], ResParamType::array, '数据列表');
@@ -667,6 +844,74 @@ new ResParam('result.items[].id', 1, ResParamType::int, '列表元素 ID');
 ```
 
 生成的文档在“请求参数”后显示四列响应参数表，再展示请求示例、成功响应示例及失败响应示例。响应参数为空时显示“暂无示例”。这些定义仅用于文档展示，不会校验实际响应，也不会自动设置 HTTP 状态码；示例中的 `code` 是响应体字段。
+
+### 响应 DTO
+
+多个接口返回相同的数据结构时，可以把 DTO 类名直接传给 `responseParam`。在 DTO 的公开非静态属性上使用 `#[ResParam]` 选择要展示的字段。
+
+```php
+use EasySwoole\HttpAnnotation\Attributes\Api;
+use EasySwoole\HttpAnnotation\Bean\Example\ResParam;
+use EasySwoole\HttpAnnotation\Bean\Example\ResParamType;
+
+class UserInfoDto
+{
+    #[ResParam(name: 'user_id', exampleValue: 19, description: '用户 ID')]
+    public int $id;
+
+    #[ResParam(description: '昵称')]
+    public string $nickname = '小明';
+}
+
+class UserPageDto
+{
+    #[ResParam(description: '响应码')]
+    public int $code = 200;
+
+    #[ResParam(description: '负责人')]
+    public ?UserInfoDto $owner = null;
+
+    #[ResParam(itemClass: UserInfoDto::class, description: '用户列表')]
+    public array $items = [];
+}
+
+// 控制器内
+#[Api(responseParam: UserPageDto::class)]
+public function page(): void {}
+
+// 根响应为对象列表，文档字段为 [].user_id、[].nickname
+#[Api(responseParam: new ResParam(itemClass: UserInfoDto::class))]
+public function users(): void {}
+
+// 保留手写的外层结构，仅复用 result 的字段定义
+#[Api(responseParam: [
+    new ResParam('code', 200, ResParamType::int),
+    new ResParam('result', class: UserInfoDto::class),
+])]
+public function detail(): void {}
+```
+
+`page` 的响应参数表依次展示 `code`、`owner`、`owner.user_id`、`owner.nickname`、`items`、`items[].user_id`、`items[].nickname`。
+
+- 普通 PHP 类和继承 `AbstractDto` 的类均可使用。每个响应 DTO 至少要有一个公开非静态的 `#[ResParam]` 属性。仅标注请求 `#[Param]` 的属性不会出现在响应文档中。
+- 字段名和类型从属性名及 PHP 类型推断。响应字段支持 `readonly`。没有可推断类型时默认使用 `string`，联合类型可显式指定 `paramType`。
+- 普通属性可从标量和纯数据数组默认值推导示例。构造器提升属性仅自动读取明确声明为 `int`、`float`、`bool` 或 `string` 的默认值，避免求值时创建对象。其他提升属性需要示例时请显式填写 `exampleValue`，显式 `exampleValue: null` 也会保留。
+- 嵌套 DTO 仅展开标有 `#[ResParam]` 的子字段，不会将默认对象作为父字段示例。声明 `itemClass` 的列表仅自动保留普通属性的空数组默认值。手工填写的示例会直接进入文档，请勿包含内部字段。
+- 类类型的属性会自动展开子字段。`self` 和 `parent` 与请求 DTO 一样不区分大小写，按声明属性的类解析。也可用 `class` 指定对象类型，或用 `itemClass` 指定列表元素类型。两者互斥，分别对应 `object` 和 `array`。若只想展示对象本身，可以只指定 `paramType: ResParamType::object`。
+- 文档扫描时才展开字段，遇到循环引用保留当前字段并停止向下展开。同一个 DTO 可以在多个位置复用，展开后的完整路径不能重复。
+- 扫描不会实例化 DTO。字段别名、示例值和属性标记只影响文档，实际输出由业务代码决定。完整响应示例仍通过 `responseExamples` 配置。
+
+日期和枚举等类类型字段如果在响应中输出为标量，请显式填写 `paramType`。自动推断遇到枚举、`DateTimeInterface`、`DateTime` 或 `DateTimeImmutable` 时会提示指定 `paramType`。自定义日期子类若有公开、非静态的 `#[ResParam]` 属性，仍按 DTO 展开，否则也会提示指定 `paramType`。
+
+下面的接口将时间序列化为字符串，将订单状态序列化为整数。若实际输出的是枚举名称，请将状态字段的文档类型改为 `ResParamType::string`。
+
+```php
+#[ResParam(paramType: ResParamType::string)]
+public \DateTimeInterface $createdAt;
+
+#[ResParam(paramType: ResParamType::int)]
+public OrderStatus $status;
+```
 
 ## 生成接口文档
 
@@ -696,7 +941,8 @@ file_put_contents(__DIR__ . '/api.html', $document->scan2html());
 - 分组名称不可重复。`Common.Message`、`Common.Profile` 生成 Common → Message / Profile → action 的侧边栏。没有接口且没有有效后代的节点不展示。
 - 控制器命名空间参数必须与实际目录对应。文档路径由控制器类名和方法名生成，各路径层级首字母转小写，尾部 Index 控制器与 index action 有简写处理。
 - `Api` 构造函数当前没有 `requestPath` 参数，不要使用 `requestPath: ...`。文档路径应与业务路由配置一致。
-- `responseParam` 使用 `ResParam` 定义响应字段，文档在请求参数后展示“响应参数”表（参数名、参数值、参数类型、描述说明）。嵌套字段可用 `result.user.id` 这样的点分名称逐行定义，按声明顺序展示。
+- 请求参数表和“立即尝试”按声明的规则显示标记。顶层 `Required` 标为“必填”，`RequiredIf`、`RequiredWith`、`RequiredWithout` 或 `WhenColumnValueInArray` 分支中的必填规则标为“条件必填”。仅声明 `NotEmpty` 时标为“非空”，省略参数时默认值也必须非空。多种标记同时适用时按上述顺序显示一个，文档不会根据输入值动态切换标记。
+- `responseParam` 支持手写 `ResParam` 和[响应 DTO](#响应-dto)。文档在请求参数后展示“响应参数”表（参数名、参数值、参数类型、描述说明）。
 - 修改定义后应重新生成 HTML、刷新浏览器；常驻服务中的属性缓存还需要通过重启相关工作进程刷新。
 
 ## “立即尝试”使用与限制
@@ -704,9 +950,10 @@ file_put_contents(__DIR__ . '/api.html', $document->scan2html());
 点击 action 标题旁的“立即尝试”，填写参数后运行。
 
 - 请求方法固定使用 `Api::allowMethod`，不可在窗口内切换；地址可编辑，默认由配置 host 和接口路径组合。
-- 表单类型显示参数输入框，预填 `Param::value`。勾选的参数才发送，编辑参数后会自动勾选；FILE 类型显示文件选择器，选中文件后自动勾选。
+- 表单类型显示参数输入框，预填 `Param::value`。可发送的参数中，标为“必填”或默认值不为 `null` 的参数会预先勾选。勾选的参数才发送，编辑参数后会自动勾选。FILE 类型显示文件选择器，选中文件后自动勾选。
+- GET 和 POST 表单中的对象字段填写 JSON 对象。例如 `user` 输入 `{"id":1}` 会按 `user[id]=1` 发送，支持嵌套对象与数组。空对象和空数组无法用表单无损表达，请改用 JSON 请求体。
 - JSON、XML、RAW 使用一个多行输入框提交完整请求体，JSON/XML 会检查格式。Header 和 URL 参数仍可单独填写。
-- Header 来源的参数作为 HTTP 请求头发送；GET 来源作为 URL 查询参数发送。DI、CONTEXT 不由浏览器填写，Cookie 由浏览器管理。
+- Header 来源的参数作为 HTTP 请求头发送；GET 来源作为 URL 查询参数发送。DI、CONTEXT 不由浏览器填写。COOKIE 参数仅能在与接口同源的 HTTP(S) 文档页中设置。
 - 所有 HTTP 状态都显示，包括 4xx、5xx；结果区展示状态码、耗时、响应内容及浏览器允许读取的响应头。JSON 响应会格式化，空响应也有提示。
 - 超时可设置为 1–300 秒。网络异常、超时和取消会显示结果；点击关闭或在弹窗内按 Esc 会取消正在进行的请求。
 - 打开弹窗时焦点移到关闭按钮，关闭后回到“立即尝试”。焦点在浏览器地址栏、开发者工具或其他窗口时，页面无法接收 Esc。

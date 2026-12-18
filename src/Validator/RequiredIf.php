@@ -31,7 +31,7 @@ class RequiredIf extends AbstractValidator
         if (!$param->hasSet()) {
             return true;
         }
-        $compare = $param->parsedValue();
+        $compare = $param->validationValue();
         if ($this->strict) {
             $required = $compare === $this->value;
         } else {
@@ -42,7 +42,7 @@ class RequiredIf extends AbstractValidator
         }
 
         $current = $validateRequest->validateParam;
-        return $current->hasSet() && !self::isEmptyValue($current->parsedValue());
+        return $current->hasSet() && !self::isEmptyValue($current->validationValue());
     }
 
     public static function ruleName(): string

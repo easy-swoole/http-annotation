@@ -83,25 +83,27 @@
         pairs.push([baseKey, decodeScalarToken(token)]);
     }
 
-    function parseArrayFieldPairs(name, rawValue) {
+    function parseStructuredFieldPairs(name, rawValue, isArray) {
         const text = String(rawValue).trim();
-        if (text === '') return [];
-        const baseKey = name.endsWith('[]') ? name.slice(0, -2) : name;
-        if (text.startsWith('[')) {
-            let decoded;
-            try {
-                decoded = JSON.parse(text);
-            } catch (_) {
-                throw new Error(name + ' 的 JSON 数组格式错误');
-            }
-            if (!Array.isArray(decoded)) {
-                throw new Error(name + ' 必须是有效的 JSON 数组');
-            }
-            const pairs = [];
-            expandJsonValueToPairs(baseKey, text, pairs, name);
-            return pairs;
+        const baseKey = isArray && name.endsWith('[]') ? name.slice(0, -2) : name;
+        if (isArray && !text.startsWith('[')) {
+            if (text === '') return [];
+            return text.split(',').map(item => [baseKey + '[]', item.trim()]);
         }
-        return text.split(',').map(item => [baseKey + '[]', item.trim()]);
+        const kind = isArray ? '数组' : '对象';
+        let decoded;
+        try {
+            decoded = JSON.parse(text);
+        } catch (_) {
+            throw new Error(name + ' 的 JSON ' + kind + '格式错误');
+        }
+        if (decoded === null || typeof decoded !== 'object' || Array.isArray(decoded) !== isArray) {
+            throw new Error(name + ' 必须是有效的 JSON ' + kind);
+        }
+        // 只用解析结果检查结构，沿用原始文本展开，避免大整数精度丢失。
+        const pairs = [];
+        expandJsonValueToPairs(baseKey, text, pairs, name);
+        return pairs;
     }
 
     function buildTryRequest(address, method, fields, bodyInput = null, acceptContentType = null) {
@@ -115,26 +117,21 @@
         let raw = null;
         const bodyKinds = new Set();
         const toXml = text => String(text).replace(/[&<>"']/g, char => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;'})[char]);
-        const isArrayType = type => type === 'array' || type === 'ARRAY';
         for (const field of fields) {
             const {name, source, value, type} = field;
             const scalar = value instanceof File ? value : String(value);
-            if (source === 'GET') {
-                if (isArrayType(type)) {
-                    for (const [key, item] of parseArrayFieldPairs(name, scalar)) query.push([key, item, true]);
+            if (source === 'GET' || source === 'POST') {
+                const isArray = type === 'array' || type === 'ARRAY';
+                const structured = isArray || type === 'object' || type === 'OBJECT';
+                const pairs = structured ? parseStructuredFieldPairs(name, scalar, isArray) : [[name, scalar]];
+                if (source === 'GET') {
+                    for (const [key, item] of pairs) query.push([key, item, structured]);
                 } else {
-                    query.push([name, scalar, false]);
+                    bodyKinds.add('form');
+                    for (const [key, item] of pairs) post.append(key, item);
                 }
             }
             else if (source === 'HEADER') headers.set(name, scalar);
-            else if (source === 'POST') {
-                bodyKinds.add('form');
-                if (isArrayType(type)) {
-                    for (const [key, item] of parseArrayFieldPairs(name, scalar)) post.append(key, item);
-                } else {
-                    post.append(name, scalar);
-                }
-            }
             else if (source === 'FILE') {
                 bodyKinds.add('form');
                 files.push([name, value]);
@@ -280,7 +277,7 @@
             const bodyEditor = document.getElementById('try-raw-body');
             const bodyInput = bodyEditor ? {type: activeTryApi.acceptContentType, value: bodyEditor.value} : null;
             const request = buildTryRequest(document.getElementById('try-url').value, activeTryApi.allowMethod, fields, bodyInput, activeTryApi.acceptContentType);
-            if (Object.values(activeTryParams).some(param => (Array.isArray(param.from) ? param.from : [param.from]).includes('COOKIE'))) {
+            if (activeTryParams.some(([, param]) => (Array.isArray(param.from) ? param.from : [param.from]).includes('COOKIE'))) {
                 request.options.credentials = 'include';
             }
             applyTryCookies(request, fields);

@@ -3,6 +3,7 @@
 namespace EasySwoole\HttpAnnotation\Runtime;
 
 use EasySwoole\Component\Singleton;
+use EasySwoole\HttpAnnotation\Enum\ParamFrom;
 use Psr\Http\Message\ServerRequestInterface;
 use Swoole\Coroutine;
 
@@ -10,71 +11,72 @@ class ArgContext
 {
     use Singleton;
 
-    // 单例跨协程共享，缓存必须按协程 ID 隔离，不能直接保存当前请求的数据。
-    private array $cacheJson = [];
-    private array $cacheXml = [];
-    private array $deferRegistered = [];
+    /** @var array<int, array<string, array{hasBody: bool, valid: bool, value: mixed}>> 按协程 ID 和格式隔离。 */
+    private array $decodedBodies = [];
 
     public function getJson(ServerRequestInterface $request): array
     {
-        $cid = Coroutine::getCid();
-        if ($cid > 0 && isset($this->cacheJson[$cid])) {
-            return $this->cacheJson[$cid];
-        }
-
-        $body = $request->getBody()->__toString();
-        $decoded = $body === '' ? [] : json_decode($body, true);
-        $data = is_array($decoded) ? $decoded : [];
-        if ($cid > 0) {
-            $this->registerCleanup($cid);
-            $this->cacheJson[$cid] = $data;
-        }
-        return $data;
+        $value = $this->getDecodedBody($request, ParamFrom::JSON)['value'];
+        return is_array($value) ? $value : [];
     }
 
     public function getXml(ServerRequestInterface $request): array
     {
+        return $this->getXmlOrNull($request) ?? [];
+    }
+
+    /** @internal 保留空请求体返回 []、非法 XML 返回 null 的约定。 */
+    public function getXmlOrNull(ServerRequestInterface $request): ?array
+    {
+        $result = $this->getDecodedBody($request, ParamFrom::XML);
+        return $result['hasBody'] ? $result['value'] : [];
+    }
+
+    /**
+     * @internal 空请求体允许尝试后续来源，合法 JSON null 已命中，格式错误则由根参数拒绝。
+     * @return array{hasBody: bool, valid: bool, value: mixed}
+     */
+    public function getDecodedBody(ServerRequestInterface $request, ParamFrom $source, bool $cacheOnMiss = true): array
+    {
         $cid = Coroutine::getCid();
-        if ($cid > 0 && isset($this->cacheXml[$cid])) {
-            return $this->cacheXml[$cid];
+        if ($cid > 0 && isset($this->decodedBodies[$cid][$source->name])) {
+            return $this->decodedBodies[$cid][$source->name];
         }
 
-        $data = $this->decodeXml($request->getBody()->__toString());
-        if ($cid > 0) {
-            $this->registerCleanup($cid);
-            $this->cacheXml[$cid] = $data;
+        if ($source !== ParamFrom::JSON && $source !== ParamFrom::XML) {
+            throw new \InvalidArgumentException("Unsupported request body source {$source->name}");
         }
-        return $data;
-    }
-
-    private function decodeXml(string $body): array
-    {
+        $body = (string)$request->getBody();
         if (trim($body) === '') {
-            return [];
+            $result = ['hasBody' => false, 'valid' => true, 'value' => null];
+        } elseif ($source === ParamFrom::JSON) {
+            $value = json_decode($body, true);
+            $result = ['hasBody' => true, 'valid' => json_last_error() === JSON_ERROR_NONE, 'value' => $value];
+        } else {
+            $value = $this->decodeXml($body);
+            $result = ['hasBody' => true, 'valid' => $value !== null, 'value' => $value];
         }
-        $previous = libxml_use_internal_errors(true);
-        try {
-            $xml = simplexml_load_string($body);
-            if ($xml === false) {
-                return [];
+
+        if ($cid > 0 && $cacheOnMiss) {
+            if (!isset($this->decodedBodies[$cid])) {
+                // 每个协程只注册一次，不捕获 Request、Param 或校验上下文。
+                Coroutine::defer(function () use ($cid): void {
+                    unset($this->decodedBodies[$cid]);
+                });
             }
-            $data = json_decode(json_encode($xml), true);
-            return is_array($data) ? $data : [];
-        } finally {
-            libxml_clear_errors();
-            libxml_use_internal_errors($previous);
+            $this->decodedBodies[$cid][$source->name] = $result;
         }
+        return $result;
     }
 
-    private function registerCleanup(int $cid): void
+    private function decodeXml(string $body): ?array
     {
-        if (isset($this->deferRegistered[$cid])) {
-            return;
+        // 不切换 libxml 的错误收集模式，也不清空调用方已有的错误。
+        $xml = simplexml_load_string($body, \SimpleXMLElement::class, LIBXML_NONET | LIBXML_NOERROR | LIBXML_NOWARNING);
+        if ($xml === false || dom_import_simplexml($xml)->ownerDocument->doctype !== null) {
+            return null;
         }
-        $this->deferRegistered[$cid] = true;
-        // 每个协程只注册一次，不捕获 Request、Param 或校验上下文。
-        Coroutine::defer(function () use ($cid): void {
-            unset($this->cacheJson[$cid], $this->cacheXml[$cid], $this->deferRegistered[$cid]);
-        });
+        $data = json_decode(json_encode($xml), true);
+        return is_array($data) ? $data : [];
     }
 }

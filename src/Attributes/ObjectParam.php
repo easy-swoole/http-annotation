@@ -10,12 +10,15 @@ use EasySwoole\HttpAnnotation\Enum\ParamType;
 use EasySwoole\HttpAnnotation\Exception\Annotation;
 use EasySwoole\HttpAnnotation\Validator\AbstractInterface\AbstractValidator;
 use EasySwoole\HttpAnnotation\Validator\Bean\ValidateRequest;
+use EasySwoole\HttpAnnotation\Validator\IsList;
 use EasySwoole\HttpAnnotation\Validator\IsObject;
 use EasySwoole\HttpAnnotation\Validator\Required;
 
 #[Attribute(Attribute::TARGET_METHOD | Attribute::TARGET_PROPERTY | Attribute::IS_REPEATABLE)]
 class ObjectParam extends Param
 {
+    private bool $createArrayWhenMissing = false;
+
     public function __construct(
         string                  $name = '',
         ParamFrom|array         $from = ParamFrom::GET,
@@ -51,17 +54,24 @@ class ObjectParam extends Param
         $this->class = $class;
     }
 
+    /** @internal 非可空数组的缺省值等外层跳过规则执行后再创建。 */
+    public function deferArrayCreationWhenMissing(): void
+    {
+        $this->createArrayWhenMissing = true;
+    }
+
     /** @internal */
     public function validateStructure(ValidateRequest $validateRequest, string $validateMsgMapClass): void
     {
         if ($this->class === null) {
             throw new Annotation("ObjectParam {$this->name} must specify a DTO class");
         }
-        $data = $this->parsedValue();
+        // 仅改变结构校验的局部输入，兄弟字段仍能读到未传时的原值。
+        $data = $this->createArrayWhenMissing && $this->fieldMissing() ? [] : $this->validationValue();
         $path = $validateRequest->parameterPath ?? $this->name;
 
-        // 默认值等场景下若已是目标 DTO 实例，直接视为合法对象。
-        if ($data instanceof $this->class) {
+        // 只有对象模式允许直接交付 DI、Context 等来源提供的 DTO 实例。
+        if (!$this->asArray && $data instanceof $this->class) {
             return;
         }
         // JSON 关联数组解码下，空对象 {} 与空列表 [] 均为 []，此处兼容空对象。
@@ -72,20 +82,13 @@ class ObjectParam extends Param
             throw new Annotation('ObjectParam/ListParam nesting must not exceed ' . ValidateRequest::MAX_NESTING_DEPTH . ' levels');
         }
 
-        $definitions = DtoSchemaCache::getInstance()->getFields($this->class);
+        $schema = DtoSchemaCache::getInstance();
+        $definitions = $schema->getFields($this->class);
         $params = [];
-        $explicitKeys = [];
         $hitSource = $this->hitSource();
         foreach ($definitions as $fieldName => $definition) {
             $param = clone $definition;
-            $keyExists = array_key_exists($fieldName, $data);
-            $explicitKeys[$fieldName] = $keyExists;
-            $hasSet = $keyExists && $data[$fieldName] !== null;
-            $param->parseValue($data[$fieldName] ?? null, $hasSet, $hitSource);
-            // 显式传入 null 时保持 hasSet=false（与单层 Required 语义一致），同时保留 null 不被默认值覆盖。
-            if ($keyExists && $data[$fieldName] === null) {
-                $param->setParsedValue(null);
-            }
+            $param->parseField($data, $hitSource);
             $params[$fieldName] = $param;
         }
 
@@ -96,29 +99,50 @@ class ObjectParam extends Param
                 $path === '' ? $fieldName : $path . '.' . $fieldName,
                 $params
             );
+            $missing = $param->fieldMissing();
             $validated = AbstractValidator::validateParam($context, $validateMsgMapClass);
-
-            // 非可空 DTO 属性收到显式 null 且未被跳过规则豁免时，在校验阶段直接拒绝，避免进入 action 后未初始化或被默认值静默覆盖。
-            if ($validated
-                && !$this->asArray
-                && $explicitKeys[$fieldName]
-                && $param->parsedValue() === null
-                && !DtoSchemaCache::getInstance()->isFieldNullable($this->class, $fieldName)
-            ) {
-                AbstractValidator::fail(new Required(), $context, $validateMsgMapClass, $context->parameterPath);
+            if (!$validated && $param instanceof self) {
+                if ($missing && $param->createArrayWhenMissing) {
+                    // 跳过时只交付空数组，不展开子字段默认值。
+                    $param->setValidatedValue([]);
+                } elseif (!$this->asArray && !$param->asArray) {
+                    $param->setValidatedValue(null);
+                }
             }
 
-            if ($param->ignorePassArgWhenNotSet && !$explicitKeys[$fieldName]) {
-                unset($data[$fieldName]);
-            } else {
-                $data[$fieldName] = $param->parsedValue();
+            // 省略只影响交付，不能绕过上面的字段和子字段校验。
+            if ($missing && $param->ignorePassArgWhenNotSet) {
+                continue;
             }
+
+            $value = $param->parsedValue();
+            // 跳过后只检查能否写入数组属性，保留原始数组，不再校验其结构。
+            if (!$this->asArray && !$validated && $value !== null && !is_array($value)) {
+                $isList = $param instanceof ListParam;
+                if ($isList || ($param instanceof self && $param->asArray)) {
+                    if ($missing) {
+                        throw new Annotation("DTO {$this->class} field {$context->parameterPath} requires an array default when validation is skipped");
+                    }
+                    AbstractValidator::fail($isList ? new IsList() : new IsObject(), $context, $validateMsgMapClass);
+                }
+            }
+            // 跳过结构校验后，仍需保证交付的 null 能写入 DTO。标量保留原来的校验语义。
+            if (!$this->asArray && $value === null && !$schema->isFieldNullable($this->class, $fieldName)) {
+                $structured = $param instanceof self || $param instanceof ListParam;
+                if ($missing && $structured) {
+                    throw new Annotation("DTO {$this->class} field {$context->parameterPath} requires a non-null default or a nullable property when validation is skipped");
+                }
+                if (!$missing && ($validated || $structured)) {
+                    AbstractValidator::fail(new Required(), $context, $validateMsgMapClass, $context->parameterPath);
+                }
+            }
+            $data[$fieldName] = $value;
         }
 
         if ($this->asArray) {
-            $this->setParsedValue($data);
+            $this->setValidatedValue($data);
         } else {
-            $this->setParsedValue(DtoSchemaCache::getInstance()->hydrate($this->class, $data));
+            $this->setValidatedValue($schema->hydrate($this->class, $data));
         }
     }
 }

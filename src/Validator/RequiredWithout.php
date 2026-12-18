@@ -35,7 +35,7 @@ class RequiredWithout extends AbstractValidator
         }
         $required = false;
         foreach ($targets as $param) {
-            if (!$param->hasSet() || self::isEmptyValue($param->parsedValue())) {
+            if (!$param->hasSet() || self::isEmptyValue($param->validationValue())) {
                 $required = true;
                 break;
             }
@@ -45,7 +45,7 @@ class RequiredWithout extends AbstractValidator
         }
 
         $current = $validateRequest->validateParam;
-        return $current->hasSet() && !self::isEmptyValue($current->parsedValue());
+        return $current->hasSet() && !self::isEmptyValue($current->validationValue());
     }
 
     public static function ruleName(): string

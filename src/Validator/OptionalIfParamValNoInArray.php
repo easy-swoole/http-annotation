@@ -28,7 +28,7 @@ class OptionalIfParamValNoInArray extends AbstractValidator implements SkipCondi
         }
         $target = $validateRequest->allDefineParams[$this->paramName] ?? null;
         if ($target !== null && $target->hasSet()) {
-            return !in_array($target->parsedValue(), $this->inVal);
+            return !in_array($target->validationValue(), $this->inVal);
         }
         return true;
     }

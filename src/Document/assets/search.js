@@ -114,9 +114,7 @@
         } else {
             const api = group.apiList[entry.apiName];
             if (!api) return;
-            activeTryApi = api;
-            activeTryParams = mergeRequestParams(group, api);
-            renderApi(api, activeTryParams);
+            renderApi(api, group);
             for (const link of sideBar.querySelectorAll('a[data-api]')) {
                 if (link.dataset.api === entry.apiName && link.dataset.path === JSON.stringify(entry.path)) {
                     link.classList.add('active');

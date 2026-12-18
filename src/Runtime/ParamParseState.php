@@ -16,9 +16,15 @@ use Psr\Http\Message\ServerRequestInterface;
  */
 final class ParamParseState
 {
+    // 仅当父对象确实缺少该键时为 true。显式 null 及其他解析入口均不算缺键。
+    public bool $fieldMissing = false;
+
     public bool $hasSet = false;
 
+    // 跨字段规则读取解析值，结构校验只更新最终交付值。
     public mixed $parsedValue = null;
+
+    public mixed $validatedValue = null;
 
     public ?ParamFrom $hitSource = null;
 
@@ -35,9 +41,10 @@ final class ParamParseState
 
     /**
      * 读取整个请求容器作为根参数值（用于 Api::requestParam 直接为 ObjectParam / ListParam）。
+     * @return bool 仅当命中的非空请求体格式错误时返回 false。
      * @internal
      */
-    public function parseRoot(Param $param, ServerRequestInterface $request): void
+    public function parseRoot(Param $param, ServerRequestInterface $request): bool
     {
         $this->hasSet = false;
         $this->parsedValue = $param->value;
@@ -46,20 +53,17 @@ final class ParamParseState
         foreach ($param->from as $source) {
             switch ($source) {
                 case ParamFrom::JSON:
-                    $body = $request->getBody()->__toString();
-                    if (trim($body) !== '') {
-                        $this->hasSet = true;
-                        $decoded = json_decode($body, true);
-                        $this->parsedValue = json_last_error() === JSON_ERROR_NONE ? $decoded : $body;
-                    }
-                    break;
-
                 case ParamFrom::XML:
-                    $body = $request->getBody()->__toString();
-                    if (trim($body) !== '') {
-                        $this->hasSet = true;
-                        $this->parsedValue = ArgContext::getInstance()->getXml($request);
+                    // 公共参数先解析。根参数只消费已有缓存，独占请求体时无需延长解码结果的生命周期。
+                    $result = ArgContext::getInstance()->getDecodedBody($request, $source, cacheOnMiss: false);
+                    if (!$result['hasBody']) {
+                        break;
                     }
+                    if (!$result['valid']) {
+                        return false;
+                    }
+                    $this->hasSet = true;
+                    $this->parsedValue = $result['value'];
                     break;
 
                 case ParamFrom::GET:
@@ -78,11 +82,6 @@ final class ParamParseState
                         $this->parsedValue = [];
                     }
                     break;
-
-                case ParamFrom::RAW_POST:
-                    $this->hasSet = true;
-                    $this->parsedValue = $request->getBody()->__toString();
-                    break;
             }
 
             if ($this->hasSet) {
@@ -91,6 +90,8 @@ final class ParamParseState
                 break;
             }
         }
+        $this->validatedValue = $this->parsedValue;
+        return true;
     }
 
     private function readSources(Param $param, ServerRequestInterface $request): void
@@ -152,7 +153,17 @@ final class ParamParseState
         }
     }
 
-    /** @internal 嵌套字段沿用单层参数的默认值、是否传入和类型转换语义。 */
+    /** 仅缺少键时应用默认值，类型转换不改变输入状态。 */
+    public function parseField(Param $param, array $data, ?ParamFrom $hitSource): void
+    {
+        $this->fieldMissing = !array_key_exists($param->name, $data);
+        $this->parsedValue = $this->fieldMissing ? $param->value : $data[$param->name];
+        $this->hasSet = !$this->fieldMissing && $this->parsedValue !== null;
+        $this->hitSource = $hitSource;
+        $this->finalizeValue($param);
+    }
+
+    /** @internal 列表元素沿用原有的缺省值语义。 */
     public function parseValue(Param $param, mixed $value, bool $hasSet, ?ParamFrom $hitSource = null): void
     {
         $this->hasSet = $hasSet;
@@ -167,6 +178,7 @@ final class ParamParseState
         if ($this->hasSet) {
             $this->parsedValue = $param->normalizeParsedValue($this->parsedValue, $this->hitSource);
         }
+        $this->validatedValue = $this->parsedValue;
     }
 
     private function readField(mixed $data, string $name): void

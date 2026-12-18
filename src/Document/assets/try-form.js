@@ -49,7 +49,7 @@
     }
 
     function defaultBodyTemplate(bodyType) {
-        const bodyParams = Object.entries(activeTryParams || {}).filter(([, param]) => {
+        const bodyParams = activeTryParams.filter(([, param]) => {
             const sources = Array.isArray(param.from) ? param.from : (param.from ? [param.from] : []);
             return sources.includes('JSON');
         });
@@ -186,15 +186,14 @@
         }
         const allowed = sources.filter(source =>
             !['DI', 'CONTEXT'].includes(source) && (!['GET', 'HEAD'].includes(method) || !['POST', 'JSON', 'XML', 'RAW_POST', 'FILE'].includes(source)));
-        const required = Object.prototype.hasOwnProperty.call(param.validateRules || {}, 'Required')
-            || Object.prototype.hasOwnProperty.call(param.validateRules || {}, 'NotEmpty');
+        const {required, label: requirementLabel} = parameterRequirement(param);
         const include = document.createElement('input');
         include.type = 'checkbox';
         include.className = 'try-include';
         include.checked = allowed.length > 0 && (required || param.defaultValue != null);
         include.disabled = !allowed.length;
         const label = document.createElement('label');
-        label.append(include, document.createTextNode(' ' + name + (required ? '（必填）' : '') + (param.deprecated ? ' · 已废弃' : '')));
+        label.append(include, document.createTextNode(' ' + name + (requirementLabel ? '（' + requirementLabel + '）' : '') + (param.deprecated ? ' · 已废弃' : '')));
         const source = document.createElement('select');
         source.className = 'try-source';
         for (const from of allowed) source.add(new Option(from, from));
@@ -211,6 +210,7 @@
             value.placeholder = source.value === 'COOKIE' ? '填写 Cookie ' + name + ' 的值'
                 : source.value === 'HEADER' ? '填写请求头 ' + name + ' 的值'
                 : isArrayField ? '填写数组，如 [1, 2] 或 1, 2'
+                : param.type === 'object' || param.type === 'OBJECT' ? '填写 JSON 对象，如 {"id": 1}'
                 : '填写参数值';
         };
         updateType();
@@ -252,15 +252,17 @@
         fields.replaceChildren();
         const bodyType = ['JSON', 'XML', 'RAW'].includes(activeTryApi.acceptContentType) ? activeTryApi.acceptContentType : null;
         if (bodyType) fields.append(buildBodyEditor(bodyType, method));
-        if (!bodyType && !Object.keys(activeTryParams).length) {
+        if (!bodyType && !activeTryParams.length) {
             const empty = document.createElement('p');
             empty.className = 'try-empty';
             empty.textContent = '此接口无需填写请求参数，可直接运行。';
             fields.append(empty);
         }
-        for (const [name, param] of Object.entries(activeTryParams)) {
+        for (const [name, param, scope = 'root'] of activeTryParams) {
             const row = buildParameterField(name, param, method, bodyType);
-            if (row) fields.append(row);
+            if (!row) continue;
+            row.dataset.draftKey = activeTryApi.isRootParam ? scope + ':' + name : name;
+            fields.append(row);
         }
     }
 
@@ -271,7 +273,7 @@
         for (const row of document.getElementById('try-fields').children) {
             if (!row.dataset.parameter) continue;
             const input = row.querySelector('.try-value');
-            parameters[row.dataset.name] = {
+            parameters[row.dataset.draftKey] = {
                 source: row.querySelector('.try-source').value,
                 included: input.type !== 'file' && row.querySelector('.try-include').checked,
                 value: input.type === 'file' ? '' : input.value
@@ -293,7 +295,7 @@
         if (!draft || !draft.parameters) return;
         for (const row of document.getElementById('try-fields').children) {
             if (!row.dataset.parameter) continue;
-            const saved = draft.parameters[row.dataset.name];
+            const saved = draft.parameters[row.dataset.draftKey];
             if (!saved) continue;
             const source = row.querySelector('.try-source');
             if (Array.from(source.children).some(option => option.value === saved.source)) {

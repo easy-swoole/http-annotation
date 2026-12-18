@@ -17,7 +17,11 @@ use EasySwoole\HttpAnnotation\Tests\Support\CoroutineRunner;
 use EasySwoole\HttpAnnotation\Validator\AbstractInterface\ValidateFuncInterface;
 use EasySwoole\HttpAnnotation\Validator\Bean\ValidateRequest;
 use EasySwoole\HttpAnnotation\Validator\Func;
+use EasySwoole\HttpAnnotation\Validator\EqualWithColumn;
 use EasySwoole\HttpAnnotation\Validator\Integer;
+use EasySwoole\HttpAnnotation\Validator\IgnoreValidatorWhenEmpty;
+use EasySwoole\HttpAnnotation\Validator\Optional;
+use EasySwoole\HttpAnnotation\Runtime\ArgContext;
 use EasySwoole\HttpAnnotation\Validator\IsList;
 use EasySwoole\HttpAnnotation\Validator\IsObject;
 use EasySwoole\HttpAnnotation\Validator\Min;
@@ -106,6 +110,67 @@ class NestedControllerTest extends TestCase
                 self::assertInstanceOf(IsObject::class, $exception->getFailRule());
             }
         });
+    }
+
+    public function testSiblingDtoOrderDoesNotChangeTheResultOrTheFirstError(): void
+    {
+        foreach (['forward', 'reverse'] as $action) {
+            $request = new Request();
+            $request->withMethod('GET');
+            $request->withQueryParams(['a' => ['page' => '2'], 'b' => ['page' => '2']]);
+            $controller = new ComparableDtoController($request, new Response(), $action);
+            $controller->__hook();
+            self::assertSame([2, 2], $controller->pages);
+        }
+
+        $request = new Request();
+        $request->withMethod('GET');
+        $request->withQueryParams(['a' => ['page' => 'bad'], 'b' => ['page' => '2']]);
+        $controller = new ComparableDtoController($request, new Response(), 'forward');
+        try {
+            $controller->__hook();
+            self::fail('Expected the first nested error');
+        } catch (ParamValidateFail $error) {
+            self::assertSame('a.page', $error->getParamName());
+            self::assertNull($controller->pages);
+        }
+    }
+
+    public function testMalformedRootBodyCannotBeTreatedAsEmptyOrSkipped(): void
+    {
+        foreach ([ParamFrom::XML, ParamFrom::JSON] as $source) {
+            CoroutineRunner::run(function () use ($source): void {
+                $request = new Request();
+                $request->getBody()->write($source === ParamFrom::XML ? '<broken>' : '{invalid');
+                if ($source === ParamFrom::XML) {
+                    self::assertSame([], ArgContext::getInstance()->getXml($request));
+                }
+                foreach ([
+                    new ObjectParam(from: $source, class: RootPageQueryDto::class, validate: [new IgnoreValidatorWhenEmpty()]),
+                    new ListParam(from: $source, validate: [new IgnoreValidatorWhenEmpty()]),
+                ] as $root) {
+                    try {
+                        $root->parseRootValue($request);
+                        self::fail('Expected a malformed root body to be rejected');
+                    } catch (ParamValidateFail $error) {
+                        self::assertSame('body', $error->getParamName());
+                        self::assertInstanceOf($root instanceof ListParam ? IsList::class : IsObject::class, $error->getFailRule());
+                    }
+                }
+            });
+        }
+    }
+
+    public function testEmptyXmlDocumentAndMissingBodyAreDistinct(): void
+    {
+        $root = new ListParam(from: ParamFrom::XML, validate: [new Optional()]);
+        $request = new Request();
+        self::assertNull($root->parseRootValue($request));
+        self::assertFalse($root->hasSet());
+        $root = clone $root;
+        $request->getBody()->write('<root/>');
+        self::assertSame([], $root->parseRootValue($request));
+        self::assertTrue($root->hasSet());
     }
 
     public function testRootListParamSupportsTopLevelJsonArray(): void
@@ -299,4 +364,27 @@ class NestedJsonController extends AnnotationController
     public function collect(array $params): void { $this->received = $params; }
 
     protected function __getValidateRuleMapClass(): string { return ChineseMap::class; }
+}
+
+class ComparableDtoController extends AnnotationController
+{
+    public ?array $pages = null;
+
+    #[Api(requestParam: [
+        new ObjectParam('a', class: RootPageQueryDto::class),
+        new ObjectParam('b', class: RootPageQueryDto::class, validate: [new EqualWithColumn('a', strict: true)]),
+    ])]
+    public function forward(RootPageQueryDto $a, RootPageQueryDto $b): void
+    {
+        $this->pages = [$a->page, $b->page];
+    }
+
+    #[Api(requestParam: [
+        new ObjectParam('b', class: RootPageQueryDto::class, validate: [new EqualWithColumn('a', strict: true)]),
+        new ObjectParam('a', class: RootPageQueryDto::class),
+    ])]
+    public function reverse(RootPageQueryDto $a, RootPageQueryDto $b): void
+    {
+        $this->pages = [$a->page, $b->page];
+    }
 }

@@ -13,7 +13,6 @@ use EasySwoole\HttpAnnotation\Bean\ClassAttribute;
 use EasySwoole\HttpAnnotation\Bean\Description\AbstractDescription;
 use EasySwoole\HttpAnnotation\Bean\Description\Markdown;
 use EasySwoole\HttpAnnotation\Runtime\DtoSchemaCache;
-use EasySwoole\HttpAnnotation\Bean\Example\ResParam;
 use EasySwoole\HttpAnnotation\Exception\Annotation;
 use EasySwoole\HttpAnnotation\Validator\AbstractInterface\AbstractValidator;
 use EasySwoole\HttpAnnotation\Validator\Bean\ValidateRequest;
@@ -159,6 +158,7 @@ class Document
     {
         $map = $this->scanAllApiGroup();
         $documentMap = [];
+        $responses = new ResponseSchema();
 
         foreach ($map as $apiGroupName => $apiGroupInfo){
             $apiGroupNamePaths = explode('.', $apiGroupName);
@@ -195,7 +195,7 @@ class Document
              * @var Api $api
              */
             foreach ($classAttribute->apis as $apiName => $api){
-                $currentGroup['apiList'][$apiName] = $this->buildApiInfo($api, $apiName);
+                $currentGroup['apiList'][$apiName] = $this->buildApiInfo($api, $apiName, $responses);
             }
 
             // 每次外层循环结束，清理临时引用避免污染
@@ -305,7 +305,7 @@ class Document
         return $requestPath;
     }
 
-    private function buildApiInfo(Api $api, string $apiName): array
+    private function buildApiInfo(Api $api, string $apiName, ResponseSchema $responses): array
     {
         $info = [
             'apiName'=>$apiName,
@@ -313,6 +313,7 @@ class Document
             'allowMethod'=>$api->allowMethod->name,
             'acceptContentType'=>$api->acceptContentType?->name,
             'requestPath'=>$this->buildRequestPath($api->relateClass, $apiName),
+            'isRootParam'=>$api->requestParam instanceof ObjectParam || $api->requestParam instanceof ListParam,
             'requestParams'=>[],
             'responseParams'=>[],
             'requestExamples'=>[],
@@ -340,7 +341,11 @@ class Document
         } else {
             $info['requestParams'] = $this->buildRequestParams($api->requestParam);
         }
-        $info['responseParams'] = $this->buildResponseParams($api->responseParam);
+        try {
+            $info['responseParams'] = $responses->build($api->responseParam);
+        } catch (Annotation $error) {
+            throw new Annotation("{$api->relateClass}::{$apiName}: {$error->getMessage()}", previous: $error);
+        }
         foreach ($api->requestExamples as $example) {
             $info['requestExamples'][] = $this->formatExample($example->toString());
         }
@@ -366,24 +371,18 @@ class Document
         if (!str_starts_with(ltrim($content), '<') || stripos($content, '<!DOCTYPE') !== false) {
             return $content;
         }
-        $previous = libxml_use_internal_errors(true);
-        try {
-            $document = new DOMDocument();
-            $document->preserveWhiteSpace = false;
-            if (!$document->loadXML($content, LIBXML_NONET)) {
-                return $content;
-            }
-            // 混合文本或显式保留空白的 XML 不插入缩进，避免改变文本含义。
-            $xpath = new DOMXPath($document);
-            if ($xpath->query('//*[text()[normalize-space(.) != ""] and *] | //*[@xml:space="preserve"]')->length > 0) {
-                return $content;
-            }
-            $document->formatOutput = true;
-            return rtrim($document->saveXML() ?: $content);
-        } finally {
-            libxml_clear_errors();
-            libxml_use_internal_errors($previous);
+        $document = new DOMDocument();
+        $document->preserveWhiteSpace = false;
+        if (!$document->loadXML($content, LIBXML_NONET | LIBXML_NOERROR | LIBXML_NOWARNING)) {
+            return $content;
         }
+        // 混合文本或显式保留空白的 XML 不插入缩进，避免改变文本含义。
+        $xpath = new DOMXPath($document);
+        if ($xpath->query('//*[text()[normalize-space(.) != ""] and *] | //*[@xml:space="preserve"]')->length > 0) {
+            return $content;
+        }
+        $document->formatOutput = true;
+        return rtrim($document->saveXML() ?: $content);
     }
 
     // JSON 已经过语法检查；只调整字符串外的空白，保留大整数、数字精度和重复键。
@@ -435,22 +434,6 @@ class Document
                 $result .= $char;
             }
             $previous = $char;
-        }
-        return $result;
-    }
-
-    private function buildResponseParams(array $params): array
-    {
-        $result = [];
-        /** @var ResParam $param */
-        foreach ($params as $param) {
-            $result[] = [
-                'name' => $param->name,
-                'exampleValue' => $param->exampleValue,
-                'type' => $param->paramType->value,
-                'description' => is_string($param->description)
-                    ? $param->description : $param->description?->toString(),
-            ];
         }
         return $result;
     }

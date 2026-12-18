@@ -6,8 +6,12 @@ use EasySwoole\Http\Response;
 use EasySwoole\HttpAnnotation\AnnotationController;
 use EasySwoole\HttpAnnotation\Runtime\AttributeCache;
 use EasySwoole\HttpAnnotation\Attributes\Api;
+use EasySwoole\HttpAnnotation\Attributes\ListParam;
+use EasySwoole\HttpAnnotation\Attributes\ObjectParam;
 use EasySwoole\HttpAnnotation\Attributes\Param;
 use EasySwoole\HttpAnnotation\Enum\ParamType;
+use EasySwoole\HttpAnnotation\Exception\Annotation;
+use PHPUnit\Framework\Attributes\TestWith;
 use EasySwoole\HttpAnnotation\Validator\AbstractInterface\ValidateFuncInterface;
 use EasySwoole\HttpAnnotation\Validator\Bean\ValidateRequest;
 use EasySwoole\HttpAnnotation\Validator\Func;
@@ -48,16 +52,36 @@ class ParamIsolationTest extends TestCase
         $this->assertSame(0, $callback->calls);
     }
 
-    public function testCurrentShallowCloneBoundariesAreExplicit(): void
+    #[TestWith([Param::class])]
+    #[TestWith([ObjectParam::class])]
+    #[TestWith([ListParam::class])]
+    public function testObjectDefaultsAreRejectedBeforeCloning(string $class): void
     {
-        $default = (object)['value' => 'original'];
-        $template = new Param('id', type: null, value: $default);
+        foreach ([new stdClass(), [['nested' => [new stdClass()]]]] as $value) {
+            try {
+                new $class('config', value: $value);
+                self::fail('Object default accepted');
+            } catch (Annotation $exception) {
+                self::assertStringContainsString('config default value', $exception->getMessage());
+            }
+        }
+        $data = [['id' => 0, 'enabled' => false, 'description' => null]];
+        $template = new $class('config', value: $data);
         $copy = clone $template;
-        // 对象默认值当前仍共享，不代表请求值隔离保证。
-        $this->assertSame($template->value, $copy->value);
-        $copy->value->value = 'changed';
-        $this->assertSame('changed', $template->value->value);
+        $copy->value[0]['id'] = 1;
+        self::assertSame($data, $template->value);
+    }
 
+    public function testDefaultArraysCannotShareReferencesAcrossClones(): void
+    {
+        $name = 'original';
+        $this->expectException(Annotation::class);
+        $this->expectExceptionMessage('without references');
+        new Param('user', value: ['profile' => ['name' => &$name]]);
+    }
+
+    public function testCloneClearsParsedState(): void
+    {
         $parsed = new Param('id', type: null);
         $request = new Request();
         $request->withQueryParams(['id' => 'first']);

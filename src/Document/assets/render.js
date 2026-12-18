@@ -60,6 +60,24 @@
         return '<pre>' + escapeHtml(methods.join(', ')) + ' ' + link + contentType + '</pre>';
     }
 
+    function hasRequiredRule(rules) {
+        if (!rules) return false;
+        if (['Required', 'RequiredIf', 'RequiredWith', 'RequiredWithout']
+            .some(name => Object.prototype.hasOwnProperty.call(rules, name))) return true;
+        // 顶层规则带有 msg 和 args，分支中的规则直接保存参数。
+        const branch = rules.WhenColumnValueInArray;
+        const args = branch?.args ?? branch;
+        return hasRequiredRule(args?.then) || hasRequiredRule(args?.else);
+    }
+
+    function parameterRequirement(param) {
+        const rules = param.validateRules || {};
+        if (Object.prototype.hasOwnProperty.call(rules, 'Required')) return {required: true, label: '必填'};
+        if (hasRequiredRule(rules)) return {required: false, label: '条件必填'};
+        if (Object.prototype.hasOwnProperty.call(rules, 'NotEmpty')) return {required: false, label: '非空'};
+        return {required: false, label: ''};
+    }
+
     function parameterTable(params) {
         const entries = Object.entries(params || {});
         if (!entries.length) return '<p>暂无参数</p>';
@@ -69,8 +87,8 @@
             const rules = Object.values(ruleMap)
                 .filter(rule => rule.msg != null && String(rule.msg).trim() !== '')
                 .map(rule => escapeHtml(rule.msg)).join('<br>');
-            const isRequired = Object.prototype.hasOwnProperty.call(ruleMap, 'Required')
-                || Object.prototype.hasOwnProperty.call(ruleMap, 'NotEmpty');
+            const {required, label} = parameterRequirement(param);
+            const badgeClass = required ? 'param-required-badge' : 'param-constraint-badge';
             const descriptionEmpty = param.description == null || String(param.description).trim() === '';
             const depthClass = depth > 0 ? 'param-depth-' + Math.min(depth, 3) : '';
             const nameClasses = [param.deprecated === true ? 'param-deprecated' : '', depthClass].filter(Boolean).join(' ');
@@ -78,7 +96,7 @@
             const typeCell = param.type == null ? '-' : '<span class="param-type-badge">' + displayValue(param.type) + '</span>';
             html += '<tr><td' + (nameClasses ? ' class="' + nameClasses + '"' : '') + '>'
                 + prefix + escapeHtml(name)
-                + (isRequired ? '<span class="param-required-badge">必填</span>' : '')
+                + (label ? '<span class="' + badgeClass + '">' + label + '</span>' : '')
                 + (param.deprecated === true ? '<span class="param-deprecated-label">已废弃</span>' : '')
                 + '</td><td>' + typeCell + '</td><td' + (rules ? '' : ' class="cell-empty"') + '>' + (rules || '-')
                 + '</td><td' + (descriptionEmpty ? ' class="cell-empty"' : '') + '>'

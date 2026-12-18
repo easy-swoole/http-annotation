@@ -19,7 +19,7 @@ class DateAfterColumn extends AbstractValidator
 
     protected function validate(ValidateRequest $validateRequest): bool
     {
-        $compareValue = $this->requireTargetParam($validateRequest, $this->compare)->parsedValue();
+        $compareValue = $this->requireTargetParam($validateRequest, $this->compare)->validationValue();
 
         // 定义存在但值无效属于请求校验失败，不作为配置异常抛出。
         if ((!is_string($compareValue) && !is_int($compareValue))
@@ -37,7 +37,7 @@ class DateAfterColumn extends AbstractValidator
             return false;
         }
 
-        $itemData = $validateRequest->validateParam->parsedValue();
+        $itemData = $validateRequest->validateParam->validationValue();
 
         if (!is_string($itemData)) {
             return false;

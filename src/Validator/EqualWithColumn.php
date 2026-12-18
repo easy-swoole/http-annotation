@@ -23,8 +23,8 @@ class EqualWithColumn extends AbstractValidator
 
     protected function validate(ValidateRequest $validateRequest): bool
     {
-        $itemData = $validateRequest->validateParam->parsedValue();
-        $compare = $this->requireTargetParam($validateRequest, $this->compare)->parsedValue();
+        $itemData = $validateRequest->validateParam->validationValue();
+        $compare = $this->requireTargetParam($validateRequest, $this->compare)->validationValue();
 
         if($this->strict){
             return  $itemData === $compare;
