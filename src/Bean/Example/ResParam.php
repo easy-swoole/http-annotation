@@ -4,7 +4,7 @@ namespace EasySwoole\HttpAnnotation\Bean\Example;
 
 use EasySwoole\HttpAnnotation\Bean\Description\Text;
 use EasySwoole\HttpAnnotation\Exception\Annotation;
-use EasySwoole\HttpAnnotation\Runtime\DtoSchemaCache;
+use EasySwoole\HttpAnnotation\Runtime\DtoReflection;
 
 #[\Attribute(\Attribute::TARGET_PROPERTY)]
 class ResParam
@@ -28,7 +28,7 @@ class ResParam
             if ($paramType !== null && $paramType !== $expected) {
                 throw new Annotation("ResParam {$name}: paramType must be {$expected->value} for DTO {$dto}");
             }
-            DtoSchemaCache::assertValidDtoClass($dto, "ResParam {$name}");
+            DtoReflection::assertValidDtoClass($dto, "ResParam {$name}");
             $paramType = $expected;
         }
         $this->paramType = $paramType ?? ResParamType::string;

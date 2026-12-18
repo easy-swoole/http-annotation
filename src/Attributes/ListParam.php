@@ -4,7 +4,7 @@ namespace EasySwoole\HttpAnnotation\Attributes;
 
 use Attribute;
 use EasySwoole\HttpAnnotation\Bean\Description\Text;
-use EasySwoole\HttpAnnotation\Runtime\DtoSchemaCache;
+use EasySwoole\HttpAnnotation\Runtime\DtoReflection;
 use EasySwoole\HttpAnnotation\Enum\ParamFrom;
 use EasySwoole\HttpAnnotation\Enum\ParamType;
 use EasySwoole\HttpAnnotation\Exception\Annotation;
@@ -52,7 +52,7 @@ class ListParam extends Param
         }
 
         if ($this->itemClass !== null) {
-            DtoSchemaCache::assertValidDtoClass($this->itemClass, "ListParam {$this->name}");
+            DtoReflection::assertValidDtoClass($this->itemClass, "ListParam {$this->name}");
             $this->itemTemplate = new ObjectParam(name: '[]', class: $this->itemClass, asArray: $this->asArray);
         } elseif ($this->itemList !== null) {
             $this->itemTemplate = $this->itemList;

@@ -15,6 +15,7 @@ use EasySwoole\HttpAnnotation\Enum\ParamType;
 use EasySwoole\HttpAnnotation\Validator\Integer;
 use EasySwoole\HttpAnnotation\Validator\Min;
 use EasySwoole\HttpAnnotation\Validator\MsgMap\ChineseMap;
+use EasySwoole\HttpAnnotation\Validator\MsgMap\DefaultMap;
 use EasySwoole\HttpAnnotation\Validator\Optional;
 use EasySwoole\HttpAnnotation\Validator\Required;
 use PHPUnit\Framework\TestCase;
@@ -138,6 +139,11 @@ class NestedParamsTest extends TestCase
         self::assertNull($config['defaultValue']);
         self::assertArrayHasKey('name', $config['children']);
         self::assertArrayHasKey('config', $apis['arrayList']['requestParams']['body']['items']['children']);
+
+        $document->getConfig()->setValidateMsgMap(DefaultMap::class);
+        $next = $document->scan2ArrayMap()['RootDoc']['apiList'];
+        self::assertSame('id is required', $next['create']['requestParams']['id']['validateRules']['Required']['msg']);
+        self::assertSame('body[].id is required', $next['batch']['requestParams']['body']['items']['children']['id']['validateRules']['Required']['msg']);
     }
 }
 

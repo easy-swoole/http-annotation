@@ -12,6 +12,19 @@ use ReflectionReference;
 /** @internal 请求与响应 DTO 共用的属性声明信息。 */
 final class DtoReflection
 {
+    /** 校验类声明并返回当前反射对象，供请求字段扫描继续使用。 */
+    public static function assertValidDtoClass(string $class, string $context): ReflectionClass
+    {
+        if (trim($class) === '' || !class_exists($class)) {
+            throw new Annotation("{$context}: DTO class {$class} does not exist");
+        }
+        $ref = new ReflectionClass($class);
+        if ($ref->isAbstract() || $ref->isInterface() || $ref->isTrait() || $ref->isEnum()) {
+            throw new Annotation("{$context}: DTO class {$class} must be an instantiable class");
+        }
+        return $ref;
+    }
+
     /** self 和 parent 按声明属性的类解析，普通类名保留原始大小写。 */
     public static function resolveClassName(ReflectionProperty $property, ReflectionNamedType $type): string
     {

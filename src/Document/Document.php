@@ -6,25 +6,15 @@ use EasySwoole\HttpAnnotation\AnnotationController;
 use EasySwoole\HttpAnnotation\Runtime\AttributeCache;
 use EasySwoole\HttpAnnotation\Attributes\Api;
 use EasySwoole\HttpAnnotation\Attributes\ApiGroup;
-use EasySwoole\HttpAnnotation\Attributes\ListParam;
-use EasySwoole\HttpAnnotation\Attributes\ObjectParam;
-use EasySwoole\HttpAnnotation\Attributes\Param;
 use EasySwoole\HttpAnnotation\Bean\ClassAttribute;
 use EasySwoole\HttpAnnotation\Bean\Description\AbstractDescription;
 use EasySwoole\HttpAnnotation\Bean\Description\Markdown;
-use EasySwoole\HttpAnnotation\Runtime\DtoSchemaCache;
 use EasySwoole\HttpAnnotation\Exception\Annotation;
-use EasySwoole\HttpAnnotation\Validator\AbstractInterface\AbstractValidator;
-use EasySwoole\HttpAnnotation\Validator\Bean\ValidateRequest;
 use EasySwoole\ParserDown\ParserDown;
 use EasySwoole\Utility\File;
 use PhpToken;
 use ReflectionClass;
-use DOMDocument;
-use DOMXPath;
-use JsonException;
 use UnitEnum;
-use EasySwoole\HttpAnnotation\Enum\ParamFrom;
 
 class Document
 {
@@ -158,6 +148,7 @@ class Document
     {
         $map = $this->scanAllApiGroup();
         $documentMap = [];
+        $requests = new RequestSchema($this->config);
         $responses = new ResponseSchema();
 
         foreach ($map as $apiGroupName => $apiGroupInfo){
@@ -188,14 +179,14 @@ class Document
                 $currentGroup['descriptionHtml'] = $this->renderDescription($apiGroup->description);
             }
             $onRequestParams = $classAttribute->onRequest->onRequestParams;
-            $currentGroup['onRequestParams'] = $this->buildRequestParams($onRequestParams);
+            $currentGroup['onRequestParams'] = $requests->build($onRequestParams);
 
             /**
              * @var  $apiName
              * @var Api $api
              */
             foreach ($classAttribute->apis as $apiName => $api){
-                $currentGroup['apiList'][$apiName] = $this->buildApiInfo($api, $apiName, $responses);
+                $currentGroup['apiList'][$apiName] = $this->buildApiInfo($api, $apiName, $requests, $responses);
             }
 
             // 每次外层循环结束，清理临时引用避免污染
@@ -226,65 +217,6 @@ class Document
         ]);
     }
 
-    // 请求参数与响应参数使用不同的数据结构，分别构建以避免字段含义混淆。
-    private function buildRequestParams(array $params, ?array $sources = null, int $depth = 0, string $pathPrefix = '', array $visitedClasses = []): array
-    {
-        if ($depth > ValidateRequest::MAX_NESTING_DEPTH) {
-            throw new Annotation('ObjectParam/ListParam nesting must not exceed ' . ValidateRequest::MAX_NESTING_DEPTH . ' levels');
-        }
-        $result = [];
-        /** @var Param $param */
-        foreach ($params as $paramName => $param){
-            $displayName = $pathPrefix === '' ? $paramName : $pathPrefix . '.' . $paramName;
-            $result[$paramName] = [
-                'type'=>$param->type?->name,
-                'from'=>$sources ?? array_map(static fn(ParamFrom $source): string => $source->name, $param->from),
-                'description'=>$param->description ? $param->description->toString() : null,
-                'defaultValue'=>$param->value,
-                'ignoreAction'=>$param->ignoreAction,
-                'deprecated'=>$param->deprecated,
-            ];
-            $validateRules = [];
-            /** @var AbstractValidator $validateRule */
-            foreach ($param->validate as $validateRule){
-                $validateRules[$validateRule::ruleName()] = [
-                    'msg'=>$validateRule->errorMsg($displayName, $this->config->getValidateMsgMap()),
-                    'args'=>$validateRule->getRuleArgs()
-                ];
-            }
-            $result[$paramName]['validateRules'] = $validateRules;
-
-            if ($param instanceof ObjectParam) {
-                $result[$paramName]['type'] = 'object';
-                if ($param->class !== null && !isset($visitedClasses[$param->class])) {
-                    $nextVisited = $visitedClasses;
-                    $nextVisited[$param->class] = true;
-                    $result[$paramName]['children'] = $this->buildRequestParams(
-                        DtoSchemaCache::getInstance()->getFields($param->class),
-                        $result[$paramName]['from'],
-                        $depth + 1,
-                        $displayName,
-                        $nextVisited
-                    );
-                }
-            } elseif ($param instanceof ListParam) {
-                $result[$paramName]['type'] = 'array';
-                $itemTemplate = $param->getItemTemplate();
-                if ($itemTemplate !== null) {
-                    $itemName = $displayName . '[]';
-                    $result[$paramName]['items'] = $this->buildRequestParams(
-                        [$itemName => $itemTemplate],
-                        $result[$paramName]['from'],
-                        $depth + 1,
-                        '',
-                        $visitedClasses
-                    )[$itemName];
-                }
-            }
-        }
-        return $result;
-    }
-
     // 文档路径只参与输出，不回写 AttributeCache 中的 Api 定义。
     private function buildRequestPath(string $className, string $apiName): string
     {
@@ -305,7 +237,7 @@ class Document
         return $requestPath;
     }
 
-    private function buildApiInfo(Api $api, string $apiName, ResponseSchema $responses): array
+    private function buildApiInfo(Api $api, string $apiName, RequestSchema $requests, ResponseSchema $responses): array
     {
         $info = [
             'apiName'=>$apiName,
@@ -313,7 +245,7 @@ class Document
             'allowMethod'=>$api->allowMethod->name,
             'acceptContentType'=>$api->acceptContentType?->name,
             'requestPath'=>$this->buildRequestPath($api->relateClass, $apiName),
-            'isRootParam'=>$api->requestParam instanceof ObjectParam || $api->requestParam instanceof ListParam,
+            'isRootParam'=>!is_array($api->requestParam),
             'requestParams'=>[],
             'responseParams'=>[],
             'requestExamples'=>[],
@@ -324,118 +256,20 @@ class Document
             'description'=>$api->description ? $api->description->toString() : null,
             'descriptionHtml'=>$this->renderDescription($api->description),
         ];
-        if ($api->requestParam instanceof ObjectParam) {
-            $sources = array_map(static fn(ParamFrom $source): string => $source->name, $api->requestParam->from);
-            $info['requestParams'] = $this->buildRequestParams(
-                DtoSchemaCache::getInstance()->getFields($api->requestParam->class),
-                $sources,
-                0,
-                '',
-                [$api->requestParam->class => true]
-            );
-        } elseif ($api->requestParam instanceof ListParam) {
-            $info['requestParams'] = $this->buildRequestParams(['body' => $api->requestParam]);
-            if (isset($info['requestParams']['body'])) {
-                $info['requestParams']['body']['isRoot'] = true;
-            }
-        } else {
-            $info['requestParams'] = $this->buildRequestParams($api->requestParam);
-        }
+        $info['requestParams'] = $requests->build($api->requestParam);
         try {
             $info['responseParams'] = $responses->build($api->responseParam);
         } catch (Annotation $error) {
             throw new Annotation("{$api->relateClass}::{$apiName}: {$error->getMessage()}", previous: $error);
         }
         foreach ($api->requestExamples as $example) {
-            $info['requestExamples'][] = $this->formatExample($example->toString());
+            $info['requestExamples'][] = ExampleFormatter::format($example->toString());
         }
         foreach ($api->responseExamples as $example) {
-            if($example->isSuccessResponse()){
-                $info['responseExamples']['success'][] = $this->formatExample($example->toString());
-            }else{
-                $info['responseExamples']['fail'][] = $this->formatExample($example->toString());
-            }
+            $group = $example->isSuccessResponse() ? 'success' : 'fail';
+            $info['responseExamples'][$group][] = ExampleFormatter::format($example->toString());
         }
         return $info;
-    }
-
-    // 仅格式化展示，不修改 Example 对象的原始内容或实际发送的数据。
-    private function formatExample(string $content): string
-    {
-        try {
-            json_decode($content, flags: JSON_THROW_ON_ERROR);
-            return $this->formatJson($content);
-        } catch (JsonException) {
-            // 非 JSON 继续尝试 XML；普通文本和不完整示例原样展示。
-        }
-        if (!str_starts_with(ltrim($content), '<') || stripos($content, '<!DOCTYPE') !== false) {
-            return $content;
-        }
-        $document = new DOMDocument();
-        $document->preserveWhiteSpace = false;
-        if (!$document->loadXML($content, LIBXML_NONET | LIBXML_NOERROR | LIBXML_NOWARNING)) {
-            return $content;
-        }
-        // 混合文本或显式保留空白的 XML 不插入缩进，避免改变文本含义。
-        $xpath = new DOMXPath($document);
-        if ($xpath->query('//*[text()[normalize-space(.) != ""] and *] | //*[@xml:space="preserve"]')->length > 0) {
-            return $content;
-        }
-        $document->formatOutput = true;
-        return rtrim($document->saveXML() ?: $content);
-    }
-
-    // JSON 已经过语法检查；只调整字符串外的空白，保留大整数、数字精度和重复键。
-    private function formatJson(string $content): string
-    {
-        $result = '';
-        $depth = 0;
-        $inString = false;
-        $escaped = false;
-        $previous = '';
-        $length = strlen($content);
-        for ($index = 0; $index < $length; $index++) {
-            $char = $content[$index];
-            if ($inString) {
-                $result .= $char;
-                if ($escaped) {
-                    $escaped = false;
-                } elseif ($char === '\\') {
-                    $escaped = true;
-                } elseif ($char === '"') {
-                    $inString = false;
-                }
-                continue;
-            }
-            if (str_contains(" \t\r\n", $char)) {
-                continue;
-            }
-            if ($char === '"') {
-                $inString = true;
-                $result .= $char;
-            } elseif ($char === '{' || $char === '[') {
-                $depth++;
-                $result .= $char;
-                $next = $index + 1 + strspn($content, " \t\r\n", $index + 1);
-                if (!in_array($content[$next] ?? '', ['}', ']'], true)) {
-                    $result .= "\n" . str_repeat('    ', $depth);
-                }
-            } elseif ($char === '}' || $char === ']') {
-                $depth--;
-                if (!in_array($previous, ['{', '['], true)) {
-                    $result .= "\n" . str_repeat('    ', $depth);
-                }
-                $result .= $char;
-            } elseif ($char === ',') {
-                $result .= ",\n" . str_repeat('    ', $depth);
-            } elseif ($char === ':') {
-                $result .= ': ';
-            } else {
-                $result .= $char;
-            }
-            $previous = $char;
-        }
-        return $result;
     }
 
     private function normalizeJson(mixed $value): mixed

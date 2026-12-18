@@ -6,9 +6,13 @@ use EasySwoole\Http\Request;
 use EasySwoole\Http\Response;
 use EasySwoole\HttpAnnotation\AnnotationController;
 use EasySwoole\HttpAnnotation\Attributes\Api;
+use EasySwoole\HttpAnnotation\Attributes\ObjectParam;
 use EasySwoole\HttpAnnotation\Attributes\Param;
+use EasySwoole\HttpAnnotation\Enum\HttpMethod;
+use EasySwoole\HttpAnnotation\Enum\ParamFrom;
 use EasySwoole\HttpAnnotation\Enum\ParamType;
 use EasySwoole\HttpAnnotation\Exception\ParamValidateFail;
+use EasySwoole\HttpAnnotation\Tests\Support\CoroutineRunner;
 use EasySwoole\HttpAnnotation\Validator\AbstractInterface\ValidateFuncInterface;
 use EasySwoole\HttpAnnotation\Validator\Bean\ValidateRequest;
 use EasySwoole\HttpAnnotation\Validator\Func;
@@ -17,6 +21,31 @@ use PHPUnit\Framework\TestCase;
 
 class ParameterOverrideValidationTest extends TestCase
 {
+    public function testRootAndPublicParametersWithTheSameNameStayIndependent(): void
+    {
+        CoroutineRunner::run(function (): void {
+            OverrideCountingValidator::$calls = [];
+            $request = (new Request())->withMethod('POST')->withQueryParams(['id' => 'public', 'shared' => '3']);
+            $request->getBody()->write('{"id":"42"}');
+            $controller = new OverrideValidationController($request, new Response(), 'root');
+            $controller->__hook();
+            self::assertSame(['public-id', 'shared', 'root-id'], OverrideCountingValidator::$calls);
+            self::assertSame(['id' => 'public', 'shared' => 3], $controller->publicParams);
+            self::assertSame([42, 'public'], $controller->actionParams);
+        });
+    }
+
+    public function testActionWithoutApiStillValidatesAndReceivesPublicParamsInHook(): void
+    {
+        OverrideCountingValidator::$calls = [];
+        $request = (new Request())->withMethod('GET')->withQueryParams(['id' => '12', 'shared' => '3']);
+        $controller = new OverrideValidationController($request, new Response(), 'plain');
+        $controller->__hook();
+        self::assertSame(['public-id', 'shared'], OverrideCountingValidator::$calls);
+        self::assertSame(['id' => '12', 'shared' => 3], $controller->publicParams);
+        self::assertSame([], $controller->actionParams);
+    }
+
     public function testOverriddenAndUniqueParamsValidateOncePerRequest(): void
     {
         foreach ([OverrideValidationController::class, IgnoredOverrideValidationController::class] as $class) {
@@ -104,6 +133,17 @@ class OverrideValidationController extends AnnotationController
 
     #[Api]
     public function ignored(array $params): void { $this->actionParams = $params; }
+
+    #[Api(HttpMethod::POST, new ObjectParam('id', from: ParamFrom::JSON, class: OverrideRootDto::class))]
+    public function root(OverrideRootDto $body, string $id): void { $this->actionParams = [$body->id, $id]; }
+
+    public function plain(): void { $this->actionParams = func_get_args(); }
+}
+
+class OverrideRootDto
+{
+    #[Param(validate: [new Func(new OverrideCountingValidator('root-id'))])]
+    public int $id;
 }
 
 class IgnoredOverrideValidationController extends OverrideValidationController

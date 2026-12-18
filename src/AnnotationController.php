@@ -35,41 +35,25 @@ abstract class AnnotationController extends Controller
                 return;
             }
 
-            $apiTag = $attributeInfo->apiTag($this->getActionName());
+            $actionName = $this->getActionName();
+            $apiTag = $attributeInfo->apiTag($actionName);
             if ($apiTag) {
                 $this->checkRequestMethod($apiTag);
             }
 
-            $publicParams = $attributeInfo->onRequest->onRequestParams;
-            $isRootParam = $apiTag !== null
-                && ($apiTag->requestParam instanceof ObjectParam || $apiTag->requestParam instanceof ListParam);
+            $onRequest = $attributeInfo->onRequest;
+            $publicParams = $onRequest->onRequestParams;
+            $requestParam = $apiTag?->requestParam ?? [];
+            $actionParams = is_array($requestParam) ? $requestParam : [];
+            $finalParams = $this->parseParameters($onRequest->effectiveParams($actionName, $actionParams));
+            $this->validateParameters($publicParams, $actionParams, $finalParams);
 
-            if ($isRootParam) {
-                $finalPublicParams = $this->parseParameters($publicParams);
-                $this->validateParameters($publicParams, [], $finalPublicParams);
-                $rootParam = clone $apiTag->requestParam;
-                $rootRequest = new ValidateRequest(
-                    $rootParam,
-                    $this->request(),
-                    $finalPublicParams,
-                    static::class,
-                    $this->getActionName()
-                );
-                $rootRequest->validateMsgMapClass = $this->__getValidateRuleMapClass();
-                $rootParam->parseRootValue($this->request(), $rootRequest);
-                AbstractValidator::validateParam($rootRequest, $rootRequest->validateMsgMapClass);
-                $onRequestArg = $this->buildPublicArguments($publicParams, $finalPublicParams);
-                $actionArg = $this->buildRootActionArguments($rootParam, $finalPublicParams);
-            } else {
-                $actionParams = $apiTag ? $apiTag->requestParam : [];
-                // action 同名定义优先；公共定义只用于确定校验顺序和传递位置。
-                $finalParams = $this->parseParameters($actionParams + $publicParams);
-                $this->validateParameters($publicParams, $actionParams, $finalParams);
-                $onRequestArg = $this->buildPublicArguments($publicParams, $finalParams);
-                $actionArg = $apiTag ? $this->buildActionArguments($actionParams, $finalParams) : [];
-            }
+            // 根参数独立于命名参数，在公共参数通过校验后再解析。
+            $root = is_array($requestParam) ? null : $this->parseAndValidateRoot($requestParam, $finalParams);
+            $onRequestArg = $this->buildPublicArguments($publicParams, $finalParams);
+            $actionArg = $apiTag ? $this->buildActionArguments($actionParams, $finalParams, $root) : [];
 
-            $preCalls = $attributeInfo->methodPreCall[$this->getActionName()] ?? [];
+            $preCalls = $attributeInfo->methodPreCall[$actionName] ?? [];
             if (!$this->runPreCalls($preCalls, [$this->request(), $this->response()])) {
                 return;
             }
@@ -105,19 +89,30 @@ abstract class AnnotationController extends Controller
         }
     }
 
-    private function parseParameters(array $finalAllParams): array
+    private function parseParameters(array $definitions): array
     {
-        /** @var Param $param */
-        foreach ($finalAllParams as $paramName => $param) {
-            if (in_array($this->getActionName(), $param->ignoreAction, true)) {
-                unset($finalAllParams[$paramName]);
-                continue;
-            }
-            $param = clone $param;
-            $finalAllParams[$paramName] = $param;
-            $param->parsedValue($this->request());
+        $params = [];
+        foreach ($definitions as $name => $definition) {
+            $params[$name] = clone $definition;
+            $params[$name]->parsedValue($this->request());
         }
-        return $finalAllParams;
+        return $params;
+    }
+
+    private function createValidateRequest(Param $param, array $params): ValidateRequest
+    {
+        $context = new ValidateRequest($param, $this->request(), $params, static::class, $this->getActionName());
+        $context->validateMsgMapClass = $this->__getValidateRuleMapClass();
+        return $context;
+    }
+
+    private function parseAndValidateRoot(ObjectParam|ListParam $definition, array $publicParams): ObjectParam|ListParam
+    {
+        $root = clone $definition;
+        $context = $this->createValidateRequest($root, $publicParams);
+        $root->parseRootValue($context->request, $context);
+        AbstractValidator::validateParam($context, $context->validateMsgMapClass);
+        return $root;
     }
 
     // 所有值先解析完成，再按公共参数、action 独有参数的顺序各校验一次。
@@ -131,12 +126,8 @@ abstract class AnnotationController extends Controller
             if ($param->validate === [] && $param::class === Param::class) {
                 continue;
             }
-            $validateRequest = new ValidateRequest($param);
-            $validateRequest->allDefineParams = $finalParams;
-            $validateRequest->callClass = static::class;
-            $validateRequest->callMethod = $this->getActionName();
-            $validateRequest->request = $this->request();
-            AbstractValidator::validateParam($validateRequest, $this->__getValidateRuleMapClass());
+            $context = $this->createValidateRequest($param, $finalParams);
+            AbstractValidator::validateParam($context, $context->validateMsgMapClass);
         }
     }
 
@@ -151,14 +142,9 @@ abstract class AnnotationController extends Controller
         return $args;
     }
 
-    private function buildRootActionArguments(ObjectParam|ListParam $rootParam, array $finalPublicParams): array
+    /** @param list<ReflectionParameter> $parameters */
+    private function bindRootArguments(array $parameters, ObjectParam|ListParam $rootParam, array $finalPublicParams): array
     {
-        $methodRef = ReflectionCache::getInstance()->allowMethodReflection(static::class, $this->getActionName());
-        $parameters = $methodRef->getParameters();
-        if (empty($parameters)) {
-            return [];
-        }
-
         $args = [];
         $rootBound = false;
         foreach ($parameters as $parameter) {
@@ -189,22 +175,25 @@ abstract class AnnotationController extends Controller
         return $args;
     }
 
-    private function buildActionArguments(array $actionArgsInTag, array $finalAllParams): array
+    private function buildActionArguments(array $actionParams, array $finalParams, ObjectParam|ListParam|null $root): array
     {
         $methodRef = ReflectionCache::getInstance()->allowMethodReflection(static::class, $this->getActionName());
         $parameters = $methodRef->getParameters();
         if (empty($parameters)) {
             return [];
         }
+        if ($root !== null) {
+            return $this->bindRootArguments($parameters, $root, $finalParams);
+        }
 
         $type = $parameters[0]->getType();
         $paramKey = $parameters[0]->name;
         // 同名字段优先绑定；联合或交叉类型按名称绑定，不作为收集模式。
-        if (count($parameters) == 1 && $type instanceof ReflectionNamedType
-            && $type->getName() === 'array' && !array_key_exists($paramKey, $finalAllParams)) {
-            return [$paramKey => $this->collectActionArguments($actionArgsInTag, $finalAllParams)];
+        if (count($parameters) === 1 && $type instanceof ReflectionNamedType
+            && $type->getName() === 'array' && !array_key_exists($paramKey, $finalParams)) {
+            return [$paramKey => $this->collectActionArguments($actionParams, $finalParams)];
         }
-        return $this->bindNamedArguments($parameters, $finalAllParams);
+        return $this->bindNamedArguments($parameters, $finalParams);
     }
 
     // 收集模式仅包含 action 参数，并按配置省略没有实际传入的字段。

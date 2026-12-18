@@ -6,7 +6,6 @@ use EasySwoole\HttpAnnotation\Bean\Example\ResParam;
 use EasySwoole\HttpAnnotation\Bean\Example\ResParamType;
 use EasySwoole\HttpAnnotation\Exception\Annotation;
 use EasySwoole\HttpAnnotation\Runtime\DtoReflection;
-use EasySwoole\HttpAnnotation\Runtime\DtoSchemaCache;
 use EasySwoole\HttpAnnotation\Validator\Bean\ValidateRequest;
 use ReflectionClass;
 use ReflectionNamedType;
@@ -120,7 +119,7 @@ final class ResponseSchema
             if (strcasecmp($param->class, \DateTimeInterface::class) === 0 || enum_exists($param->class)) {
                 throw new Annotation("{$param->class} cannot be expanded as a response DTO, specify paramType explicitly");
             }
-            DtoSchemaCache::assertValidDtoClass($param->class, "ResParam {$param->name}");
+            DtoReflection::assertValidDtoClass($param->class, "ResParam {$param->name}");
             $param->paramType = ResParamType::object;
         }
         return $param;

@@ -27,15 +27,10 @@ class DtoSchemaCache
     /** @var array<string, array{fields: array<string, Param>, properties: array<string, array{name: string, nullable: bool, property: ReflectionProperty}>, reflection: ReflectionClass, canDirectNew: bool, constructSplBeanWithData: bool}> */
     private array $cache = [];
 
+    /** 保留原有调用入口，类声明检查统一由 DtoReflection 处理。 */
     public static function assertValidDtoClass(string $class, string $context): void
     {
-        if (trim($class) === '' || !class_exists($class)) {
-            throw new Annotation("{$context}: DTO class {$class} does not exist");
-        }
-        $ref = new ReflectionClass($class);
-        if ($ref->isAbstract() || $ref->isInterface() || $ref->isTrait() || $ref->isEnum()) {
-            throw new Annotation("{$context}: DTO class {$class} must be an instantiable class");
-        }
+        DtoReflection::assertValidDtoClass($class, $context);
     }
 
     /** @return array<string, Param> */
@@ -52,44 +47,39 @@ class DtoSchemaCache
     public function hydrate(string $class, array $data): object
     {
         $schema = $this->parse($class);
-        if ($schema['constructSplBeanWithData']) {
-            $propData = [];
-            foreach ($schema['properties'] as $fieldName => $meta) {
-                if (array_key_exists($fieldName, $data)) {
-                    $val = $data[$fieldName];
-                    if ($val === null && !$meta['nullable']) {
-                        continue;
-                    }
-                    $propData[$meta['name']] = $val;
-                } elseif (!$meta['nullable']) {
-                    // SplBean 在构造器内部执行 initialize()，必须提前确认省略的属性有 PHP 默认值。
-                    $this->checkOmittedField($class, $schema['fields'][$fieldName], $meta['property']);
-                }
-            }
-            return new $class($propData);
+        // 普通 DTO 先创建实例。SplBean 构造时会执行 initialize()，需先备齐属性数据。
+        $instance = null;
+        $propData = [];
+        if (!$schema['constructSplBeanWithData']) {
+            $instance = $schema['canDirectNew']
+                ? new $class()
+                : $schema['reflection']->newInstanceWithoutConstructor();
         }
-
-        $instance = $schema['canDirectNew']
-            ? new $class()
-            : $schema['reflection']->newInstanceWithoutConstructor();
 
         foreach ($schema['properties'] as $fieldName => $meta) {
-            if (array_key_exists($fieldName, $data)) {
-                $val = $data[$fieldName];
-                if ($val === null && !$meta['nullable']) {
-                    continue;
+            if (!array_key_exists($fieldName, $data)) {
+                if (!$meta['nullable']) {
+                    $this->checkOmittedField($class, $schema['fields'][$fieldName], $meta['property'], $instance);
+                } elseif ($instance !== null && !$meta['property']->isInitialized($instance)) {
+                    $instance->{$meta['name']} = null;
                 }
-                $instance->{$meta['name']} = $val;
-            } elseif (!$meta['nullable']) {
-                $this->checkOmittedField($class, $schema['fields'][$fieldName], $meta['property'], $instance);
-            } elseif (!$meta['property']->isInitialized($instance)) {
-                $instance->{$meta['name']} = null;
+                continue;
+            }
+
+            $value = $data[$fieldName];
+            if ($value === null && !$meta['nullable']) {
+                continue;
+            }
+            if ($instance === null) {
+                $propData[$meta['name']] = $value;
+            } else {
+                $instance->{$meta['name']} = $value;
             }
         }
-        return $instance;
+        return $instance ?? new $class($propData);
     }
 
-    private function checkOmittedField(string $class, Param $field, ReflectionProperty $property, ?object $instance = null): void
+    private function checkOmittedField(string $class, Param $field, ReflectionProperty $property, ?object $instance): void
     {
         if (!$field instanceof ObjectParam && !$field instanceof ListParam) {
             return;
@@ -108,9 +98,7 @@ class DtoSchemaCache
 
     private function buildSchema(string $class): array
     {
-        self::assertValidDtoClass($class, 'DtoSchemaCache');
-
-        $reflection = new ReflectionClass($class);
+        $reflection = DtoReflection::assertValidDtoClass($class, 'DtoSchemaCache');
         $constructor = $reflection->getConstructor();
         $canDirectNew = $constructor === null || $constructor->getNumberOfRequiredParameters() === 0;
         $fields = [];

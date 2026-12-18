@@ -210,18 +210,15 @@ class AttributeCache
     // 普通 action 的同名参数覆盖公共参数，根对象的内部字段独立于公共参数。
     private function resolveContentTypes(string $className, ClassAttribute $classInfo): void
     {
-        $publicParams = $classInfo->onRequest->onRequestParams;
-        if (!$publicParams) {
+        $onRequest = $classInfo->onRequest;
+        if (!$onRequest->onRequestParams) {
             return;
         }
         foreach ($classInfo->apis as $actionName => $api) {
-            $params = is_array($api->requestParam) ? $api->requestParam : [$api->requestParam];
-            foreach ($publicParams as $name => $param) {
-                if (in_array($actionName, $param->ignoreAction, true)
-                    || (is_array($api->requestParam) && isset($api->requestParam[$name]))) {
-                    continue;
-                }
-                $params[] = $param;
+            $requestParam = $api->requestParam;
+            $params = $onRequest->effectiveParams($actionName, is_array($requestParam) ? $requestParam : []);
+            if (!is_array($requestParam)) {
+                array_unshift($params, $requestParam);
             }
             try {
                 $api->acceptContentType = $api->resolveContentType($params);
