@@ -3,15 +3,16 @@
 | 项目 | 内容 |
 | --- | --- |
 | 目标版本 | 5.x |
-| 修订 | Revision 14（DTO 提交状态、容器校验与条件必填） |
+| 修订 | Revision 25（多字段混合更新、空值匹配与导出验收） |
 | 状态 | Draft，待讨论 |
 | 变更类型 | 不兼容变更（Breaking Change） |
-| 对照版本 | 4.x，`ddf8b94` |
+| 注解组件对照版本 | `easyswoole/http-annotation` 4.x，`ddf8b94` |
+| HTTP 对照版本 | `easyswoole/http` 4.0.1，`c622d59` |
 | 实施状态 | 尚未实施 |
 
 5.x 以方法签名作为请求参数的唯一声明入口。简单接口直接在形参上标注 `#[Param]`，需要嵌套结构、列表校验、复用或按提交字段导出时使用一个请求 DTO。无参数方法无需创建空 DTO。
 
-第 2～7 节定义请求契约。第 6.5 节列出必填、跳过与分支规则，第 6.6 节按业务场景列出其余内置规则及正反例。第 8 节给出完整示例，第 9 节列出可独立验证的业务场景。第 10 节划分后续工作，第 11 节汇总关键决策。代码示例均为 5.x 提案。
+第 2～7 节定义请求契约和验证规则，第 8、9 节给出业务场景及验收结果。第 10、11 节记录后续分工、核心决策和边界示例。第 12 节定义代码结构与调用关系，第 13 节提供可串联的路由、控制器、DTO、服务入口及请求示例。所有 5.x 代码均为拟议接口，尚未实施。
 
 ## 1. 动机与范围
 
@@ -21,7 +22,7 @@
 
 - **业务接口**由 `#[Api]` 标识。按序执行生效的 `#[OnRequest]`，再调用原生 `onRequest`。全部放行后才绑定 action 参数。各方法独立声明、独立绑定。
 - **方法签名**确定绑定模式、字段类型和交付顺序。
-- **字段定义**从 PHP 形参或属性读取名称、类型、默认值。注解补充来源、外部读取键、输入处理和验证规则。
+- **字段定义**从 PHP 形参或属性读取名称、类型、默认值。注解补充来源、外部读取键、预处理、空值策略和验证规则。
 - **交付保证**由字段类型和列表元素声明决定。跳过规则只影响本组业务校验，结构绑定、子字段校验与类型检查仍须完成。
 - **执行与文档**共用扫描结果。每个方法执行前才解析自己的字段，全部字段可交付后才调用该方法。
 - **业务更新**用 `hasProvided()` 判断单个属性是否有效提交，用 `AbstractDto::FILTER_PROVIDED` 导出本层已提交字段。两者均能区分未提交与显式清空。
@@ -29,6 +30,35 @@
 具体验证规则及输入示例见第 6.5、6.6 节。鉴权策略、数据库写入和响应内容由业务代码决定。
 
 **请求参数的声明范围**　形参和 DTO 均区分缺键与显式 `null`。5.x 不提供 `Api::requestParam`、整包数组收集或公共参数合并，首阶段暂缓顶层 JSON 列表。
+
+### 1.1 运行环境与职责
+
+以 PHP 8.2+、Swoole 6.2.0+、`easyswoole/http` 4.x 为运行基线。请求 DTO 由注解组件独立实现。HTTP 4.x 自身对 `easyswoole/spl` 的依赖不影响 DTO 契约。5.x 直接依赖 `easyswoole/component` 提供的 `Di` 和 `ContextManager`，实现 DI 与 Context 来源及属性注入时须在 Composer 中显式声明该依赖。HTTP 4.x 不再间接引入它。
+
+| 层级 | 职责 |
+| --- | --- |
+| HTTP 服务入口 | 创建请求、响应，调用 Dispatcher，负责最终响应提交 |
+| HTTP Dispatcher 与 Controller | 匹配路由、保存路由参数、创建控制器，通过 `__hook()` 处理异常与收尾 |
+| HTTP-Annotation | 扫描接口与字段，按 `#[Api]` 准入，执行方法检查、前置处理、参数绑定和 action 调用，生成文档 |
+| 业务代码 | 决定鉴权、共享状态、响应内容和异常映射 |
+
+### 1.2 责任边界与失败处理
+
+框架只执行显式声明的来源、默认值、输入处理、类型转换和规则。**声明错误在扫描时报告。参数绑定失败统一抛出 `ParamValidateFail`，来源自身抛出的异常原样传播。** 调用方负责 PHP 调用、回调签名、服务配置和资源状态。
+
+| 场景 | 输入或调用 | 组件行为 | 调用方责任 |
+| --- | --- | --- | --- |
+| 错误声明 | 必填形参缺少 `#[Param]`、互斥来源、未知同级引用 | 可由扫描识别的契约错误抛 `Annotation`，指出声明位置，失败的定义不进入缓存 | 修正声明。PHP 本身拒绝的语法、签名、属性实参由 PHP 报错 |
+| 外部参数 | `int $page = 1` 缺键、传 `"abc"`、传 `null` | 缺键补 1，后两者在没有额外输入处理时抛 `ParamValidateFail`。不转成 0、不采用默认值 | 选择是否声明 `treatAsMissing`、`treatAsNull` 和业务规则 |
+| 注入参数 | `DI` 或 `CONTEXT` 正常返回，但缺失后无法交付、类型不符或未通过显式校验 | 与其他来源一样抛出 `ParamValidateFail`，保留所属方法、来源、字段路径和原因 | 业务通过 `onException` 决定响应内容和状态码 |
+| 额外输入 | 请求多传 `isAdmin` 或客户端伪造同名 DI 字段 | 只绑定声明的来源和字段，未映射键不进入 DTO 或形参。原始请求保持可读 | 鉴权、字段写入白名单及原文签名范围 |
+| 解析失败 | JSON 损坏、单文件收到数组、上传中断 | 读取到该来源时按参数错误拒绝，不尝试其他格式，不跳过失败节点 | 决定面向客户端的错误内容和状态码 |
+| 字段预处理失败 | `preHandler` 参数类型不匹配、内部抛错或违反返回类型 | 在当前字段抛 `ParamValidateFail`，保留异常链。协程取消、超时及退出等控制流程按第 6.1 节原样传播 | 选择能处理预期输入的函数，保证不修改共享输入，按需记录原始异常 |
+| 依赖或业务失败 | Context 读取、服务工厂、`initialize()`、前置回调或自定义规则抛出异常 | 保留异常，按调用位置传播，不当作缺键或校验通过，不重试。`Func` 返回 `false` 才表示该规则校验失败 | 保证服务存在、类型正确、回调可调用并处理业务异常 |
+| 直接调用 | 业务绕过 Dispatcher，直接调用控制器方法或内部 DTO 工厂 | 按 PHP 调用，不触发参数绑定和校验。业务不能直接 `new SomeDto($data)` | 自行保证类型、初始化和授权。内部工厂只接收绑定器已经准备好的数据 |
+| 响应与资源 | 回调已写响应仍放行、流已关闭、文件已保存、跨协程共享对象 | 不探测业务意图，不回滚、重建、重复提交或自动关闭调用方资源 | 选择单一输出方，写入后按需中断，管理对象生命周期 |
+
+注解层不使用 `@` 抑制错误，不修改错误报告级别，不接管应用错误处理器。除已定义的参数解析、预处理、校验和声明错误外，不把 PHP、HTTP、容器或业务异常统一包装成客户端参数错误。在 `__hook` 内发生的错误遵循第 7.4 节。在命令行生成文档或手动预扫描时，错误直接抛给调用方。
 
 ## 2. 控制器与 action
 
@@ -78,7 +108,7 @@ class UserController extends AnnotationController
 
 ### 2.2 哪些方法可以成为接口
 
-建议仅将声明了 `#[Api]` 的公开、非静态业务方法注册为 action。`onRequest`、`onException`、`afterAction` 等生命周期方法保留原有职责。
+仅注册最终生效且标注 `#[Api]` 的公开、非静态业务方法。`#[Api]` 和 `#[OnRequest]` 共用保留方法检查。以 `__` 开头的方法，以及 HTTP `Controller`、`AnnotationController` 声明的方法（含生命周期钩子和辅助方法）均禁止标注这两种注解。保留名按 PHP 方法名忽略大小写，子类重写或改变可见性也不能解除限制。对最终生效方法上不合规的 `#[Api]`，扫描时抛出 `Annotation`。前置方法的逐层检查见第 7.2 节。
 
 ```php
 class CacheController extends AnnotationController
@@ -96,7 +126,9 @@ class CacheController extends AnnotationController
 
 上例只注册 `info`。外部请求 `clearCache` 与请求不存在的方法走同一条路径。分发入口先检查 action 是否已注册，再决定是否执行业务处理。
 
-未注册的方法直接进入 `actionNotFound`，即使缺少鉴权字段，也跳过两级 `PreCall`、请求绑定、`#[OnRequest]` 和原生 `onRequest`。不提供 `allowUnannotatedAction` 兼容开关。已注册接口按第 7.4 节分发。
+未注册的方法直接进入 `actionNotFound($action)`，默认设置 404。跳过两级 `PreCall`、属性注入、参数绑定及两级前置检查，仍由 HTTP 执行一次 `afterAction`。不提供 `allowUnannotatedAction` 开关。未命中控制器时没有控制器钩子，见第 7.4 节。
+
+**接口查找。** 扫描时复用 HTTP 的 `ReflectionCache::getClassReflection($class)`，按具体控制器建立一份以方法声明原名为键的接口表，供分发、绑定和文档共用。外部 action 名区分大小写，`null` 或未命中均按未注册处理。HTTP 默认 `ActionCache` 会排除带必填参数的方法，不能用它预筛选注解接口。只缓存已扫描的定义，不缓存请求路径或未命中的方法名。
 
 #### action 的继承与重写
 
@@ -109,7 +141,7 @@ class CacheController extends AnnotationController
 | 已声明 `#[Api]` | 重写但未声明 `#[Api]` | 不注册，访问时进入 `actionNotFound` |
 | 普通方法 | 重写并声明 `#[Api]` | 签名符合第 2.3 节时注册 |
 
-重写仍须满足 PHP 签名兼容性及 `final` 限制。即使直接继承 action，也要按最终控制器重新确定前置方法、应用该 action 的豁免并检查有效来源。运行时与文档使用同一份结果。第 7.2 节对 `#[OnRequest]` 有单独的重写约束，遗漏前置注解时扫描失败。
+重写仍须满足 PHP 签名兼容性及 `final` 限制。直接继承 action 时保留原 `ignoreOnRequest`。重写并重新声明 `#[Api]` 时使用子类的完整配置，省略豁免列表即为空。两种情况都按具体控制器的前置方法表应用豁免并检查有效来源。运行时与文档使用同一份结果。第 7.2 节对 `#[OnRequest]` 有单独的重写约束，遗漏前置注解时扫描失败。
 
 ### 2.3 双模式与方法签名
 
@@ -149,18 +181,22 @@ public function search(
 | `import(#[ListParam] array $rows)`、`create(#[Param] AddressDto $address)` | 对象与列表结构只在 DTO 内声明 |
 | `create(CreateUserRequest $dto, #[Param] int $id)` | 混合两种模式 |
 | `create(CreateUserRequest $dto, OtherRequest $other)` | 多个根 DTO |
-| `create(?CreateUserRequest $dto)`、`create(CreateUserRequest $dto = new CreateUserRequest())` | 根 DTO 可空或带默认值 |
+| `create(?CreateUserRequest $dto)`、`create(?CreateUserRequest $dto = null)` | 根 DTO 必须非可空且无默认值 |
 | `create(AbstractRequest $dto)`、`create(RequestInterface $dto)`、`create(PlainRequest $dto)` | 抽象类、接口或未继承 `AbstractDto` 的普通类 |
 
 不合法的声明在扫描阶段抛出 `Annotation`，指出控制器、方法、形参和原因。禁止在某种模式解析失败后尝试另一种模式。
 
 ### 2.4 共用一套绑定流程
 
-扫描时将 `ReflectionParameter` 和 `ReflectionProperty` 归入同一套字段定义，记录声明顺序、是否有默认值及默认值本身。只缓存可跨请求复用的定义。运行时按第 6 节处理字段。
+扫描时将每个 action 和每个生效的前置方法分别整理为一份 `MethodDefinition`。`ReflectionParameter` 与 `ReflectionProperty` 共用 `FieldDefinition`，记录 PHP 字段名、字段顺序（形参按签名，DTO 按第 4.5 节的反射结果）、是否有默认值及默认值本身。方法之间只共享静态配置。扫描与复用见第 12.2 节，运行时只按第 6 节处理当前方法的字段。
 
-**默认值隔离。** 形参和映射属性共用同一检查。只接受 `null`、标量及递归满足此条件的数组。数组中也不得包含对象、资源或 PHP 引用。浮点值须有限。非法声明在扫描时抛出 `Annotation` 并指出方法或 DTO 及字段。例如 `#[Param] array $options = [new stdClass()]` 必须拒绝，避免两个请求使用同一个可变对象。无需为每次请求深拷贝默认值。
+**形参顺序。** `#[Api]` 和 `#[OnRequest]` 都应将无默认值的形参放在前面，带默认值的放在后面。这里按 PHP 签名区分，与业务上的 `Required` 无关。以 `ReflectionParameter::isDefaultValueAvailable()` 为准，只有返回 `true` 时才读取 `getDefaultValue()`。例如 `search(#[Param] string $account, #[Param] int $page = 1)` 可以省略页码。若把 `$page = 1` 放在必需的 `$account` 之前，PHP 会将它视为必需参数，框架不解析源码恢复默认值。
 
-形参模式为每个位置提供一个值，包括补入的默认值或 `null`。例如上例只传 `q=book`，调用参数为 `[1, 20, 'book']`。DTO 模式按 PHP 属性名组装数据并构造单个对象。没有参数时直接使用 `[]`。三个结果均可按位置展开调用，不按字段名猜测参数位置，也不向 action 追加前置参数。
+**默认值隔离。** 形参和映射属性只接受 `null`、标量及递归满足此条件的数组，浮点值须有限。扫描发现非法默认值时抛出 `Annotation`，指出方法或 DTO 及字段。例如 `#[Param] array $options = [new stdClass()]` 含可变对象，禁止缓存。合法默认值无需逐次深拷贝。
+
+形参模式为每个位置提供一个值，包括补入的默认值或 `null`。例如第 2.3 节的 `search` 只传 `q=book`，调用参数为 `[1, 20, 'book']`。DTO 模式按 PHP 属性名组装数据并构造单个对象。没有参数时直接使用 `[]`。三个结果均可按位置展开调用，不按字段名猜测参数位置，也不向 action 追加前置参数。
+
+形参模式在校验时仍区分缺键和显式 `null`。例如 `?string $name = null` 未加规则时，两种输入都向业务方法交付 `null`，方法拿不到提交集合。需要据此决定是否更新数据库时使用 DTO。
 
 ## 3. 请求来源
 
@@ -168,15 +204,21 @@ public function search(
 
 `Api::paramFrom` 指定当前 action 的默认参数来源，声明为 `ParamFrom|array|null $paramFrom = null`。`null` 表示未指定，可传单个来源或按优先顺序排列的非空来源数组。`Param::from` 和 `ListParam::from` 可为单个字段完整覆盖默认来源。`Api::allowMethod` 独立限制 HTTP 方法，默认仍为 `HttpMethod::GET`。例如允许 POST 请求读取查询参数，不会同时开放 GET 请求。
 
-扫描时将单个来源视为单元素列表。`paramFrom` 与字段 `from` 均拒绝空数组及非 `ParamFrom` 元素。超出下表范围或混用独占来源时，抛出 `Annotation` 并指出接口、字段及冲突来源。
+`allowMethod` 与 `Request::getMethod()` 精确匹配。HTTP 路由可以把 HEAD 匹配到 GET 路由，但请求方法仍是 HEAD，`#[Api]` 默认的 GET 不接受它。需要处理 HEAD 时显式注册 HEAD 路由和 `allowMethod: HttpMethod::HEAD` 的 action。两者默认读取查询串的规则相同。路由层与注解层拒绝请求的区别见第 7.4 节。
 
-| 来源 | 接口默认来源 | 字段来源 |
-| --- | --- | --- |
-| `GET`、`POST`、`JSON`、`XML`、`COOKIE` | 允许 | 可组合，须符合第 3.2 节的请求体限制 |
-| `HEADER` | 禁止 | 可与上行来源组合 |
-| `FILE`、`RAW_POST`、`DI`、`CONTEXT` | 禁止 | 每个字段只能单独使用其中一种 |
+扫描时将单个来源视为单元素列表。`paramFrom` 与字段 `from` 均拒绝空数组及非 `ParamFrom` 元素。先按第 3.2 节确定每个字段的有效来源，再逐项检查下表。任一候选来源不合法或混用独占来源时抛出 `Annotation`，指出接口、字段及冲突来源。
+
+| 来源 | 接口默认来源 | `Param` | `ListParam` |
+| --- | --- | --- | --- |
+| `GET`、`POST`、`JSON`、`XML` | 允许 | 可组合 | 可组合 |
+| `COOKIE` | 允许 | 可组合 | 禁止 |
+| `HEADER` | 禁止 | 可组合 | 禁止 |
+| `ROUTE`、`RAW_POST`、`DI`、`CONTEXT` | 禁止 | 独占 | 禁止 |
+| `FILE` | 禁止 | 独占，仅根 DTO 的单文件属性 | 禁止 |
 
 独占限制仅针对同一字段。上传接口可以分别声明表单字段和文件字段。禁止同一字段在请求数据与注入值之间回退，例如 `from: [ParamFrom::GET, ParamFrom::CONTEXT]`。
+
+例如接口默认来源为 `[GET, COOKIE]` 时，根 DTO 的 `#[ListParam] public array $ids;` 因继承 `COOKIE` 在扫描时失败。改用 `#[ListParam(from: ParamFrom::GET)]` 即可。嵌套字段只从当前对象取值，见第 3.3 节。
 
 ```php
 #[Api(allowMethod: HttpMethod::POST, paramFrom: ParamFrom::JSON)]
@@ -229,15 +271,25 @@ class MerchantController extends FormController
 | 所有字段均显式指定来源 | 可以省略 `paramFrom` |
 | action 无参数 | 无需指定来源 |
 
-按上表为每个字段确定最终来源。每个字段独立按声明顺序查找可组合来源，**首个存在该键的来源即命中**。仅当键不存在时才尝试下一来源。显式 `null` 也算命中。选定来源后再按第 6.1 节处理输入，即使命中 `treatAsMissing`、`treatAsNull` 或转换失败，也不回退。
+按上表为每个字段确定最终来源。每个字段独立按声明顺序查找可组合来源，**首个存在该键的来源即命中**。仅当键不存在时才尝试下一来源。显式 `null` 也算命中。选定来源后才执行第 6.1 节的字段预处理。即使预处理失败、命中 `treatAsMissing`、`treatAsNull` 或转换失败，也不回退。
 
 例如 POST 表单中 `password=`，查询参数中 `password=abc`。若字段配置 `treatAsMissing: ['']`，空串按缺失处理，不读取查询参数中的 `abc`。数组来源用 `array_key_exists()` 区分缺键和显式 `null`。
 
-独占来源分别按以下方式判断是否有输入，命中后仍执行第 6.1 节的原始输入处理。
+**原始值**指选中来源经 HTTP 或对应正文解析器解码后实际取得的字段值。框架无法还原客户端序列化前的类型或意图。表单的 `proxyId=` 是空字符串，JSON 的 `{"proxyId":null}` 是显式 `null`。字符串 `"null"` 不自动转换为空值。未配置 `preHandler` 时直接用原始值匹配空值策略，配置后按第 6.1 节使用处理结果。第 9.2 节给出解除代理关联的例子。
 
-- `DI` 和 `CONTEXT` 返回 `null` 视为缺失，`false`、`0` 和 `''` 均算命中。此处不使用 `empty()`。
-- `FILE` 按上传字段取文件，未提供文件时视为缺失。
-- `RAW_POST` 读取完整原始字节，空请求体按命中空字符串处理，不按键查找。
+#### 各来源的读取方式
+
+| 来源 | 读取方式与命中条件 |
+| --- | --- |
+| `GET`、`POST`、`COOKIE` | 分别从 `getQueryParams()`、`getParsedBody()`、`getCookieParams()` 按键查找。不要用 `getRequestParam()` 合并来源，它固定优先读取表单 |
+| `HEADER` | 调用 `getHeader($key)`，名称忽略大小写。空列表表示缺失，否则取第一个值，首值为空串也命中。不调用 `getHeaderLine()` 拼接多值 |
+| `ROUTE` | 只从 `getRouteParams()` 按键查找，保留路由捕获值，按普通字段转换与校验。缺键不查查询串、表单或 Context |
+| `JSON`、`XML` | 首次实际读取时解析正文，从对应结构按键读取。JSON 保留第 5.3 节要求的容器形态 |
+| `FILE` | 通过 `getUploadedFile($key)` 取得上传值，区分未上传与上传失败，见第 3.3 节 |
+| `RAW_POST` | 用 `(string) $request->getBody()` 读取 HTTP 提供的完整正文，不按键查找。空正文命中 `''`，读取异常向上传播 |
+| `DI`、`CONTEXT` | 绑定当前方法时分别读取 `Di`、`ContextManager`。仅 `null` 表示缺失，`false`、`0` 和 `''` 均命中 |
+
+`DI`、`CONTEXT` 返回 `null` 时仍按第 6 节处理缺键、默认值和校验。若读取过程本身抛出异常，立即停止绑定，不补默认值，也不改写异常。这里约定的是方法参数和 DTO 字段，控制器属性注入的时机见第 7.5 节。
 
 #### 同一请求的请求体来源
 
@@ -249,11 +301,51 @@ class MerchantController extends FormController
 | JSON | `JSON` | 不与表单或 XML 共用 |
 | XML | `XML` | 不与表单或 JSON 共用 |
 
-查询串、请求头和 Cookie 不占用请求体解析方式。例如 POST 接口允许按 `[GET, JSON]` 取值。即使某次请求已从查询串命中，扫描时仍要计入候选的 JSON 来源。
+查询串、路由参数、请求头和 Cookie 不占用请求体解析方式。例如 POST 接口允许按 `[GET, JSON]` 取值。即使某次请求已从查询串命中，扫描时仍要计入候选的 JSON 来源。
 
-`RAW_POST` 独占当前字段，读取原始字节，不触发结构化解析。底层能提供完整原文时，可在其他字段同时使用上述一种解析方式。不得用解析后的数据重新拼装原文。多段表单和上传文件的原文可用性留给 RFC-0002 核实。
+`RAW_POST` 独占当前字段，不触发结构化解析。它可与其他字段的 JSON、XML 或普通 POST 表单共用一份正文，仍受上表限制。**同一接口的有效来源同时含 `RAW_POST` 和 `FILE` 时扫描失败**，包括前置方法和 action 分别声明两者的情况。
+
+Swoole 可能将 multipart 附件提前落盘并改写正文。即使接口只声明 `POST` 与 `RAW_POST`，收到 multipart 时也只能取得 HTTP 提供的正文，不能保证与客户端发送的字节一致。框架不读取临时文件或重组字段还原报文。依赖逐字节验签的接口应限定可保证原文的请求格式。
+
+#### 解析结果的作用域
+
+HTTP 的默认正文流按需创建。`RAW_POST` 使用流的完整字符串，`getContents()` 只读取当前位置之后的内容。注解组件不再单独缓存原始正文。业务若显式绑定自定义流，须保证能按约定读取完整内容。
+
+在一次 `__executeAction()` 内，所有生效前置方法和 action 共用局部解析状态。注解绑定只在首次实际读取 JSON 或 XML 时解码，同一来源后续复用解析结果，不共享各方法的转换值、DTO 或校验结果。不要用 HTTP 的 `Controller::json()` 绑定字段，它会把非法 JSON、空对象和空列表都返回为 `[]`。解析状态随本次调用结束释放，不写入静态缓存、单例或协程 Context。解码次数只统计注解绑定内部。业务自行解析原文或调用 `$this->json()` 会独立解码，见第 7.1 节。
 
 ### 3.3 混合来源
+
+#### 路由参数与查询参数
+
+HTTP 路由负责选择控制器和写入捕获值。注解只读取捕获结果。下面的路由和控制器处于同一个 Dispatcher 命名空间。
+
+```php
+use EasySwoole\Http\AbstractInterface\RouterInterface;
+use EasySwoole\Http\DispatcherConfig;
+use FastRoute\RouteCollector;
+
+class Router implements RouterInterface
+{
+    public static function initialize(RouteCollector $routes, DispatcherConfig $config): void
+    {
+        $routes->get('/users/{id:\d+}', '/user/detail');
+    }
+}
+
+class User extends AnnotationController
+{
+    #[Api]
+    public function detail(
+        #[Param(from: ParamFrom::ROUTE, key: 'id', validate: [new Min(1)])]
+        int $userId,
+        #[Param(key: 'id')] ?int $queryId = null,
+    ): void {
+        $this->writeJson(200, ['userId' => $userId, 'queryId' => $queryId]);
+    }
+}
+```
+
+`GET /users/100?id=200` 交付整数 `100` 和 `200`。两个字段的外部键都为 `id`，来源不同，可同时声明。若允许直接按控制器路径访问，`GET /user/detail?id=200` 缺少必填的 `ROUTE.id`，绑定失败。DTO 顶层属性和前置方法同样可显式使用 `ROUTE`，遵循第 6 节的提交状态、原始输入处理和同级引用规则。
 
 #### JSON、查询参数与请求头
 
@@ -276,7 +368,7 @@ class CreateOrderRequest extends AbstractDto
 
 在 `paramFrom: ParamFrom::JSON` 的接口上，`token` 读取请求头 `authorization`，`channel` 读取 URL 查询参数，`productId` 和 `quantity` 读取 JSON 请求体。
 
-DTO 模式下，action 的默认来源只传给根 DTO 的顶层字段。嵌套 DTO 和列表元素 DTO 只从所属对象中取值。若其字段显式声明 `from`，扫描该嵌套用法时抛出 `Annotation` 并指出字段路径。同一个类用作顶层请求 DTO 时仍可显式指定来源。
+DTO 模式下，action 的默认来源只传给根 DTO 的顶层字段。根 DTO 从父类或 Trait 取得的属性仍在顶层。嵌套 DTO 和列表元素 DTO 只从所属对象中取值。若其字段显式声明 `from`，扫描该嵌套用法时抛出 `Annotation` 并指出字段路径。同一个类用作顶层请求 DTO 时仍可显式指定来源。扫描每个入口时均须检查 DTO 的当前用途，即使命中了类声明缓存。复用示例见第 4.5 节，检查职责见第 12.2 节。
 
 #### 表单与文件上传
 
@@ -300,6 +392,20 @@ class UploadRequest extends AbstractDto
 ```
 
 客户端使用 `multipart/form-data` 提交。`title` 读取表单字段，`file` 直接接收上传文件对象，跳过字符串转换和嵌套 DTO 展开。
+
+首阶段 `FILE` 仅允许根 DTO 上的 `#[Param]` 属性，类型为 `UploadFile` 或 `?UploadFile`。同一请求可声明多个不同键的单文件字段。`#[Param(from: ParamFrom::FILE)] public array $photos;` 和 `#[ListParam(from: ParamFrom::FILE)]` 均在扫描时抛出 `Annotation`。
+
+| HTTP 提供的上传值 | 绑定单文件字段的行为 |
+| --- | --- |
+| 没有该文件或 `UPLOAD_ERR_NO_FILE` | 按缺键处理，允许使用可空类型或默认值 |
+| `UPLOAD_ERR_OK`，大小为 0 | 文件已提供。是否接受零字节由业务规则决定 |
+| `UPLOAD_ERR_PARTIAL`、`UPLOAD_ERR_INI_SIZE` 等失败状态 | 在选择来源时抛出 `ParamValidateFail`，即使字段声明 `Optional()` 或未声明 `IsFile()` 也不能放行 |
+| 单文件字段收到数组，包括 `[]`、只有一项或下标不连续的数组 | 读取时抛出 `ParamValidateFail`，不取首项、不重排下标，不按缺键处理 |
+| 已成功上传但大小或扩展名不符 | 由显式声明的 `IsFile` 报错 |
+
+只读取表单和文件字段时不访问正文流。绑定和校验不得调用 `moveTo()`。同一个上传对象由业务决定何时保存，HTTP 4.x 只允许成功保存一次。
+
+需要处理 `photos[]` 或嵌套上传时，业务直接调用 `$this->request()->getUploadedFile('photos')`，自行检查各项状态和下标。HTTP 会移除未选择的文件并保留其余键，首项未选择、第二项成功时可能得到 `[1 => UploadFile]`。
 
 #### Webhook 原始报文与签名
 
@@ -370,9 +476,11 @@ class PaymentNotifyRequest extends AbstractDto
 | DTO 赋值与属性访问 | PHP 属性名 |
 | `toArray()` 的输出键、`only` 和 `except` | PHP 属性名 |
 
-显式指定 `key` 后只按该键读取。缺键时按第 6 节处理，不再尝试 PHP 字段名。多来源字段在各来源使用同一个读取键。框架不自动转换驼峰、下划线或连字符。`key` 表示当前层的一个键，`user.name` 按字面读取。嵌套层级由 DTO 结构表达。
+`key` 指所选来源完成解析后，当前层实际存在的键。显式指定后只查该键，缺键时按第 6 节处理。多来源共用同一个读取键。框架不转换键名、不还原解析前的拼写，也不把点号解释成路径。
 
-`HEADER`、`FILE`、`DI` 和 `CONTEXT` 也可指定读取键，例如 `#[Param(from: ParamFrom::DI, key: 'user.service')]`。`RAW_POST` 始终读取完整请求体，不按键提取内容。
+例如 JSON `{"user.name":"A"}` 用 `key: 'user.name'` 按字面读取。查询串或表单 `user.name=A` 若经 HTTP 层解析为 `['user_name' => 'A']`，则读取 `user_name`。表单 `user[name]=A` 解析为嵌套数组时，用 `user` 对象下的 `name` 属性接收，见第 9.1 节。
+
+`HEADER`、`ROUTE`、`FILE`、`DI` 和 `CONTEXT` 也可指定读取键，例如 `#[Param(from: ParamFrom::DI, key: 'user.service')]`。`RAW_POST` 始终读取 HTTP 提供的完整正文，不按键提取内容。
 
 #### 同层重复映射
 
@@ -386,7 +494,7 @@ class PaymentNotifyRequest extends AbstractDto
 | `billing.id` 与 `shipping.id` | 允许，属于不同 DTO 层级实例 |
 | 前置方法和 action 分别读取 JSON 的 `id` | 允许，方法独立绑定，不跨方法查重 |
 
-**错误定位。** 保留按外部键构成的字段路径。同一路径在多个来源或方法中出现时，错误信息还应能区分来源和所属方法。例如查询串和请求头的 `id` 分别显示为 `GET.id`、`HEADER.id`，前置方法和 action 同读 `JSON.id` 时标明失败的方法。多来源均缺键时按声明顺序列出候选来源。来源和方法只用于定位，不改变实际读取键或同级引用名。
+**错误定位。** 保留按外部键构成的字段路径。同一路径在多个来源或方法中出现时，错误信息还应能区分来源和所属方法。例如查询串和请求头的 `id` 分别显示为 `GET.id`、`HEADER.id`，前置方法和 action 同读 `JSON.id` 时标明失败的方法。多来源均缺键时，默认消息按声明顺序列出候选来源。自定义消息原样使用，业务按第 6.2 节查询所属方法和来源。来源和方法只用于定位，不改变实际读取键或同级引用名。
 
 #### 外部键与同级引用示例
 
@@ -396,7 +504,14 @@ class ImportOrderRequest extends AbstractDto
     #[Param(key: 'order_type')]
     public int $orderType;
 
-    #[Param(key: 'return-reason', validate: [new RequiredIf('orderType', 2)])]
+    #[Param(key: 'return-reason', validate: [
+        new WhenFieldIn(
+            field: 'orderType',
+            values: [2],
+            then: [new Required(), new NotEmpty()],
+            strict: true,
+        ),
+    ])]
     public ?string $reason = null;
 
     #[ListParam(key: 'line-items', itemClass: ImportLineDto::class)]
@@ -410,18 +525,19 @@ class ImportLineDto extends AbstractDto
 }
 ```
 
-假设接口从 JSON 取值，收到 `{"order_type":2,"return-reason":"退货","line-items":[{"product-id":7}]}`。`RequiredIf` 引用同一 DTO 内的 `orderType`。业务代码读取 `$request->items[0]->productId` 得到 `7`，`$request->toArray(only: ['orderType'])` 得到 `['orderType' => 2]`。
+假设接口从 JSON 取值，收到 `{"order_type":2,"return-reason":"退货","line-items":[{"product-id":7}]}`。`WhenFieldIn` 引用同一 DTO 内的 `orderType`。业务代码读取 `$request->items[0]->productId` 得到 `7`，`$request->toArray(only: ['orderType'])` 得到 `['orderType' => 2]`。
 
-若缺少退货原因，参数错误指向 `return-reason`。若第一项缺少商品编号，错误路径为 `line-items[0].product-id`。文档中的条件说明也使用客户提交的 `order_type`。跨字段规则只能引用同级 PHP 属性名，写成 `RequiredIf('order_type', 2)` 属于声明错误。引用范围见第 6.5 节。
+退货时未提交原因或提交 `null`，失败规则为 `Required`，提交空串时为 `NotEmpty`。两者都定位到 `return-reason`。其他订单类型不执行这两条规则。若第一项缺少商品编号，错误路径为 `line-items[0].product-id`。文档中的条件说明使用客户提交的 `order_type`。跨字段规则只能引用同级 PHP 属性名，写成 `field: 'order_type'` 属于声明错误。引用范围见第 6.5 节。
 
 ## 4. 请求 DTO 与数组导出
 
-**顶层请求 DTO、嵌套请求 DTO 和 `ListParam::itemClass` 指定的 DTO 均须直接或间接继承 `EasySwoole\HttpAnnotation\Bean\AbstractDto`。** `AbstractDto` 继续继承 `EasySwoole\Spl\SplBean`。仅继承 `SplBean` 不满足请求 DTO 契约。扫描时拒绝不合规的声明并指出接口或字段路径。
+**顶层请求 DTO、嵌套请求 DTO 和 `ListParam::itemClass` 指定的 DTO 均须直接或间接继承 `EasySwoole\HttpAnnotation\Bean\AbstractDto`。** 该基类独立实现 `JsonSerializable`，不继承 `SplBean`。扫描时拒绝不合规的声明并指出接口或字段路径。
 
 该约束适用于框架需要构造的请求 DTO。`FILE`、`DI`、`CONTEXT` 直接提供的文件、服务等对象沿用各自类型。响应文档类的约束保持不变，见第 8 节。
 
-- 每个需要构造的请求 DTO 都必须是具体、可实例化的类，至少声明一个有效请求字段。通过父类或 Trait 引入的字段也计入。
-- 参与映射的属性必须公开、非静态、具有受支持的 PHP 类型，且允许 `SplBean` 正常写入。扫描时拒绝 `readonly`、PHP 8.4 的 `public private(set)` 等无法写入的声明，不强制绕过访问限制。
+- 每个需要构造的请求 DTO 都必须是 `AbstractDto` 的非抽象子类。按第 4.5 节取得最终生效的属性后，至少有一个映射字段。只继承父类字段或只使用 Trait 提供的字段也可以。
+- 映射属性必须公开、非静态、具有受支持的 PHP 类型且可公开写入。扫描时拒绝 `readonly`、PHP 8.4 起的 `private(set)`、`protected(set)` 及任何带属性钩子（Property Hooks）的映射属性，避免读写时改变已校验的值。
+- 只按 `#[Param]` 和 `#[ListParam]` 识别请求字段。绑定器负责类型转换及对象构造，无需解析 SPL 的转换注解。未映射的辅助属性由业务维护。
 - 支持可空字段，如 `?string`、`?AddressDto`、`?array`。不为 `array|int` 等联合类型或交叉类型推断转换策略。
 - 字段以 PHP 属性名标识，外部读取键遵循第 3.4 节。
 - 映射属性的默认值遵循第 2.4 节，仅在字段有效缺失时使用。
@@ -436,15 +552,20 @@ class ImportLineDto extends AbstractDto
 
 该检查仅沿框架构造的请求 DTO 展开，不遍历注入的服务对象，也不改变响应文档的处理方式。
 
-### 4.1 构造器
+### 4.1 构造与初始化
 
-**请求 DTO 禁止重写 `__construct()`，统一沿用 `SplBean::__construct(?array $data = null)`。** 顶层、嵌套及列表元素 DTO 适用同一规则。即使自定义构造器没有必填参数、签名与父类相同或调用了 `parent::__construct()`，也不允许。
+`AbstractDto` 使用 `final private` 构造器。PHP 会拒绝直接 `new PageRequest()` 和子类重写构造器。扫描时检查子类关系和 `isAbstract()` 即可判断类是否符合构造要求。私有构造器会使合法 DTO 的 `ReflectionClass::isInstantiable()` 返回 `false`，不能据此拒绝该类。
 
-扫描请求 DTO 时，通过反射检查实际生效的构造器是否由 `SplBean` 声明。若构造器来自 DTO 自身、业务父类或 Trait，抛出 `Annotation` 并指出请求 DTO 和构造器声明类。此限制仅在请求 DTO 扫描时生效。
+**先绑定，再创建实例。** `ArgumentBinder` 完成当前层校验和嵌套绑定后，按 PHP 属性名生成两份数据。
 
-框架完成字段转换、校验和嵌套构造后，只将已映射字段按 PHP 属性名组装为 `$data`，统一执行 `new $class($data)`。`SplBean` 填充属性后调用一次 `initialize()`。该方法用于读取已绑定字段并计算派生数据。业务代码不得在其中修改或 `unset` 映射字段。框架不保留属性快照，也不在回调后重复校验。
+- `$data` 包含本层全部映射字段的交付值，含默认值、`null` 和已创建的子 DTO。
+- `$provided` 只记录本层有效提交的键，形如 `['id' => true, 'remark' => true]`。缺键与 `treatAsMissing` 命中的字段不登记。
 
-当前 DTO 的提交集合在 `initialize()` 返回、构造完成后才由框架写入。`initialize()` 内可以读取已绑定的属性值，不能依赖当前实例的 `hasProvided()` 或 `toArray(AbstractDto::FILTER_PROVIDED)` 判断提交状态。需要区分缺键与显式清空时，在接收 DTO 的业务方法中判断。
+根 DTO、嵌套 DTO 和列表元素统一通过 `$class::fromBoundData($data, $provided)` 创建。工厂先将提交集合存入实例的私有只读属性，再按缓存的映射定义赋值，最后调用一次 `initialize()`。`@internal` 表示调用约定，公开工厂不接收原始请求，也不重复转换、补值或校验。实现见第 12.4 节。
+
+组件单测可用完整的已绑定数据和对应的提交集合直接验证构造、初始化与导出。此入口信任两者一致，无法验证来源、缺失或规则行为。验证这些行为时从绑定器或 HTTP 分发进入。CLI、队列也要调用的业务可以接收 `$orderId` 和筛选后的 `$changes`，见第 4.3 节。首阶段不提供公开的 `fromArray()` 或另一套 DTO 工厂。
+
+`initialize()` 可以读取全部已绑定属性和本层 `hasProvided()`，用于计算派生数据。业务不得修改或 `unset` 映射属性。框架不保留快照，回调异常按第 1.2 节原样传播。
 
 ```php
 class PageRequest extends AbstractDto
@@ -453,24 +574,23 @@ class PageRequest extends AbstractDto
     public int $page = 1;
 
     public int $offset;
+    public bool $pageProvided;
 
     protected function initialize(): void
     {
         $this->offset = ($this->page - 1) * 10;
-    }
-}
-
-// 扫描时拒绝，即使构造器可以无参调用。
-class InvalidPageRequest extends AbstractDto
-{
-    public function __construct(#[Param] public int $page = 1)
-    {
-        parent::__construct();
+        $this->pageProvided = $this->hasProvided('page');
     }
 }
 ```
 
-传入 `page=3` 时，`PageRequest::$offset` 为 `20`。`offset` 没有标注 `#[Param]`，客户端无法直接赋值。统一构造顺序可避免 `initialize()` 提前读取默认页码 `1` 而得到错误的偏移量 `0`。
+| 查询参数 | `page` | `offset` | `pageProvided` | `toArray()` | `toArray(AbstractDto::FILTER_PROVIDED)` |
+| --- | --- | --- | --- | --- | --- |
+| 缺键 | 1 | 0 | false | `['page' => 1]` | `[]` |
+| `page=1` | 1 | 0 | true | `['page' => 1]` | `['page' => 1]` |
+| `page=3&offset=999` | 3 | 20 | true | `['page' => 3]` | `['page' => 3]` |
+
+`offset` 和 `pageProvided` 均未映射，客户端无法覆盖它们，两者也不进入 JSON。
 
 ### 4.2 提交状态与数组导出
 
@@ -478,7 +598,7 @@ class InvalidPageRequest extends AbstractDto
 
 - 使用本层 PHP 属性名。`#[Param(key: 'display_name')] public ?string $displayName;` 对应 `$dto->hasProvided('displayName')`。不解析点路径，未映射或不存在的属性返回 `false`。
 - 所有来源均参与，包括 `DI` 和 `CONTEXT`。显式清空保留提交记录。缺键、命中 `treatAsMissing`、仅靠默认值或自动创建补出的属性均无提交记录。
-- 提交集合按实例隔离，在构造完成后、业务方法调用前可用。后续修改属性值、重复查询或导出都不改变提交记录。
+- 提交集合按实例隔离，从 `initialize()` 开始可查询。构造完成后业务修改属性值、重复查询或导出都不改变提交记录。
 
 例如 `#[Param(treatAsMissing: [null], treatAsNull: [''])] public ?string $remark = '默认备注';` 的结果如下。
 
@@ -490,11 +610,15 @@ class InvalidPageRequest extends AbstractDto
 
 #### `AbstractDto::toArray()`
 
-保留 `SplBean::toArray()` 的首个参数，增加两个可选的字段名列表。方法签名如下。
+`$filter` 是整数位掩码。省略或传 `0` 表示无过滤，`FILTER_PROVIDED = 1` 按提交记录选字段，`FILTER_NOT_NULL = 2` 按当前值排除 `null`。用按位或 `|` 组合时两个条件都须满足。含未知位的值（如 `4` 或 `-1`）抛出 `ValueError`，即使 `only: []` 也一样。
 
 ```php
+/**
+ * @param list<string>|null $only
+ * @param list<string> $except
+ */
 public function toArray(
-    int|callable|null $filter = null,
+    int $filter = 0,
     ?array $only = null,
     array $except = [],
 ): array;
@@ -504,19 +628,27 @@ public function toArray(
 
 | 调用 | 结果 |
 | --- | --- |
-| `$dto->toArray()` | 保留 `SplBean` 原有导出行为 |
+| `$dto->toArray()` | 导出本层全部映射字段的当前值，包括默认值和 `null` |
 | `$dto->toArray(AbstractDto::FILTER_PROVIDED)` | 仅导出当前层有效提交的映射字段，包括可交付的 `null` |
 | `$dto->toArray(AbstractDto::FILTER_NOT_NULL)` | 按值删除 `null`，保留未提交的非空默认值 |
-| `$dto->toArray(only: ['nickname', 'sort'])` | 只保留指定属性，沿用父类输出顺序 |
+| `$dto->toArray(AbstractDto::FILTER_PROVIDED \| AbstractDto::FILTER_NOT_NULL)` | 仅导出本层有效提交且当前值非 `null` 的字段 |
+| `$dto->toArray(only: ['nickname', 'sort'])` | 只导出指定的映射属性，保留第 4.5 节的映射顺序 |
 | `$dto->toArray(except: ['id', 'token'])` | 排除指定属性 |
 | `$dto->toArray(only: ['id', 'sort'], except: ['id'])` | 只保留 `sort`，排除优先 |
 | `$dto->toArray(only: [])` | 返回空数组。省略 `only` 或传 `null` 才表示不限字段 |
 
-先应用 `$filter`，再应用 `only`、`except`。`only` 不能重新加入已过滤的字段。两者均使用当前 DTO 的 PHP 属性名，忽略不存在的键。例如 `#[Param(key: 'display_name')] public string $displayName;` 使用 `'displayName'` 选择。字段选择只作用于当前层，不解析点路径，也不向子 DTO 传递过滤参数。嵌套 DTO 和列表沿用父类递归导出行为。
+**先选字段，再读取值。** 从本层映射定义开始，`FILTER_PROVIDED` 先与提交集合取交集，再按 `only` 取交集、按 `except` 排除。调用方提供 PHP 属性名列表，框架忽略未知键，不解析点路径，不逐项做类型补救。例如 `#[Param(key: 'display_name')] public string $displayName;` 使用 `'displayName'`。只读取入选属性。`FILTER_NOT_NULL` 在读取后仅排除 `null`，保留 `0`、`false`、空串和空数组。
 
-无参调用仍会导出父类可见的公开和受保护实例属性，包括未标注 `#[Param]` 的辅助属性。私有的提交集合不出现在数组或 JSON 中。
+| 入选字段 | 导出行为 |
+| --- | --- |
+| 框架绑定的子 DTO | 调用子 DTO 的无参 `toArray()` |
+| 声明 `itemClass` 的 DTO 列表 | 逐项调用无参 `toArray()`，保留下标 |
+| 标量、`null`、普通数组、其他列表 | 保留当前值，不遍历普通数组寻找对象 |
+| `FILE`、`DI`、`CONTEXT` 直接提供的对象 | 保留对象本身。数组导出不主动调用它的序列化方法 |
 
-筛选条件只对本次调用生效。多次导出和 `json_encode($dto)` 不互相影响。
+筛选只对本次调用的当前层生效。未选中子树不读取、不递归。子层局部更新见第 4.4 节。未映射、已取消映射的属性和框架内部提交集合均不导出。
+
+`jsonSerialize()` 返回无参 `toArray()` 的结果，之前的筛选不会影响 `json_encode($dto)`。PHP 编码时仍会处理结果中的对象。请求 DTO 可能包含密码、服务或文件，业务应显式选择可写入或可返回的字段。
 
 ### 4.3 插入和更新示例
 
@@ -565,7 +697,18 @@ if ($changes !== []) {
 }
 ```
 
-更新条件 `id` 单独传递。`only` 限制可写属性，密码由业务代码另行处理。新增记录可调用创建 DTO 的 `toArray(only: [...])` 带上默认值。`FILTER_NOT_NULL` 会丢失清空意图，`FILTER_NOT_EMPTY` 还会删除 `0` 和 `false`。数据库列名映射、嵌套数据存储及实际写入由业务层决定。
+更新条件 `id` 单独传递。`only` 限制可写属性，密码由业务代码另行处理。新增记录可调用创建 DTO 的 `toArray(only: [...])` 带上默认值。`FILTER_NOT_NULL` 会丢失清空意图，不适合需要清空字段的更新。数据库列名映射、嵌套数据存储及实际写入由业务层决定。同一请求内需要同时忽略、清空和写入不同字段时，见第 9.2 节的商户更新示例。
+
+例如按第 4.3 节的 `UpdateProfileRequest` 提交 `{"id":7,"nickname":null,"enabled":false}`。限定 `only: ['nickname', 'sort', 'enabled']`，比较四种导出方式。
+
+| `$filter` | 结果 |
+| --- | --- |
+| `0` | `['nickname' => null, 'sort' => 100, 'enabled' => false]` |
+| `FILTER_PROVIDED` | `['nickname' => null, 'enabled' => false]` |
+| `FILTER_NOT_NULL` | `['sort' => 100, 'enabled' => false]` |
+| `FILTER_PROVIDED \| FILTER_NOT_NULL` | `['enabled' => false]` |
+
+四次调用后 `hasProvided('nickname')` 仍为 `true`。组合过滤只影响本次输出，`treatAsMissing: [null]` 则在绑定阶段改变缺失状态、默认值和规则输入。
 
 ### 4.4 嵌套对象的局部更新
 
@@ -609,6 +752,108 @@ if ($request->hasProvided('settings')) {
 
 若 `settings` 为非可空的 `SettingsDto`，且只需更新子字段，可直接导出子 DTO 的 `FILTER_PROVIDED`。缺键时自动创建的对象没有提交键，导出结果为 `[]`，跳过写入即可。
 
+### 4.5 继承、同名属性重写、Trait 与嵌套
+
+通道查询和更新共用 `passageId`。如果客户端直接提交 `passageId`，可通过继承或 Trait 复用这个字段。如果客户端提交 `{"passage":{"passageId":123}}`，则用对象属性表达 `passage` 这一层。
+
+| 写法 | 字段位置 | 来源与同级引用 |
+| --- | --- | --- |
+| `extends PassageInfo`，未重写属性 | 父类字段与子类新增字段同层 | 保留原字段注解。根 DTO 的字段可分别读取查询串和表单，也可互相引用 |
+| 子类重新声明同名属性 | 该属性在当前层最多映射一次 | 只读最终声明。省略字段注解会移除该属性的请求映射 |
+| `use HasPassageId` | Trait 字段与使用它的类的字段同层 | 按所在层确定来源，与同层其他字段共享引用范围 |
+| `public PassageRef $passage` 或 `ListParam(itemClass: PassageRef::class)` | 对象或每个列表元素各有独立层级 | 子字段只读所属对象，禁止显式 `from`，同级引用限于该对象内部 |
+
+#### 查询和更新共用通道编号
+
+```php
+class PassageInfo extends AbstractDto
+{
+    #[Param(from: ParamFrom::GET, validate: [new Min(1)])]
+    public int $passageId;
+}
+
+class PassageDetail extends PassageInfo
+{
+    #[Param(from: ParamFrom::POST, validate: [new NotEmpty()])]
+    public string $content;
+}
+
+class Passage extends AnnotationController
+{
+    #[Api]
+    public function passageInfo(PassageInfo $request): void
+    {
+        $this->showPassage($request->passageId);
+    }
+
+    #[Api(allowMethod: HttpMethod::POST)]
+    public function update(PassageDetail $request): void
+    {
+        $changes = $request->toArray(AbstractDto::FILTER_PROVIDED, only: ['content']);
+        $this->updatePassage($request->passageId, $changes);
+    }
+}
+```
+
+`showPassage` 和 `updatePassage` 由业务实现。`GET /passage/passageInfo?passageId=123` 向 `passageInfo` 交付一个 `PassageInfo`，其中 `passageId` 为整数 `123`。`POST /passage/update?passageId=123` 携带表单 `content=hello` 时，更新方法收到一个 `PassageDetail`。两个字段的 `hasProvided()` 均为 `true`，业务调用为 `updatePassage(123, ['content' => 'hello'])`。编号单独用于定位记录。文档分别列出查询串的 `passageId` 和表单的 `content`，无需额外的 `passage` 键。
+
+#### 子类重新声明同名属性
+
+```php
+class FormPassageDetail extends PassageDetail
+{
+    #[Param(from: ParamFrom::POST, key: 'passage_id')]
+    public int $passageId;
+}
+
+class ContentOnly extends PassageDetail
+{
+    public int $passageId = 0;
+}
+```
+
+`FormPassageDetail` 只从表单读取 `passage_id`。父类的 `GET` 和 `Min(1)` 均不保留。业务仍要求正整数时须在新注解中写出 `validate: [new Min(1)]`。若重写时只写 `#[Param]`，则按第 3.2 节重新确定来源。默认值取 PHP 最终生效属性的默认值。
+
+`ContentOnly` 只映射继承的 `content`。`passageId` 是普通属性，保持默认值 `0`，不参与请求读取、校验、请求文档或任何导出。其他规则若继续引用已取消映射的 `passageId`，按第 6.5 节报告声明错误。
+
+#### 复用字段或增加对象层级
+
+```php
+trait HasPassageId
+{
+    #[Param(validate: [new Min(1)])]
+    public int $passageId;
+}
+
+class CopyPassage extends AbstractDto
+{
+    use HasPassageId;
+
+    #[Param(validate: [new Min(1), new DifferentFromField('passageId', strict: true)])]
+    public int $targetId;
+}
+
+class PassageRef extends AbstractDto
+{
+    use HasPassageId;
+}
+
+class NestedPassageDetail extends AbstractDto
+{
+    #[Param]
+    public PassageRef $passage;
+
+    #[Param(validate: [new NotEmpty()])]
+    public string $content;
+}
+```
+
+以下假设 `CopyPassage` 和 `NestedPassageDetail` 各自作为根 DTO，两个入口均使用 `#[Api(allowMethod: HttpMethod::POST, paramFrom: ParamFrom::JSON)]`。`CopyPassage` 接收 `{"passageId":123,"targetId":456}`，可直接比较两个编号。`NestedPassageDetail` 接收 `{"passage":{"passageId":123},"content":"hello"}`，通过 `$request->passage->passageId` 取值。外层记录 `passage` 的提交状态，内层记录 `passageId` 的提交状态。
+
+`HasPassageId` 省略 `from`，可同时用于这两种结构。若将 `$passage` 的类型改成上面的 `PassageInfo`，其 `passageId` 显式读取 `GET`，用于嵌套时扫描失败。该检查同样适用于从父类或 Trait 引入的字段。
+
+**扫描与顺序。** 以具体 DTO 的 `ReflectionClass::getProperties()` 返回的最终属性为准。检查映射声明后，按反射结果中映射属性的相对顺序处理字段。框架不拼接父子字段表、不合并同名注解，也不额外安排父类、子类或 Trait 的优先级。属性重写与 Trait 组合须先满足 PHP 的声明规则。第 6.1 节按这个顺序准备字段，再执行同层规则。同一阶段有多个错误时报告先遇到的错误，业务不应依赖某一类的属性固定排在前面。
+
 ## 5. 字段注解
 
 `#[Param]` 可标注普通形参和 DTO 属性。`#[ListParam]` 仅用于 DTO 属性，沿用相同的公共配置并增加元素配置。每个字段只能有一个请求字段注解。移除公开的 `ObjectParam`、`Param::type`、`Param::value`、`ignoreAction` 和 `ignorePassArgWhenNotSet`。前置方法的豁免见第 7.3 节。
@@ -620,6 +865,7 @@ class Param
     public function __construct(
         public ParamFrom|array|null $from = null,
         public ?string $key = null,
+        public string|array|null $preHandler = null,
         public array $validate = [],
         public array $treatAsMissing = [],
         public array $treatAsNull = [],
@@ -633,6 +879,7 @@ class Param
 | --- | --- |
 | `#[Param] int $page = 1` | 普通形参，缺失时使用默认值 |
 | `#[Param] public string $name` | 按第 5.4 节转换字符串，拒绝布尔值 |
+| `#[Param(preHandler: 'trim')] string $name` | 命中非 `null` 值时先去除首尾空白，处理器的调用与失败见第 5.5 节 |
 | `#[Param] public array $extra` | 普通数组，允许关联数组 |
 | `#[Param] public AddressDto $address` | 从属性类型推断嵌套 DTO |
 | `#[Param] public ?AddressDto $address` | 可空嵌套 DTO |
@@ -685,24 +932,40 @@ class CreateUserRequest extends AbstractDto
 
 缺键时，若同级的 `remark` 也未设置，`OptionalIfFieldUnset('settings')` 会跳过 `remark` 的规则组。若另一个字段的 `WhenFieldIn` 条件为 `field: 'settings', values: [null], strict: true`，则命中 `then`。构造出来的 DTO 只用于交付，不回写解析值或提交状态。交换字段声明顺序，结果相同。
 
-#### 非可空对象与跳过规则（暂定）
+#### 非可空对象与跳过规则
 
-暂时保留原限制。框架构造的非可空嵌套 DTO 禁止在字段最外层声明任何 `SkipConditionInterface` 规则，包括 `Optional`、`OptionalIf*`、`OptionalUnlessFieldIn`、`SkipIf*` 和自定义跳过规则。此限制不扩大到列表、标量或直接注入的对象。
+对象、列表和标量共用第 6.5 节的规则组语义。可空和非可空对象均可在最外层声明 `Optional`、`OptionalIf*`、`SkipIf*` 或自定义跳过条件。跳过只结束当前组，不能免除结构检查、自动创建、子字段校验或最终交付。与 `Required*`、`NotEmpty` 的同组互斥仍然生效。
 
-| 字段声明 | 行为 |
-| --- | --- |
-| `#[Param(validate: [new Optional()])] public SettingsDto $settings;` | 扫描时拒绝 |
-| `#[Param(validate: [new OptionalIfFieldSet('templateId')])] public SettingsDto $settings;` | 扫描时拒绝，与请求是否携带 `templateId` 无关 |
-| `#[Param] public SettingsDto $settings;` | 缺键时按空对象校验子字段并创建实例 |
-| `#[Param] public ?SettingsDto $settings = null;` | 缺键或显式 `null` 时交付 `null`，提交对象时照常绑定 |
+```php
+class SavePreferences extends AbstractDto
+{
+    #[Param(validate: [
+        new SkipIfEmpty(),
+        new Func([SettingsRules::class, 'check']),
+    ])]
+    public SettingsDto $settings;
+}
+```
 
-可空对象允许 `OptionalIfFieldSet('templateId')`。当前字段未设置且已设置 `templateId` 时只跳过本组规则。条件未命中本身不产生必填约束。需要条件必填时可使用 `RequiredIf`。
+假设业务的 `SettingsRules::check(ValidateRequest $request): bool` 对以下非空对象返回 `true`。沿用上例的 `SettingsDto`，另测将 `language` 加上 `Required`。
+
+| `settings` 的 JSON 输入 | 父层 `Func` | 原声明的结果 | 子字段增加 `Required` 后 |
+| --- | --- | --- | --- |
+| 缺键 | 跳过 | 自动创建，未提交 `settings` | `settings.language` 必填失败 |
+| `null` | 跳过 | `settings` 不允许 `null` | 同左，不构造子对象 |
+| `{}` | 跳过 | 构造对象，已提交 `settings` | `settings.language` 必填失败 |
+| `{"language":"en"}` | 执行一次 | 交付语言 `en` | 通过 |
+| `[]` | 未进入规则组 | `settings` 结构错误 | 同左 |
+
+单独使用 `Optional()` 不会使非可空属性允许交付 `null`。替换上例的 `SkipIfEmpty()` 为 `Optional()` 时，`{}` 也会执行 `Func`。若改为 `?SettingsDto $settings = null`，缺键和显式 `null` 在规则允许时均交付 `null`，仅后者记入提交集合。
 
 `WhenIn` 和 `WhenFieldIn` 的分支独立成组，分支中的跳过规则不属于字段最外层。命中后只结束该分支，外层规则与子字段校验继续执行。详见第 6.5 节。
 
 ### 5.2 列表与普通数组
 
 普通 `#[Param] array` 允许关联数组。`#[ListParam]` 要求从下标 0 开始的连续列表。PHP 的 `array` 类型只约束容器，框架按以下声明保证每个元素的最终类型。PHPDoc 仅用于 IDE 提示。
+
+根 DTO 的列表来源遵循第 3.1 节，嵌套列表沿用所属对象的数据。若 Context 已提供 `['1', '2']`，用 `#[Param(from: ParamFrom::CONTEXT)] public array $ids;` 接收，元素仍为字符串。注入数组的元素约束由提供方负责，框架只检查声明的字段类型和显式字段规则。
 
 `validate` 校验整个列表，可以与任一合法的元素声明组合。`itemValidate` 校验当前元素。框架不从验证器或 PHPDoc 推断元素类型。
 
@@ -752,21 +1015,25 @@ class BatchUpdateRequest extends AbstractDto
 | `ids` 输入 | 交付或报错 |
 | --- | --- |
 | `["1", "2"]` | `[1, 2]`，每一项都是整数 |
-| `[1, "abc"]`、`[1, null]` | 在 `ids[1]` 报错 |
+| `[1, "abc"]` | 准备列表时在 `ids[1]` 转换失败，当前层的规则尚未执行 |
+| `[1, null]` | `null` 不做标量转换，最终在 `ids[1]` 因元素不可空而失败 |
 | `[1.25]` | 在 `ids[0]` 报错 |
 | `[]` | 交付空列表 |
 
-下面各行给上述整数列表添加不同规则。原始匹配始终在转换前进行，业务规则统一读取转换后的值。
+下面各行给上述整数列表添加不同规则。空值策略在字段预处理后、元素转换前匹配一次，业务规则统一读取转换后的值。
 
 | 附加规则 | 原始 `ids` | 验收结果 |
 | --- | --- | --- |
 | `new DistinctInArray(strict: true)` | `[1, "1"]` | 列表规则读到 `[1, 1]`，拒绝重复值 |
 | `new SkipIfIn([[0]], strict: true)` | `["0"]` | 命中并跳过列表这组规则，仍交付 `[0]` |
 | 上行规则和 `itemValidate: [new Min(1)]` | `["0"]` | 仍检查元素，在 `ids[0]` 报错 |
+| `itemValidate: [new Integer()]` | `["abc"]` | `itemType` 转换先失败，路径为 `ids[0]`，不执行 `Integer` |
+| `itemValidate: [new Optional()]` | `[null]` | 元素规则跳过，仍不能交付 `null` 元素 |
+| 去掉 `itemType`，只保留 `itemValidate: [new Integer()]` | `["abc"]` | 元素不做转换，`Integer` 校验失败，路径仍为 `ids[0]` |
 
 若改为 `itemType: ParamType::STRING`，`["001", "1"]` 在 `DistinctInArray(strict: true)` 下通过。去重规则无需自行猜测目标类型。
 
-### 5.3 顶层 JSON 数组
+### 5.3 JSON 解码与顶层结构
 
 首阶段要求按字段映射的 JSON 请求体使用对象，暂缓顶层列表、`root: true` 和 `#[Root]`。批量接口优先采用下面的结构。
 
@@ -781,7 +1048,23 @@ class BatchUpdateRequest extends AbstractDto
 
 这样可以直接使用 `#[ListParam(itemClass: UserDto::class)] public array $users`，将来新增 `batchNo` 等字段时无需改变最外层结构。
 
-按字段读取 JSON 时须保留容器类型。`{}` 和 `{"0":"a"}` 是对象，`[]` 和 `["a"]` 是列表，根级列表触发 `ParamValidateFail`。原始输入匹配见第 6.1 节。空请求体、根级 JSON `null` 和容器识别细节留给 RFC-0002。依赖顶层列表的第三方协议需单独评估。
+按字段读取 JSON 时保留容器类型。`{}` 和 `{"0":"a"}` 是对象，`[]` 和 `["a"]` 是列表。只有实际选择 JSON 来源时才检查根节点。依赖顶层列表的协议可自行读取原文。预处理与匹配见第 6.1 节。
+
+`RequestInput` 首次读取 JSON 时使用 `json_decode($body, false, 512, JSON_THROW_ON_ERROR | JSON_BIGINT_AS_STRING)`。仅将解码操作产生的 `JsonException` 按参数解析失败处理，正文读取异常原样传播。先保留对象和列表的形态，再按第 6 节准备业务值。
+
+超出 PHP 整数范围的 JSON 整数字面量解码为十进制字符串。未配置预处理时，第 6.1 节按解码后的类型匹配，此时同一串数字加引号和不加引号都会匹配字符串配置。浮点数和指数写法不受该标记保护。订单号等需要保留前导零或原始格式的字段应由客户端传字符串。
+
+| 操作 | 输入正文 | 结果 |
+| --- | --- | --- |
+| JSON 映射 `int $page = 1` | `{}` | 合法空对象，字段缺失，交付 1 |
+| 同一声明 | `{"page":null}` | 字段已提供，未声明空值处理时交付失败 |
+| JSON 映射 `string $orderNo` | 分别提交 `{"orderNo":9223372036854775808}`、`{"orderNo":9223372036854775809}` | 分别交付 `'9223372036854775808'`、`'9223372036854775809'`，两者保持不同 |
+| JSON 映射 `int $orderNo` | 上述两个正文 | 均超出 PHP 整数范围，抛出 `ParamValidateFail` |
+| JSON 映射 `string $orderNo` | `{"orderNo":"000123"}` | 交付 `'000123'` |
+| 任意 JSON 字段，包括 `Optional` 字段 | 空字节、仅空白、`{` | 无有效 JSON 文档，抛 `ParamValidateFail`，不补成 `{}` |
+| 任意 JSON 字段 | `null`、`false`、`0`、`"text"`、`[]` | 根节点不是对象，抛 `ParamValidateFail`，不进入字段默认值或跳过规则 |
+| 只读取 `RAW_POST` | 空字节或 `{` | 分别交付 `''` 或 `'{'`，不触发 JSON 解析 |
+| 候选来源为 `[GET, JSON]`，所有字段都已在 GET 命中 | 空字节或非法 JSON | 本次未使用 JSON，不读取或检查正文 |
 
 ### 5.4 标量转换与交付类型
 
@@ -794,7 +1077,16 @@ class BatchUpdateRequest extends AbstractDto
 | `float` | 有限浮点数、整数、可转换为有限浮点数的十进制字符串，允许科学计数法 | `true`、`""`、`"1,25"`、`"NaN"`、`"INF"`、`"1e999"` |
 | `bool` | 原生布尔值、整数 `0` / `1`、字符串 `"0"` / `"1"` / `"true"` / `"false"`，英文大小写不敏感 | `2`、`1.0`、`"yes"`、`"off"`、`" false "`、`""` |
 
-**字符串**　普通形参、DTO 字段和 `itemType: ParamType::STRING` 的列表元素遵循同一规则。JSON 布尔值不能隐式转换为 `'1'` 或 `''`。例如第 4.3 节的 `remark` 收到 `""` 时清空，收到 `false` 时校验失败。字符串 `"false"` 仍是原文。原始值匹配顺序见第 6.1 节。
+**整数**　普通形参、DTO 字段和整数列表元素均按上表转换。未配置输入处理时，分别用下列字符串验收，失败时消息键为 `type.int`，列表还应保留元素下标。
+
+| 解码后的字符串 | `int` 结果 |
+| --- | --- |
+| `'0'`、`'+0'`、`'-0'` | 整数 `0` |
+| `'1'`、`'+1'`、`' 1 '` | 整数 `1` |
+| `'01'`、`'00'` | 转换失败。需要保留前导零的编号用 `string` 接收 |
+| `'1.0'`、`'1e2'` | 转换失败 |
+
+**字符串**　普通形参、DTO 字段和 `itemType: ParamType::STRING` 的列表元素遵循同一规则。JSON 布尔值不能隐式转换为 `'1'` 或 `''`。例如第 4.3 节的 `remark` 收到 `""` 时清空，收到 `false` 时校验失败。字符串 `"false"` 仍是原文。预处理和匹配顺序见第 6.1 节。
 
 **浮点数**　原生 `float` 通过 `is_finite()` 后保留原值，避免转成字符串再解析造成精度损失。整数转换为 `float`。字符串使用 `FILTER_VALIDATE_FLOAT`，结果必须严格不等于 `false` 且有限，确保 `"0"` 和 `"0.0"` 都交付 `0.0`。`"1.25e-3"` 交付 `0.00125`。需要十进制精确值的字段可用字符串配合业务校验，或使用最小单位的整数。
 
@@ -815,26 +1107,152 @@ class UpdateMetricsRequest extends AbstractDto
 
 表单 `weight=0.25&enabled=false` 和 JSON `{"weight":0.25,"enabled":false}` 交付相同的 `float(0.25)` 与 `bool(false)`。省略 `enabled` 使用默认值 `true`。显式传入 `"abc"` 触发字段错误。
 
-转换失败时保留原值，供显式验证器报告具体错误。即使规则通过或跳过，交付值仍须满足完整的类型约束，违反时抛出带字段路径的 `ParamValidateFail`。例如 JSON 数字 `1e999` 可能被解码为 `INF`，仅检查 `is_float()` 无法拒绝它。浮点字段和浮点列表元素一律要求有限，直接提供的浮点值也须满足该约束。非法默认值按第 2.4 节在扫描时拒绝。
+**非 `null` 值转换失败立即停止绑定。** 普通标量字段和声明了标量 `itemType` 的列表元素均适用。失败时抛出带字段路径的 `ParamValidateFail`，不把失败的原值传给规则、同级引用或 `Func`。例如 JSON 数字 `1e999` 可能被解码为 `INF`，转换到 `float` 时立即失败。直接提供的浮点值也须有限。非法默认值按第 2.4 节在扫描时拒绝。
 
-优先用 PHP 声明交付类型。例如 `#[Param] public ?int $status = null;` 已能处理缺键、`null` 和整数转换。单独声明 `Optional()` 时本组没有其他规则可跳过，可以省略。`#[Param(validate: [new Optional(), new Length(32)])]` 则在解析值为 `null` 时跳过长度检查。
+**可空类型、默认值和跳过规则各自独立。** `?string` 允许交付 `null`，`= null` 在缺键时提供默认值，`Optional()` 在解析值为 `null` 时跳过本组。框架不从类型或默认值推导 `Optional`。只有 `Optional` 而没有其他规则可跳过时，可以省略它。`?string $name = null` 仅声明 `MinLength(3)` 时，缺键仍会校验失败。加上 `Optional()` 才会跳过长度检查。两种写法都按第 6.1 节区分缺键和显式清空。
 
-`Integer`、`IsFloat`、`IsNumeric`、`IsBool` 和 `AllDigital` 可用于额外的格式检查或指定错误消息。框架不自动添加或删除类型验证器。例如 `int $page = 1` 只需加 `Min(1)` 限制下界。商户编号用 `string` 配合 `AllDigital()`，可保留 `'0012'` 的前导零。需要合法整数格式但仍交付字符串时可用 `string` 配合 `Integer()`。
+优先用 PHP 类型约束交付值。`int $page = 1` 只需 `Min(1)` 限制下界。`Integer`、`IsFloat`、`IsNumeric`、`IsBool` 和 `AllDigital` 可用于检查其他交付类型的格式，例如 `string` 配合 `AllDigital()` 保留编号 `'0012'` 的前导零。`string` 配合 `Integer()` 可验证整数字符串并保留字符串类型。框架不自动增删验证器，也不借用验证器消息报告转换错误。
+
+### 5.5 字段预处理 preHandler
+
+`Param` 和 `ListParam` 各字段可指定一个 `preHandler`，默认 `null` 表示不处理。可用函数名（如 `'trim'`）或 `[类名::class, '公开静态方法名']`。需要串联多个操作时，在一个业务函数中组合。扫描阶段检查声明形式和可调用性，不推断参数或返回类型，不执行处理器。无效声明抛 `Annotation`。
+
+- 支持 action 和 `#[OnRequest]` 的普通形参、根 DTO 和子 DTO 的映射属性，包括数组、嵌套对象和列表。`RAW_POST`、`FILE`、`DI`、`CONTEXT` 禁止配置，扫描时拒绝。
+- 每次绑定一个字段时最多调用一次，唯一实参为来源命中的非 `null` 值，严格调用，不预先强转或按函数名猜测参数类型。按第 5.3 节解码的 JSON 对象以 `stdClass` 传入，JSON 列表以 PHP 数组传入。整份列表只调用一次，`itemValidate` 不触发预处理。对象列表中每个 DTO 的子字段仍按各自声明处理。
+- 回调只处理本字段，返回新值。不得原地修改来源对象、按引用写回或把输入存进共享状态。两个方法读取同一个 JSON 字段时各自从原始解析结果开始。处理器不接收控制器、请求或同级字段。
+- 处理器返回的 `null`、`false`、`0`、空串、空数组均为有效处理结果，随后按第 6.1 节匹配和转换。返回值本身没有“失败”或“跳过校验”的含义。业务要拒绝非法输入时可抛出异常。
+
+#### 表单查询与列表
+
+```php
+final class InputHandler
+{
+    public static function ids(string|array $value): array
+    {
+        return is_array($value) ? $value : explode(',', $value);
+    }
+
+    public static function permissions(string $value): \stdClass
+    {
+        return json_decode($value, false, flags: JSON_THROW_ON_ERROR);
+    }
+}
+
+class BatchIds extends AbstractDto
+{
+    #[ListParam(
+        preHandler: [InputHandler::class, 'ids'],
+        itemType: ParamType::INT,
+        itemValidate: [new Min(1)],
+    )]
+    public array $ids;
+}
+
+class FileSearch extends AnnotationController
+{
+    #[Api(allowMethod: HttpMethod::POST, paramFrom: [ParamFrom::POST, ParamFrom::GET])]
+    public function search(
+        #[Param(
+            preHandler: 'trim',
+            treatAsMissing: [''],
+            validate: [new Optional(), new MinLength(2)],
+        )]
+        ?string $keyword = null,
+    ): void {
+        $this->findFiles($keyword);
+    }
+}
+```
+
+`findFiles` 由业务实现。表单 `keyword=++` 解码为两个空格，裁剪后当作缺键，即使查询串含 `keyword=abc` 也交付 `null`。表单输入 `" a "` 时 `MinLength` 失败。输入数组使 `trim` 抛出 `TypeError`，本层 `Optional` 尚未执行。`BatchIds` 与权限解析的验收见第 9.1 节。
 
 ## 6. 原始输入、缺失与校验
 
 ### 6.1 输入处理顺序
 
-两种绑定模式使用相同的字段语义。`treatAsMissing` 和 `treatAsNull` 默认为空数组，只匹配所选来源的原始字段值。匹配固定使用 `in_array($raw, $values, true)`。同一字段的两组配置含有严格相同的值时，扫描阶段抛出 `Annotation`，指出字段与冲突值。
+普通形参、根 DTO 和各嵌套层使用同一流程。`treatAsMissing` 和 `treatAsNull` 默认为空数组，按 `in_array($value, $values, true)` 严格匹配。两组配置含严格相同的值时扫描抛出 `Annotation`，指出字段与冲突值。
 
-1. **选择来源。** 按第 3.2 节确定原始输入或缺键状态。只有查找当前字段时实际用到 `ParamFrom::JSON`，才按 JSON 解析请求体。非空请求体的 JSON 格式错误时立即抛出 `ParamValidateFail`，不能按缺键回退到其他来源，也不能用 `Optional` 等规则跳过。
-2. **只匹配一次。** 缺键时不匹配。命中 `treatAsMissing` 视为缺键。否则命中 `treatAsNull` 则保留该键，值变为 `null`。转换结果不再匹配，不能把新产生的 `null` 再当作缺失。
-3. **确定提交状态。** `fieldMissing` 表示有效缺失。DTO 按 `!fieldMissing` 记录本层提交键。形参即使缺失也保留参数位置。
-4. **补入默认值并转换。** 只为缺失字段补默认值，默认值不再做原始匹配。按第 5.4 节转换普通请求中的标量和声明了标量 `itemType` 的列表元素。每个元素只转换一次，保留下标和转换失败的原值。不得把非法容器重排成列表。
-5. **执行当前层规则。** 备齐同级解析值后再执行规则。列表级规则及引用该列表的条件均使用第 4 步的结果。嵌套对象和 DTO 列表此时尚未构造。 JSON 对象和列表的普通业务校验均使用 PHP 数组。容器形态判断遵循第 6.6 节。
-6. **绑定结构并交付。** 确认容器结构，执行元素规则，递归绑定子 DTO 并检查最终交付类型。不得回写同级解析值。所有字段均可交付后，初始化当前 DTO 或按位置传递形参。
+1. **选择来源。** 按第 3.2 节确定原始输入或缺键状态。只在需要该来源时解析正文。第 5.3 节的 JSON 错误、XML 解析失败和上传错误立即抛出 `ParamValidateFail`，不能回退到其他来源，也不能用 `Optional` 跳过。
+2. **预处理。** 缺键和显式 `null` 跳过处理器。其他值（含 `''`、`0`、`false`、数组和对象）若声明 `preHandler` 则调用一次，以返回值继续。未声明时原样继续。无论结果如何都不再查下一来源。
+3. **只匹配一次。** 缺键不匹配。显式 `null` 和处理器返回的 `null` 在这里同样匹配。先检查 `treatAsMissing`，命中即视为缺键。否则检查 `treatAsNull`，命中则保留键并改为 `null`。这一步产生的 `null` 不再匹配 `treatAsMissing`。
+4. **确定提交状态并补默认值。** `fieldMissing` 表示有效缺失。DTO 按 `!fieldMissing` 记录本层提交键。仅为缺失字段补默认值，默认值不执行预处理，也不做两组匹配。形参即使缺失也保留参数位置。
+5. **准备本层的值。** 缺键后仍无值或值为 `null` 时，保留 `fieldMissing` 并以 `null` 参加规则判断。其他值按第 5.4 节转换标量或检查当前字段的容器形态。列表先确认结构，再按原下标转换声明了 `itemType` 的非 `null` 元素。每个值只转换一次。转换或结构错误立即抛出 `ParamValidateFail`，规则名为 `null`。
+6. **执行当前层规则。** 本层全部字段准备成功后，按本层字段顺序执行各字段的规则组。列表级规则及引用该列表的条件共用第 5 步的结果。嵌套对象和 DTO 列表此时尚未构造。JSON 对象和列表的普通业务校验均使用 PHP 数组。容器形态判断遵循第 6.6 节。
+7. **递归绑定并交付。** 执行元素规则，绑定子 DTO 和对象列表的每个元素，检查最终交付类型，包括可空性。此时才检查 `itemClass` 元素是否为对象并进入其字段层。不得回写同级解析值。所有字段均可交付后，创建当前 DTO 或按位置传递形参。
 
-`hasSet` 表示字段有效提供且解析值非 `null`，按第 4 步的结果计算。补入默认值和自动创建对象都不会让缺失字段变为已设置。
+步骤 1～5 按本层字段顺序逐个完成（普通形参按签名，DTO 按第 4.5 节），列表元素按原顺序准备。首个失败终止绑定。已执行的预处理不重试，后续字段不再准备，本层任何跳过条件、普通规则、分支和 `Func` 都尚未执行。步骤 7 到达子 DTO 时才在该层重复流程，不提前读取后续方法或递归检查整棵对象树。
+
+例如 `int $amount` 声明 `Min(10)`，后面的 `int $page` 没有规则。收到 `{"amount":1,"page":"abc"}` 时先报告 `page` 类型错误。改为 `{"amount":1,"page":2}` 后，才报告 `amount` 的 `Min` 失败。
+
+#### 空值策略只匹配一次
+
+下面展示绑定器的第 3、4 步。`$fieldMissing` 初始表示来源缺键，`$value` 是第 2 步的结果，缺键时为 `null`。两组匹配值及默认值信息来自当前字段定义。
+
+```php
+if (!$fieldMissing) {
+    if (in_array($value, $treatAsMissing, true)) {
+        $fieldMissing = true;
+    } elseif (in_array($value, $treatAsNull, true)) {
+        $value = null;
+    }
+}
+
+if ($fieldMissing) {
+    $value = $hasDefault ? $defaultValue : null;
+}
+```
+
+每个字段独立执行上述步骤。DTO 只登记 `!$fieldMissing` 的键。命中 `treatAsNull` 时保留提交记录，命中 `treatAsMissing` 时原值被丢弃，即使补入非空默认值也不登记。后续类型转换和规则使用本次得到的值。
+
+#### 显式 null、处理结果与默认值
+
+```php
+class EditNote extends AbstractDto
+{
+    #[Param(
+        preHandler: 'trim',
+        treatAsMissing: [null],
+        treatAsNull: [''],
+    )]
+    public ?string $remark = '默认备注';
+}
+```
+
+| JSON 输入 | `trim` 调用次数 | 属性或失败 | `FILTER_PROVIDED` |
+| --- | --- | --- | --- |
+| `{}` | 0 | `'默认备注'` | `[]` |
+| `{"remark":null}` | 0 | 命中 `treatAsMissing`，补默认值 | `[]` |
+| `{"remark":""}` 或 `{"remark":"   "}` | 1 | 命中 `treatAsNull`，不再匹配 | `['remark' => null]` |
+| `{"remark":" 0 "}` | 1 | `'0'` | `['remark' => '0']` |
+| `{"remark":" new "}` | 1 | `'new'` | `['remark' => 'new']` |
+| `{"remark":[]}`、`{"remark":0}` 或 `{"remark":false}` | 1 | 严格调用 `trim` 抛 `TypeError`，消息键为 `input.preHandler` | 不交付 |
+
+若改用自定义函数把 `'none'` 转成 `null`，上例会忽略该键。去掉 `treatAsMissing: [null]` 后，相同返回值导出 `['remark' => null]`。若需要对原始 `null` 和字符串标记执行不同操作，处理器应返回可区分的值。例如保留 `'none'` 并将它列入 `treatAsNull`。同理，需要“原始 `null` 忽略、空白清空”时可用 `trim` 保留空串，再由 `treatAsNull: ['']` 清空。若处理器提前把空白转成 `null`，两种输入都会命中 `treatAsMissing: [null]`。
+
+#### 预处理异常的边界
+
+只捕获调用处理器时抛出的异常。`Swoole\Coroutine\CanceledException`、`Swoole\Coroutine\TimeoutException`、`Swoole\ExitException` 原样传播。其他 `Throwable`（包括参数类型错误、返回类型错误和函数体抛出的异常）统一包装为 `ParamValidateFail`。保留当前方法、命中来源和外部路径，`getMessageKey()` 为 `input.preHandler`，`getRuleName()` 为 `null`，`getPrevious()` 返回原异常。默认消息不拼入原异常文本。
+
+处理器正常返回后，按实际失败阶段定位。例如处理器为 `int $id` 返回 `'abc'` 时，消息键是 `type.int`。外层正文解码失败是 `parse.json`，表单字段内自行解码抛出的 `JsonException` 才属于 `input.preHandler`。来源读取、校验回调和 `initialize()` 自身抛出的异常仍按第 1.2 节传播。
+
+#### 容器检查与错误顺序
+
+第 5 步检查预处理、空值匹配和补默认值之后的本层形态，判定标准见第 6.6 节。普通数组只要求是数组，允许 JSON 对象和列表。嵌套 DTO 要求对象，`ListParam` 要求列表，不重排下标。`FILE`、`DI`、`CONTEXT` 直接提供的非 `null` 值按声明类型检查，不进行标量转换或展开服务对象。
+
+| 声明与输入 | 首个结果 |
+| --- | --- |
+| 普通形参或 DTO 的 `#[Param] array $ids` 收到 `"123"` | 准备阶段失败。当前层所有 `Func`、跳过条件和同级比较的调用次数均为 0 |
+| 普通 `array $ids` 收到 JSON `{}`，显式声明 `IsList` | 准备成功，业务校验失败，规则名为 `IsList` |
+| `ListParam` 声明 `NotEmpty`，输入 `{}` 或 `{"0":"bad"}` | 在列表字段报告结构错误，不转换元素，不执行 `NotEmpty` |
+| 同一字段输入 `[]` | 列表形态合法，规则名为 `NotEmpty` |
+| `SettingsDto $settings` 收到 `[]` 或字符串 | 在 `settings` 报结构错误。若声明 `treatAsNull: [[]]` 且收到空列表，则先按显式 `null` 处理 |
+| `SettingsDto $settings` 收到 `{}` 或缺键 | 本层规则通过后才进入子字段。缺键时自动创建，提交空对象时登记 `settings` |
+| `?SettingsDto $settings` 显式提交 `null`，有 `Required` | 保留 `null` 参加校验，报告 `Required` 失败 |
+| `#[ListParam(itemClass: UserDto::class)] array $users` 收到 `[123]` | 本层列表合法，列表规则通过后在 `users[0]` 报元素结构错误 |
+
+#### 提交状态与跳过规则
+
+`hasSet` 表示字段有效提供且解析值非 `null`，按第 5 步的结果计算。补入默认值和自动创建对象都不会让缺失字段变为已设置。
 
 | 输入处理结果 | `fieldMissing` | `hasSet` | 应用声明的默认值 | `hasProvided()` 为真且 `FILTER_PROVIDED` 选中 |
 | --- | --- | --- | --- | --- |
@@ -846,19 +1264,27 @@ class UpdateMetricsRequest extends AbstractDto
 
 **跳过只结束当前业务规则组。** 跳过不会修改值、提交状态或导出集合，也不会免除结构绑定和类型检查。对象或列表的值只要不为 `null`，即使是 `{}` 或 `[]`，也要检查容器结构并按声明处理子字段或元素。可空字段的值为 `null` 时按第 6.2 节交付。
 
-例如 `?SettingsDto $settings` 收到空列表 `[]` 时，仅声明 `SkipIfEmpty` 不能把列表转换为对象或 `null`。若业务要求清空，声明 `treatAsNull: [[]]`，导出带键的 `null`。若要求忽略，声明 `treatAsMissing: [[]]`，导出时排除该键。JSON 输入匹配须区分空列表 `[]` 与空对象 `{}`，上述配置不匹配 `{}`。
+例如 `?SettingsDto $settings` 收到空列表 `[]` 时，在执行 `SkipIfEmpty` 之前就会因结构错误失败。若业务要求清空，声明 `treatAsNull: [[]]`，导出带键的 `null`。若要求忽略，声明 `treatAsMissing: [[]]`，导出时排除该键。JSON 输入匹配须区分空列表 `[]` 与空对象 `{}`，上述配置不匹配 `{}`。
 
-原始匹配与业务比较发生在不同阶段。例如 `#[Param] public array $extra;` 未配置原始值处理时，JSON `{}` 与 `[]` 的解析值均为 PHP 空数组，`WhenIn([[]], then: [new IsList()], strict: true)` 对二者都选中 `then`，其中只有 `[]` 能通过 `IsList()`。若配置 `treatAsMissing: [[]]`，只有 JSON `[]` 会在第 2 步被视为缺键。
+输入匹配与业务比较发生在不同阶段。例如 `#[Param] public array $extra;` 未配置原始值处理时，JSON `{}` 与 `[]` 的解析值均为 PHP 空数组，`WhenIn([[]], then: [new IsList()], strict: true)` 对二者都选中 `then`，其中只有 `[]` 能通过 `IsList()`。若配置 `treatAsMissing: [[]]`，只有 JSON `[]` 会在第 3 步被视为缺键。
 
-#### 原始值与业务值
+#### 更新字段的常用配置
 
-| 需求 | 字段配置或校验 |
+下表假设字段可空、默认值为 `null`，没有预处理，且输入能通过后续转换与校验。用 `FILTER_PROVIDED` 导出时，缺键一律不更新。“忽略”表示不导出该键，“清空”表示导出带键的 `null`。有 `preHandler` 时按其返回值匹配。
+
+| 业务需求 | `#[Param]` 的输入配置或校验 |
 | --- | --- |
+| 允许直接提交 `null` 清空，字符串字段保留空串 | `#[Param]` |
+| 忽略 `null`，字符串字段保留空串 | `treatAsMissing: [null]` |
 | 密码留空不改，有值时校验长度 | `treatAsMissing: [null, '']`，配合 `Optional` 和 `Length(32)` |
-| 原始 `null` 不改，空串清空 | `treatAsMissing: [null], treatAsNull: ['']` |
+| `null` 和空串都清空 | `treatAsNull: ['']` |
+| `null` 忽略，空串清空 | `treatAsMissing: [null], treatAsNull: ['']` |
+| 空串忽略，`null` 清空 | `treatAsMissing: ['']` |
 | 原始整数 `0` 或表单字符串 `'0'` 不改 | `treatAsMissing: [0, '0']` |
 | 原始整数 `0` 或字符串 `'0'` 清空 | 可空字段声明 `treatAsNull: [0, '0']` |
 | 频率限制为零表示不限，其余值至少为 10 | 保留 `0`，在整型转换后按下例校验 |
+
+`Optional` 只让解析值为 `null` 的字段跳过本组校验，不改变提交记录。密码示例中的 `treatAsMissing` 负责排除更新键，`Optional` 负责跳过长度检查。同一 DTO 内不同配置的组合效果见第 9.2 节。
 
 ```php
 class LimitRequest extends AbstractDto
@@ -875,7 +1301,7 @@ class LimitRequest extends AbstractDto
 }
 ```
 
-`0`、`'0'`、`0.0` 和 `false` 是不同的原始值。`[0, '0']` 也不会匹配 `'+0'`、`'-0'` 或 `' 0 '`，即使它们随后可转换成整数 `0`。上例按转换后的整数判断，表单 `'0'` 和 JSON `0` 均导出 `['queryLimit' => 0]`，`5` 校验失败。不要用宽松比较或 `empty()` 合并这些输入。
+未配置 `preHandler` 时，`0`、`'0'`、`0.0` 和 `false` 是不同的原始值。`[0, '0']` 也不会匹配 `'+0'`、`'-0'` 或 `' 0 '`，即使它们随后可转换成整数 `0`。上例按转换后的整数判断，表单 `'0'` 和 JSON `0` 均导出 `['queryLimit' => 0]`，`5` 校验失败。不要用宽松比较或 `empty()` 合并这些输入。
 
 ### 6.2 调用前的类型与初始化保证
 
@@ -890,9 +1316,119 @@ class LimitRequest extends AbstractDto
 | `SettingsDto $settings` | 按第 5.1 节自动创建，子字段仍须合法 | 参数异常 |
 | `?SettingsDto $settings` | `null` | `null` |
 
-字段规则先执行。可空对象或列表的值为 `null` 且字段规则允许时直接交付，无需展开。非可空声明不会隐式增加 `Required`。显式 `Required` 仍可拒绝有默认值或能自动创建的缺失字段。
+第 6.1 节准备成功后，先执行字段规则，再检查最终交付要求。可空对象或列表的值为 `null` 且字段规则允许时直接交付，无需展开。非可空声明不会隐式增加 `Required`。显式 `Required` 仍可拒绝有默认值或能自动创建的缺失字段。
 
-`#[Param] ?string $name` 即使未声明 PHP 默认值，缺键时也显式传入 `null`。`#[Param(validate: [new Optional()])] string $name` 即使跳过本组校验，缺键时仍无合法交付值。参数异常统一抛出带字段路径的 `ParamValidateFail`，不调用对应方法。
+`#[Param] ?string $name` 即使未声明 PHP 默认值，缺键时也显式传入 `null`。`#[Param(validate: [new Optional()])] string $name` 即使跳过本组校验，缺键时仍无合法交付值。
+
+**统一绑定异常。** 所有参数来源共用同一条失败路径。缺键后无法交付、类型或结构不符、显式校验失败，均抛出 `ParamValidateFail`，不调用当前方法。按第 3.4 节标明方法、来源、外部字段路径和失败原因。`DI`、`CONTEXT` 同样适用。读取来源或调用业务代码本身抛出的异常按第 1.2 节原样传播。HTTP 状态码由业务决定。
+
+#### 错误定位与消息
+
+`ParamValidateFail` 提供以下查询。业务可按正在绑定的方法和来源处理错误，无需解析消息文本或取得验证器实例。
+
+| 查询 | 返回值 |
+| --- | --- |
+| `getMethodName(): string` | 当前绑定的前置方法或 action 的最终声明名，保留大小写。绑定 DTO、列表元素或解析整份正文失败也返回该方法名 |
+| `getSource(): ?ParamFrom` | 返回实际命中的来源。解析或上传失败返回发生错误的来源。全部缺键时，只有一个候选就返回该来源，有多个候选则返回 `null` |
+| `getFieldPath(): ?string` | 第 3.4 节的外部字段路径，如 `items[1].amount`，不含来源前缀。整份正文无法解析等无法定位字段的情况返回 `null` |
+| `getRuleName(): ?string` | 实际失败规则的 `ruleName()`，分支内返回具体规则名。解析、预处理、转换、结构或最终交付错误返回 `null` |
+| `getMessage(): string` | 返回按本节“默认消息与语言选择”确定的最终文案，适用于所有绑定失败 |
+| `getMessageKey(): string` | 稳定的失败原因标识，独立于语言和自定义文案。例 `rule.Min`、`input.preHandler`、`type.int` |
+| `getPrevious(): ?Throwable` | 包装处理器异常时返回原始异常，供后端排查。不要将异常链直接返回客户端 |
+
+来源按本次读取确定。显式 `null`、命中 `treatAsMissing` 或 `treatAsNull` 仍能定位最先命中的来源。嵌套字段和列表元素沿用根字段的来源，包括在自动创建的对象中检查必填子字段时。若根字段在多个候选中均缺失，子字段也没有唯一来源。来源自身抛出的异常仍按第 1.2 节原样传播。
+
+框架不为类型错误创建验证器，不提供字段级 `typeErrorMsg`。默认消息不回显实参值，包括密码、会话、私钥及原始报文。以下用例分别断言字段路径、规则名、消息键和最终文案。
+
+```php
+class PaymentRequest extends AbstractDto
+{
+    #[Param(validate: [
+        new Required(errorMsg: '请输入订单金额'),
+        new Min(1, errorMsg: '订单金额必须大于 0'),
+        new Max(10000, errorMsg: '订单金额不能超过 10000'),
+    ])]
+    public int $amount;
+}
+```
+
+| JSON 输入 | `getFieldPath()` | `getRuleName()` | `getMessageKey()` | `getMessage()` |
+| --- | --- | --- | --- | --- |
+| `{}` 或 `{"amount":null}` | `amount` | `Required` | `rule.Required` | 请输入订单金额 |
+| `{"amount":"abc"}` | `amount` | `null` | `type.int` | amount 必须为整数 |
+| `{"amount":"0"}` | `amount` | `Min` | `rule.Min` | 订单金额必须大于 0 |
+| `{"amount":10001}` | `amount` | `Max` | `rule.Max` | 订单金额不能超过 10000 |
+| `{` | `null` | `null` | `parse.json` | JSON 格式错误 |
+
+去掉 `amount` 全部规则后，缺键和显式 `null` 均在交付时失败，`getRuleName()` 均为 `null`，消息键分别为 `field.missing` 和 `field.null`。
+
+#### 默认消息与语言选择
+
+运行时和文档共用 `DefaultMessage::MAP`，按失败原因逐键确定文案。先取实际失败规则显式声明的 `errorMsg`，直接返回原文，不替换占位符。没有显式文案时，优先取业务为该键提供的模板，缺少该键才取框架默认模板。解析、预处理、转换、结构和最终交付错误直接从模板开始查找。文案选择不改变 `getMessageKey()`，键中不含来源、字段路径、状态码或输入值。
+
+| 消息键 | 场景 | 默认模板示例 |
+| --- | --- | --- |
+| `rule.<ruleName>` | 仅显式规则失败，分支内使用具体规则名 | `rule.Min` 对应 `{field} 不能小于 {min}` |
+| `parse.json`、`parse.xml` | 正文解析或根结构不合法 | `parse.json` 对应 `JSON 格式错误` |
+| `input.upload` | 文件上传失败 | `文件 {field} 上传失败` |
+| `input.preHandler` | 字段预处理失败 | `参数 {field} 在预处理阶段失败` |
+| `type.int`、`type.float`、`type.string`、`type.bool` | 标量无法交付 | `type.int` 对应 `{field} 必须为整数` |
+| `type.array`、`type.list`、`type.object` | 数组、列表或对象类型与形态错误 | `type.list` 对应 `{field} 必须为列表` |
+| `field.missing`、`field.null` | 缺失后无法交付、显式空值不允许 | `缺少参数 {field}`、`{field} 不允许为 null` |
+
+默认模板的 `{field}` 使用外部字段路径，规则模板可使用声明的必要配置，如 `{min}` 和 `{max}`。默认诊断保留第 3.4 节的方法和来源信息。`Func` 等自定义规则没有专用模板时，使用通用规则失败消息，仍保留实际规则键。
+
+```php
+final class OrderMessages
+{
+    public const EN = [
+        'type.int' => '{field} must be an integer',
+        'rule.Min' => '{field} must be at least {min}',
+        'input.preHandler' => 'Invalid input for {field}',
+    ];
+}
+
+abstract class OrderApi extends AnnotationController
+{
+    protected function validationMessages(): array
+    {
+        return $this->request()->getHeaderLine('X-Language') === 'en'
+            ? OrderMessages::EN
+            : [];
+    }
+}
+```
+
+`AnnotationController::validationMessages(): array` 默认返回 `[]`。仅在失败且需要模板时调用。按当前请求选语言，无需为每次成功绑定合并消息表。控制器提供的模板、替换后的消息和异常均不能进入 Worker 的定义缓存。示例中 `X-Language: en` 时，非法整数字段使用英文模板。`PaymentRequest` 上显式声明的 `Min` 消息仍为“订单金额必须大于 0”。
+
+文档生成时独立调用 `$document->getConfig()->setValidationMessages(OrderMessages::EN)`，沿用同一套键、模板及优先级。不实例化控制器或执行 `validationMessages()`。文档可根据声明展示规则提示和可能的输入错误，不用试跑请求。
+
+#### 在同一控制器区分鉴权参数和业务参数
+
+假设 `checkLogin` 用 `#[Param(from: ParamFrom::COOKIE, key: 'token', validate: [new Required()])] string $session` 检查会话，GET 接口 `detail` 用 `#[Param(validate: [new Required()])] string $token` 接收业务令牌。两处外部键和规则名相同。以下为该控制器的异常处理方法，401 和 422 由业务选择。
+
+```php
+protected function onException(\Throwable $throwable): void
+{
+    if ($throwable instanceof ParamValidateFail) {
+        if ($throwable->getMethodName() === 'checkLogin') {
+            $this->writeJson(401, null, '请重新登录');
+            return;
+        }
+
+        $this->writeJson(422, null, $throwable->getMessage());
+        return;
+    }
+
+    parent::onException($throwable);
+}
+```
+
+| 输入 | `getMethodName()` | `getSource()` | `getFieldPath()` | `getRuleName()` | 响应 |
+| --- | --- | --- | --- | --- | --- |
+| 缺少 Cookie，查询串有 `token` | `checkLogin` | `COOKIE` | `token` | `Required` | 401 |
+| 会话有效，查询串缺少 `token` | `detail` | `GET` | `token` | `Required` | 422 |
+| 会话有效，查询串传 `token[]=a` | `detail` | `GET` | `token` | `null` | 422 |
 
 ### 6.3 PATCH 与部分更新
 
@@ -907,14 +1443,19 @@ class LimitRequest extends AbstractDto
 | 来源 | 请求文档与在线调试 |
 | --- | --- |
 | `GET`、`POST`、`JSON`、`XML` | 按查询串、表单或对应的请求体结构展示和提交 |
+| `ROUTE` | 单独展示路径参数和外部键。已知路由模板时替换对应占位符，否则由调试方提供实际路径，不推断路由，不追加到查询串 |
 | `HEADER`、`COOKIE` | 分别列出请求头和 Cookie，按来源填写 |
-| `FILE` | 展示上传字段，提供文件选择 |
+| `FILE` | 每个字段提供一个单文件选择框 |
 | `RAW_POST` | 展示原始请求体。与结构化来源共用时只提交一份报文，不额外生成 `body` 字段 |
 | `DI`、`CONTEXT` | 不列为客户端参数，不提供输入框。非可空且无默认值时仍须由服务端提供 |
 
-按读取顺序展示有效来源，保留外部键、类型、默认值、`treatAsMissing` 与 `treatAsNull` 的原始匹配值，区分数字和字符串。同名字段按来源区分。同一来源的同一路径被多个方法读取时，客户端只填写一次，分别展示各方法的约束，不相互覆盖。
+按读取顺序展示有效来源，保留外部键、类型、默认值、`treatAsMissing` 与 `treatAsNull` 的匹配值，区分数字和字符串。同名字段按来源区分。同一来源的同一路径被多个方法读取时，客户端只填写一次，分别展示各方法的约束，不相互覆盖。有 `preHandler` 时标明先预处理、后匹配。处理器接受的输入形式可用 `description` 说明。文档不执行处理器，也不推断用户函数的行为。
 
-对客户端字段分别说明是否允许缺键、能否接收 `null`、哪些值被视为未提交。下表适用于按键读取的字段。`RAW_POST` 遇到空请求体时按第 3.2 节读取到空字符串，是否允许空报文取决于输入处理和校验规则。
+多来源字段只标记一次必填性。第 7.1 节 `FormAdminBase` 的 `admin_session` 是一个必填字段，依次查找 `COOKIE → POST → GET`。任何一处提供有效会话即可满足要求，前提是更高优先级的来源均缺键。Cookie 为空串时直接校验该空串。
+
+路径模板决定 URL 是否匹配，字段必填只描述进入控制器后的绑定要求。即使 `ROUTE` 字段有默认值，也不能省略路由模板的必填路径段。
+
+分开展示**缺键时的交付值、PHP 类型是否可空、必填条件和其他校验规则**。可空或有默认值只说明类型允许的交付方式，仍需满足业务校验。下表适用于按键读取的字段。`RAW_POST` 遇到空请求体时读到空字符串，是否允许空报文取决于输入处理和校验规则。
 
 | 声明或条件 | 展示 |
 | --- | --- |
@@ -923,8 +1464,17 @@ class LimitRequest extends AbstractDto
 | 允许自动创建的非可空嵌套对象 | 标注自动创建并展示子字段约束，缺失必填子字段仍可能失败 |
 | 最外层无条件执行的 `Required` | 必填，即使有默认值 |
 | `WhenIn` 或 `WhenFieldIn` 分支中的 `Required` | 保留分支条件。基础约束已要求必填时仍标必填，否则展示条件必填 |
-| `RequiredIf` 等条件规则 | 基础约束已要求必填时仍标必填，否则展示条件必填 |
-| `NotEmpty` | 标明非空要求，结合默认值判断缺键能否通过 |
+| `RequiredIf`、`RequiredWith`、`RequiredWithout` | 基础约束已要求必填时仍标必填，否则展示条件必填。触发时要求实际提供非 `null` 值，空串和空列表的限制另看 `NotEmpty` 等规则 |
+| `NotEmpty` | 标明非空要求，结合默认值说明缺键时的值 |
+| 其他规则可能拒绝缺键后的值或显式 `null` | 保留规则及执行条件。无法静态确定能否通过时标注“受校验规则限制” |
+
+例如下列字段没有额外的跳过条件。右列是运行时验收结果，文档生成器只读取声明，不试跑验证器、调用 `Func`、构造 DTO 或读取容器。
+
+| 字段与规则 | 文档展示 | 缺键时的实际结果 |
+| --- | --- | --- |
+| `?int $amount = null`，`Min(1)` | 类型可空，缺键补 `null`，受 `Min(1)` 限制 | `Min(1)` 失败 |
+| `int $amount = 0`，`Min(1)` | 缺键补 `0`，受 `Min(1)` 限制 | `Min(1)` 失败 |
+| `?int $amount = null`，`Optional()`、`Min(1)` | 可省略，解析值为 `null` 时跳过，其他值至少为 1 | 交付 `null` |
 
 例如 `#[ListParam] public ?array $items = [];` 允许省略，也接受显式 `null`。若最外层额外声明 `Required`，则必须提供非 `null` 的值。列表文档分别展示容器可空性、元素类型和元素规则。
 
@@ -932,9 +1482,9 @@ class LimitRequest extends AbstractDto
 
 ### 6.5 规则组、条件校验与同级引用
 
-**同级指同一个方法内的映射形参，或同一个 DTO 实例内的映射属性。** 通过父类或 Trait 引入的映射属性也计入。字段来源可以不同。每个前置方法、action、嵌套对象和列表元素都有独立的引用范围。前置方法与 action 即使使用同名字段也不能相互引用。
+**同级指同一个方法内的映射形参，或同一个 DTO 实例内的映射属性。** 第 4.5 节中通过父类或 Trait 引入的映射属性也计入。按最终属性集合检查引用，允许引用排列在后面的字段。字段来源可以不同。每个前置方法、action、嵌套对象和列表元素都有独立的引用范围。前置方法与 action 即使使用同名字段也不能相互引用。
 
-凡引用其他字段的规则，包括分支内的规则，均按同级 PHP 字段名查找目标。目标未声明、未映射或使用跨层路径时，扫描阶段抛出 `Annotation` 并指出方法或 DTO、当前字段、规则和目标。已声明但缺失的目标按规则自身语义处理。
+所有声明式跨字段规则，包括分支内的规则，均按同级 PHP 字段名查找目标。目标未声明、未映射或使用跨层路径时，扫描阶段抛出 `Annotation` 并指出方法或 DTO、当前字段、规则和目标。已声明但缺失的目标按规则自身语义处理。
 
 ```php
 #[Api]
@@ -959,10 +1509,63 @@ public function range(
 
 字段的 `validate`、列表的 `itemValidate`、每个 `WhenIn` 和 `WhenFieldIn` 的 `then`、`else` 各自成组。扫描时检查所有组，包括运行时可能永远不会命中的分支。声明错误抛出 `Annotation`，指出字段、规则组及相关规则。
 
+扫描通过后，按 `SkipConditionInterface` 将每组分成 `skipRules` 和 `rules`，各自保留声明顺序。分支节点保留在 `rules` 的原位置，`then`、`else` 分别构建自己的 `RuleGroup`。例如 `[Min(10), Optional(), Max(100), SkipIfIn([0], strict: true)]` 先检查 `Optional → SkipIfIn`，均未命中时才执行 `Min → Max`。不把分支内的跳过条件提到外层。
+
 - **同组规则名唯一。** 同一组中每个 `ruleName()` 只能出现一次。两个 `Min` 或两个 `WhenFieldIn` 即使参数不同也会报错。`WhenIn` 和 `WhenFieldIn` 可各声明一次，分别判断。不同组可复用同名规则。
 - **同组必填与跳过互斥。** `Required*`、`NotEmpty` 均不能与实现 `SkipConditionInterface` 的规则同组。即使调换顺序，`[new Optional(), new RequiredIf('mode', 1)]` 仍然报错。分支与外层分别检查。
 - **先判断跳过条件（OR）。** 内置和自定义跳过规则均通过 `shouldSkip(ValidateRequest $request): bool` 表达判断结果。按声明顺序检查，任一返回 `true` 就结束本组。`false` 表示本条件未命中，继续检查下一条。未声明跳过规则或全部未命中时，进入普通校验。
 - **再执行普通规则（AND）。** 按声明顺序依次执行，遇到分支时先完成选中的组，再继续外层。首条失败立即抛出 `ParamValidateFail`，报告实际失败的规则与字段路径。外层跳过时不进入分支，分支跳过时只结束该分支。第 6.1 节的结构与交付要求始终有效。
+
+**验证器无状态。** 内置和自定义验证器（含跳过条件和分支）在构造时只接收配置，内置规则的配置属性优先使用 `readonly`。校验时从当前上下文取值，在本次调用中判断，失败时按第 6.2 节解析消息。不得将输入、控制器、请求、DTO、校验上下文或本次失败原因保存在共享对象中。动态时间和 Context 值在运行时读取。例如第 6.6 节的 `TimestampBefore` 只保留阈值表达式，每次校验重新求值。自定义实现负责遵守此契约，框架不逐次克隆规则、重新实例化注解或反射检查对象内部状态。
+
+#### ValidateRequest 的只读查询
+
+`Func` 和自定义跳过规则都接收 `ValidateRequest`。以下三个查询直接读取第 6.1 节准备好的 `FieldValue`。省略 `$field` 或传 `null` 指当前字段，指定名称时只允许当前层已映射的 PHP 字段名。
+
+| 查询 | 结果 |
+| --- | --- |
+| `value(?string $field = null): mixed` | 解析值，含已补入的默认值。子 DTO 构造前为提交的对象数据或 `null` |
+| `isMissing(?string $field = null): bool` | 有效缺失状态 `fieldMissing` |
+| `hasSet(?string $field = null): bool` | 有效提交且解析值非 `null`。即 `!isMissing($field) && value($field) !== null` |
+
+自定义回调的动态引用只有执行时才能确定。查询按 PHP 名精确匹配，不解析外部别名或跨层路径。找不到定义时抛出 `InvalidArgumentException`，不当成缺键。标量元素的 `itemValidate` 只能查询当前元素，元素即使为 `null` 也实际存在。上下文不提供原始输入、HTTP 请求、控制器、已构造的当前 DTO 或写入接口。结构规则在内部读取保留的形态。
+
+```php
+final class OrderRules
+{
+    public static function valid(ValidateRequest $request): bool
+    {
+        $value = $request->value();
+        return is_int($value) && $value > 0 && $value % 2 === 0;
+    }
+
+    public static function fitsLimit(ValidateRequest $request): bool
+    {
+        $quantity = $request->value();
+        $limit = $request->value('limit');
+        return is_int($quantity) && is_int($limit) && $quantity <= $limit;
+    }
+}
+
+class QuantityRequest extends AbstractDto
+{
+    #[Param(validate: [new Func([OrderRules::class, 'fitsLimit'])])]
+    public int $quantity = 1;
+
+    #[Param(key: 'max_count')]
+    public int $limit = 10;
+}
+```
+
+| `QuantityRequest` 的输入 | 回调内对 `limit` 的 `value / isMissing / hasSet` | 结果 |
+| --- | --- | --- |
+| `{"quantity":9}` | `10 / true / false` | 通过，默认上限参与比较 |
+| `{"quantity":1,"max_count":"0"}` | `0 / false / true` | `quantity` 的 `Func` 失败 |
+| `{"quantity":1,"max_count":"bad"}` | 不调用 | `max_count` 转换失败 |
+
+另用 `?int $limit = null` 单独验证查询。缺键为 `null / true / false`，显式 `null` 为 `null / false / false`。回调按自己的约定处理空值。
+
+#### 同组多个跳过条件
 
 例如可空字段 `?int $value = null` 使用 `[new OptionalIfFieldUnset('a'), new OptionalIfFieldSet('b'), new Min(1)]`，`a`、`b` 均为已声明的可空整数，默认值为 `null`。
 
@@ -981,11 +1584,20 @@ public function range(
 | --- | --- | --- | --- |
 | `Required()` | 必须实际设置开关或字段，允许空串和空列表 | `x=0`、`x=false`、`x=''`、`x=[]` | 缺键，即使有默认值，或 `x=null` |
 | `NotEmpty()` | 名称等解析值必须非空，可用默认值 | `x='A'`、`x=0`、缺键且默认值为 `'A'` | `x=null`、`x=''`、`x=[]` |
-| `RequiredIf('mode', 1)` | 已设置的模式匹配时要求凭据 | `mode=0` 且缺 `x`，或 `mode=1, x='A'` | `mode=1` 且缺 `x` 或 `x=''` |
+| `RequiredIf('mode', 1)` | 已设置的模式匹配时要求提交当前字段 | `mode=0` 且缺 `x`，或 `mode=1, x=''` | `mode=1` 且缺 `x` 或 `x=null` |
 | `RequiredWith(['a', 'b'])` | 任一目标已设置且非空时要求配套字段 | `a='', b=null` 且缺 `x` | `a=0` 且缺 `x` |
 | `RequiredWithout(['a', 'b'])` | 任一目标未设置或为空时要求备用字段 | `a=0, b=1` 且缺 `x` | 仅传 `a=1`，或 `a=1, b=''` 且缺 `x` |
 
-后三条触发后都要求当前字段已设置且非空。未触发时该条通过，后续规则仍会执行。多目标条件按“任一”判断，`a=1` 且缺 `b` 时，`RequiredWith` 和 `RequiredWithout` 各自的触发条件都成立。
+**四条必填规则对当前字段的要求相同。** `Required` 无条件检查，后三条按表中的目标条件触发。触发后只判断当前字段的 `hasSet`，即 `!fieldMissing && parsedValue !== null`。未触发时该条通过，后续规则仍执行。目标字段的触发条件保持独立，多目标按“任一”判断。例如 `a=1` 且缺 `b` 时，`RequiredWith` 和 `RequiredWithout` 都会触发。
+
+| 当前字段状态 | `Required` 或已触发的条件必填规则 | `NotEmpty` |
+| --- | --- | --- |
+| 缺键或视为缺失，默认值为 `'A'` | 失败 | 通过 |
+| 缺键且无默认值，或显式 `null` | 失败 | 失败 |
+| 提交 `''` 或 `[]` | 通过 | 失败 |
+| 提交 `0`、`'0'` 或 `false` | 通过 | 通过 |
+
+表中各项均以输入处理和类型转换成功为前提。要求实际提交且非空时可同时声明 `Required` 和 `NotEmpty`。若非空要求只适用于某一模式，将两条规则放进同一选中分支。直接在 `RequiredIf` 后追加 `NotEmpty` 会让未触发的模式也执行非空检查。
 
 | 规则 | 场景与跳过条件 | 命中，跳过本组 | 未命中，继续判断 |
 | --- | --- | --- | --- |
@@ -994,10 +1606,10 @@ public function range(
 | `OptionalIfFieldSet('a')` | 已有模板时允许省略配置，当前未设置且目标已设置 | `a=0` 且缺 `x` | 都缺键，或 `a=1, x=''` |
 | `OptionalIfFieldIn('mode', [1, 2])` | 指定模式允许省略凭据，当前未设置且目标已设置并命中 | `mode=1` 且缺 `x` | 都缺键、`mode=3` 或 `mode=1, x=''` |
 | `OptionalUnlessFieldIn('mode', [1, 2])` | 凭据未设置时，若模式未设置或不在集合内就跳过 | 都缺键，或 `mode=3` 且缺 `x` | `mode=1` 且缺 `x`，或 `mode=3, x=''` |
-| `SkipIfEmpty()` | 搜索条件允许留空，暂按当前未设置或解析值为空判断，见第 11 节 | 缺键即使有默认值、`null`、`''`、`[]` | `0`、`'0'`、`false` |
+| `SkipIfEmpty()` | 只看解析值，和 `NotEmpty()` 的非空判断互补 | `null`、`''`、`[]`，包括补入的空默认值 | `0`、`'0'`、`false`、缺键但补入非空默认值 |
 | `SkipIfIn([0], strict: true)` | `0` 表示不限，当前解析值命中集合，包含补入的默认值 | `x=0`、缺键且默认值为 `0` | `x=null`、`x=1`、解析值为字符串 `'0'` |
 
-四条带同级条件的可选规则都要求当前字段未设置。即使目标满足条件，只要当前字段已设置，就要继续检查。未命中本身不会产生必填错误。`OptionalIfFieldIn` 和 `OptionalUnlessFieldIn` 的集合比较均支持 `strict`，暂定默认 `false`。
+四条带同级条件的可选规则都要求当前字段未设置。即使目标满足条件，只要当前字段已设置，就要继续检查。未命中本身不会产生必填错误。`OptionalIfFieldIn` 和 `OptionalUnlessFieldIn` 的集合比较均支持 `strict`，默认 `true`。
 
 **可选规则的组合。** `Optional()` 在解析值严格等于 `null` 时跳过本组，等价于 `SkipIfIn([null], strict: true)`。跳过不修改提交状态，显式清空仍可进入 `FILTER_PROVIDED`。
 
@@ -1012,8 +1624,8 @@ public function range(
 `WhenIn` 读取当前字段的解析值，`WhenFieldIn` 读取另一个同级字段的解析值。两者都允许补入的默认值参与判断，选中的规则始终校验被标注的当前字段。
 
 ```text
-WhenIn(array $values, array $then = [], array $else = [], bool $strict = false)
-WhenFieldIn(string $field, array $values, array $then = [], array $else = [], bool $strict = false)
+WhenIn(array $values, array $then = [], array $else = [], bool $strict = true)
+WhenFieldIn(string $field, array $values, array $then = [], array $else = [], bool $strict = true)
 ```
 
 - 按 `strict` 指定的比较方式判断解析值是否属于 `values`。命中选 `then`，未命中选 `else`。选择本身不会导致校验失败。选中的组为空时直接继续外层。
@@ -1061,7 +1673,7 @@ new WhenFieldIn(
 
 表中最后一行只跳过分支内的 `Max(500)`，仍会在外层 `Max(1000)` 失败。把同一条 `SkipIfIn` 移到最外层则会跳过整组。
 
-下面的凭据示例分别声明两个分支，允许同名规则出现在不同组。
+下面的凭据示例分别声明两个分支，允许同名规则出现在不同组。模式 1 要求提交凭据并满足长度，其他模式允许不填，但主动提交的非 `null` 凭据仍需满足长度。
 
 ```php
 class CredentialRequest extends AbstractDto
@@ -1116,11 +1728,36 @@ class BankRequest extends AbstractDto
 | 两项都缺失 | 缺键或 `null` | 通过 | 必填失败 |
 | 仅卡号有值 | 缺键或 `null` | 必填失败 | 必填失败 |
 | 两项都有非空值 | 缺键或 `null` | 必填失败 | 通过 |
-| 两项都缺失 | `''` | 长度失败 | 必填失败 |
+| 两项都缺失 | `''` | 长度失败 | 必填通过，长度失败 |
+| 仅卡号有值 | `''` | 必填通过，长度失败 | 必填通过，长度失败 |
 | 两项都有非空值 | `'abc'` | 长度失败 | 长度失败 |
 | 任意组合 | `'abcdef'` | 通过 | 通过 |
 
-`WhenIn` 只控制长度检查，不跳过同组的必填规则。这里显式指定 `strict: true`，防止空串与 `null` 宽松匹配后漏掉长度检查。同组仍禁止将 `Optional()` 与 `Required*` 搭配。
+`WhenIn` 只控制长度检查，不跳过同组的必填规则。这里显式写出默认值 `strict: true`，防止空串与 `null` 宽松匹配后漏掉长度检查。即使条件必填已触发，提交 `''` 也由 `MinLength` 报错。同组仍禁止将 `Optional()` 与 `Required*` 搭配。
+
+#### 条件必填与清空权限
+
+```php
+class UpdatePermissions extends AbstractDto
+{
+    #[Param(validate: [new InArray([0, 1], strict: true)])]
+    public int $mode;
+
+    #[ListParam(
+        itemType: ParamType::INT,
+        validate: [new RequiredIf('mode', 1, strict: true)],
+    )]
+    public ?array $permissions = null;
+}
+```
+
+| JSON 输入 | 结果 |
+| --- | --- |
+| `{"mode":0}` | 条件未触发，交付 `null`，`hasProvided('permissions')` 为 `false` |
+| `{"mode":1}` 或 `{"mode":1,"permissions":null}` | `RequiredIf` 失败 |
+| `{"mode":1,"permissions":[]}` | 通过，`toArray(AbstractDto::FILTER_PROVIDED, only: ['permissions'])` 返回 `['permissions' => []]`，业务可清空权限 |
+| `{"mode":1,"permissions":["7"]}` | 通过，交付 `[7]` |
+| `{"mode":1,"permissions":["x"]}` | 在 `permissions[0]` 转换失败，尚未执行 `RequiredIf` |
 
 #### 默认值与提交状态的对照
 
@@ -1129,10 +1766,10 @@ class BankRequest extends AbstractDto
 | 跳过规则 | 缺少 `limit`，默认值为 `0` | 显式提交 `limit=0` |
 | --- | --- | --- |
 | `Optional` | 解析值非 `null`，`Min(1)` 失败 | `Min(1)` 失败 |
-| `SkipIfEmpty` | 未设置，跳过并交付 `0` | `0` 非空，`Min(1)` 失败 |
+| `SkipIfEmpty` | 默认值 `0` 非空，`Min(1)` 失败 | `0` 非空，`Min(1)` 失败 |
 | `OptionalIfFieldUnset('mode')` | 两个字段均未设置，跳过并交付 `0` | 当前字段已设置，`Min(1)` 失败 |
 
-后两行因缺键交付的 `0` 均不进入 `FILTER_PROVIDED`。
+只有最后一行在缺键时跳过，默认值 `0` 不进入 `FILTER_PROVIDED`。若改为 `int $limit = 5` 配合 `SkipIfEmpty()` 和 `Min(10)`，缺键和显式提交 `5` 均在 `Min` 失败。
 
 例如 `#[Param] public ?int $mode = 0;` 与 `#[Param] public ?string $text = null;` 属于同一 DTO。对 `text` 分别单独使用以下两条规则，且请求均省略 `text`。
 
@@ -1150,10 +1787,12 @@ class BankRequest extends AbstractDto
 
 #### 同级金额区间
 
-对于订单约定“两个金额均为 0 表示不限，否则上限大于下限”，应保留 `0` 参与分支判断。
+订单金额区间的两端都缺失时不更新，均为 `0` 时表示不限。启用限制时必须同时提交上下限，并满足 `0 < minOrderAmount < maxOrderAmount`。保留 `0` 参与分支判断。
+
+多个支付渠道共用相同字段和校验时，用 PHP Trait 一起复用。字段作为使用该 Trait 的 DTO 自身属性参与扫描，无需额外的规则集合注解。
 
 ```php
-class OrderLimits extends AbstractDto
+trait HasOrderAmountLimit
 {
     #[Param(
         treatAsMissing: [null, ''],
@@ -1177,9 +1816,24 @@ class OrderLimits extends AbstractDto
     )]
     public ?int $maxOrderAmount = null;
 }
+
+class OrderLimits extends AbstractDto
+{
+    use HasOrderAmountLimit;
+}
+
+class UpdateMerchantLimits extends AbstractDto
+{
+    use HasOrderAmountLimit;
+
+    #[Param(validate: [new Min(1)])]
+    public int $merchantId;
+}
 ```
 
 本例将原始 `null` 和空串视为缺失。处理后两端都缺失时不更新，只有一端有值时校验失败。`'0'` 与 `0` 经过整数转换后组成合法的零值区间。`0 / 100` 和 `10 / 10` 均失败，`10 / 20` 通过。
+
+`OrderLimits` 接收 `{"minOrderAmount":10,"maxOrderAmount":20}`，`UpdateMerchantLimits` 另传 `"merchantId":7`。两者都在各自的同级字段中查找上下限。第二个 DTO 更新时使用 `only: ['minOrderAmount', 'maxOrderAmount']` 排除定位字段，得到相同的两项更新值。
 
 #### 嵌套对象的同级边界
 
@@ -1237,7 +1891,9 @@ class PriceRequest extends AbstractDto
 
 `Equal` 与 `Different` 的比较参数为 `string|int|float|bool|null $compare`，保留传入的类型。例如 `Equal(true, strict: true)` 接受布尔值 `true`，拒绝整数 `1`。`Different(false, strict: true)` 拒绝布尔值 `false`，接受整数 `0`。`Different(null, strict: true)` 拒绝 `null`，接受空串。比较参数的类型与第 5.4 节的请求字段转换相互独立。
 
-凡支持 `strict` 的规则暂定默认 `false`，是否改为 `true` 见第 11 节。以集合 `[0]` 为例，`InArray` 命中即通过，`NotInArray` 命中即失败，`SkipIfIn` 命中跳过本组，`WhenIn` 命中选 `then`。下表只比较值，涉及 `hasSet` 的规则还须满足第 6.5 节对应的前提。
+所有支持 `strict` 的规则默认 `true`。按转换后的类型严格比较，业务需要宽松比较时在对应规则显式写 `strict: false`。涉及 `InArray`、`NotInArray`、`Equal`、`Different`、`Enum`、`EqualToField`、`DifferentFromField`、`DistinctInArray`、`SkipIfIn`、`WhenIn`、`WhenFieldIn`、`RequiredIf`、`OptionalIfFieldIn`、`OptionalUnlessFieldIn`。这个开关不改变输入转换和 `treatAsMissing`、`treatAsNull` 的严格匹配。
+
+以集合 `[0]` 为例，`InArray` 命中即通过，`NotInArray` 命中即失败，`SkipIfIn` 命中跳过本组，`WhenIn` 命中选 `then`。下表只比较值，涉及 `hasSet` 的规则还须满足第 6.5 节对应的前提。
 
 | 字段声明 | 原始输入 | 解析值 | `strict: false` | `strict: true` |
 | --- | --- | --- | --- | --- |
@@ -1245,6 +1901,11 @@ class PriceRequest extends AbstractDto
 | `string $x` | `"0"` | `'0'` | 命中 | 未命中 |
 | `?int $x = null` | 显式 `null` | `null` | 命中 | 未命中 |
 | `bool $x` | `false` | `false` | 命中 | 未命中 |
+| `float $x` | `"0"` | `0.0` | 命中 | 未命中 |
+| `string $x` | `"00"` | `'00'` | 命中 | 未命中 |
+| `string $x` | `""` | `''` | 未命中 | 未命中 |
+
+例如浮点字段比较零值使用 `Equal(0.0)`。编码字段用 `string` 保留前导零，白名单也写字符串。整数值枚举的 `Enum(Status::class)` 接受整型字段转换后的 `1`，不接受字符串字段的 `'1'`。若列表未声明 `itemType`，`DistinctInArray()` 允许 `[1, "1"]`，显式使用 `strict: false` 则判为重复。
 
 #### 数值、精度与金额
 
@@ -1277,7 +1938,9 @@ class AmountRequest extends AbstractDto
 }
 ```
 
-上例中 `'-100.01'` 通过精度检查，在 `Min(0)` 失败。JSON 布尔值 `true` 不能转成金额 `'1'`，即使业务规则跳过也无法交付。需要保留输入格式时，客户端传字符串，字段也声明为 `string`。JSON 数字解码或 `float` 转换可能丢失末尾的零和原始指数写法。必须恰好两位小数时使用 `Regex`。若按最小货币单位传整数，可直接声明 `int` 并配合 `Min(0)`。
+上例中 `'-100.01'` 通过精度检查，在 `Min(0)` 失败。JSON 布尔值 `true` 不能转成金额 `'1'`，转换阶段立即失败，不执行 `Decimal` 或 `Min`。需要保留输入格式时，客户端传字符串，字段也声明为 `string`。JSON 数字解码或 `float` 转换可能丢失末尾的零和原始指数写法。必须恰好两位小数时使用 `Regex`。若按最小货币单位传整数，可直接声明 `int` 并配合 `Min(0)`。
+
+**浮动金额的文本格式。** 商户配置若允许负数、用 `0` 关闭浮动，并要求整数部分 1～8 位、小数部分最多两位，可在 `string` 字段声明 `#[Param(validate: [new Regex('/^-?[0-9]{1,8}(?:\.[0-9]{1,2})?$/D')])]`。表单 `'0'`、`'-0.01'`、`'99999999.99'` 通过，`'1.234'`、`'1e2'` 和 `'000000001.00'` 失败。最后一项数值为 1，整数部分却有九位。`Decimal(2)` 约束小数位数，`Between` 约束数值范围，两者组合也不能表达整数部分的文本长度。
 
 #### 字符、格式与长度
 
@@ -1330,6 +1993,25 @@ class AmountRequest extends AbstractDto
 
 **时间戳。** `Timestamp`、`TimestampAfter` 和 `TimestampBefore` 均要求合法的整数秒时间戳，支持整数及整数字符串。浮点数、小数文本、科学计数法和超出范围的值均失败。例如 `TimestampAfter('1700000000')` 接受 `1700000001`，拒绝 `1700000000.5`、`'1e11'` 和 `'1e999'`。使用时间戳比较规则时无需额外声明 `Timestamp()`。
 
+**动态时间阈值。** `TimestampBefore` 和 `TimestampAfter` 的比较阈值可用固定整数秒，也可用以 `now` 开头、PHP `strtotime` 支持的相对时间表达式，例如 `'now +30sec'`、`'now +30 seconds'` 和 `'now -30 seconds'`。只有规则声明的阈值可以使用表达式，客户端字段仍须满足上面的整数秒约束。
+
+```php
+#[Param(
+    from: ParamFrom::JSON,
+    validate: [new TimestampBefore('now +30sec')],
+)]
+public int $timestamp;
+```
+
+上例用于请求签名的时间检查，只限制上界。若还要限制过早的请求，可同时声明 `new TimestampAfter('now -30 seconds')`。两个比较均不含边界。无效阈值属于声明错误，扫描时抛出 `Annotation`。动态阈值只缓存表达式，每次执行规则时相对于当时的时间求值，不缓存扫描时或上一次执行的结果。
+
+| 同一份规则定义 | 验证时刻（Unix 秒） | 输入 `timestamp` | 预期 |
+| --- | --- | --- | --- |
+| `TimestampBefore('now +30sec')` | `1700000000` | `1700000029` / `1700000030` | 前者通过，后者等于上界，失败 |
+| 复用上行定义 | `1700000001` | `1700000030` | 上界变为 `1700000031`，通过 |
+| `TimestampAfter('now -30 seconds')` | `1700000000` | `1699999970` / `1699999971` | 前者等于下界，失败，后者通过 |
+| `TimestampBefore('now +30sec')` | 任意 | `'now'` / `'1e3'` | 均不符合整数秒要求 |
+
 #### 结构、去重、上传与自定义
 
 | 规则 | 使用场景与条件 | 通过 | 失败 |
@@ -1341,7 +2023,7 @@ class AmountRequest extends AbstractDto
 | `IsFile(maxSize: 1024, allowExt: ['png'])` | 成功上传，大小按字节，扩展名转小写后匹配 | `a.PNG`，1024 字节 | `a.png`，1025 字节，或 `a.jpg`，512 字节 |
 | `Func([OrderRules::class, 'valid'])` | 自定义校验，示例回调要求当前值为正偶数 | `2` | `3` |
 
-**容器形态。** `IsObject()`、`IsList()`、嵌套 DTO 和 `ListParam` 检查当前有效值的容器形态。当 JSON 输入未被替换时，按第 5.3 节区分对象和列表，包括空对象和只有数字键的对象。若原始值处理后改用默认值或 `null`，按替换后的值判断，`null` 既非对象也非列表。仅有 PHP 数组时，从下标 0 开始的连续整数键数组及空数组为列表，其余数组按对象判断。
+**容器形态。** `IsObject()`、`IsList()`、嵌套 DTO 和 `ListParam` 检查当前有效值的容器形态。当 JSON 输入未被替换时，按第 5.3 节区分对象和列表，包括空对象和只有数字键的对象。处理器返回新值时，以返回值的形态为准。返回 `stdClass` 表示对象，返回 PHP 数组按下述数组规则判定。业务规则读取对象数据时仍使用 PHP 数组。若改用默认值或 `null`，按替换后的值判断，`null` 既非对象也非列表。仅有 PHP 数组时，从下标 0 开始的连续整数键数组及空数组为列表，其余数组按对象判断。
 
 普通业务规则使用解析值。JSON 对象和列表在 `Func` 的校验上下文中均为 PHP 数组，普通长度规则按当前层的元素个数计算。下表以 `#[Param] public array $extra;` 为例，各规则独立执行。
 
@@ -1358,7 +2040,7 @@ class AmountRequest extends AbstractDto
 
 普通 `#[Param] array` 需要限制容器形态时才额外使用这两条规则。嵌套 DTO 和 `#[ListParam]` 自带结构检查，无需重复声明。第 5 节的结构绑定要求始终有效。
 
-去重使用转换后的元素，声明 `itemType: ParamType::INT` 时输入 `[1, "1"]` 会先转为 `[1, 1]`。`Func` 接收校验上下文，返回 `true` 通过，返回 `false` 触发当前字段校验失败。自定义业务逻辑同样遵守本组跳过和同级引用范围。
+去重使用转换后的元素，声明 `itemType: ParamType::INT` 时输入 `[1, "1"]` 会先转为 `[1, 1]`。`Func` 接收第 6.5 节的 `ValidateRequest`，返回 `true` 通过，返回 `false` 触发当前字段校验失败。自定义业务逻辑同样遵守本组跳过和同级引用范围。
 
 ## 7. 公共字段与控制器生命周期
 
@@ -1366,14 +2048,14 @@ class AmountRequest extends AbstractDto
 
 #### 一个登录检查
 
-以下独立示例中，业务希望缺少 Cookie、长度不符和会话失效都返回 401。前置方法用可空形参接收会话，自行检查，成功后把管理员保存在控制器属性上。`findActiveAdmin` 由业务实现，仅在会话有效且管理员可用时返回该管理员，否则返回 `null`。
+管理后台通常只需一个 `checkLogin`。以下示例把缺少 Cookie、长度不符和会话失效都处理为 401。`findActiveAdmin` 由业务实现，仅在会话有效且管理员可用时返回该管理员。`ProfileController` 只继承一个检查，单独使用时可省略 `order`。这里写出 `10`，便于第 7.3 节的其他子类继续增加检查。
 
 ```php
 abstract class SessionBase extends AnnotationController
 {
     protected ?AdminUser $who = null;
 
-    #[OnRequest]
+    #[OnRequest(order: 10)]
     protected function checkLogin(
         #[Param(from: ParamFrom::COOKIE, key: 'admin_session')]
         ?string $session = null,
@@ -1401,6 +2083,143 @@ class ProfileController extends SessionBase
 
 若希望缺键或格式不符走统一参数异常，可像下文 `AdminBase` 那样使用 `string $session` 和 `Length(32)`。此时参数校验失败会进入 `onException`，不会调用 `checkLogin`。格式正确但会话失效时才由方法写入 401。两种方式都无需额外的验证失败回调。
 
+#### 只用普通形参的后台表单接口
+
+下面保留后台表单常用的会话读取顺序。基类用一个 `#[Param]` 接收会话，子类分别声明登录、个人信息、订单详情和分页查询。四个接口都使用 POST，只有登录豁免 `checkLogin`。`findAdminBySession`、登录和订单查询由业务实现。
+
+```php
+abstract class FormAdminBase extends AnnotationController
+{
+    protected ?AdminUser $who = null;
+
+    #[OnRequest]
+    protected function checkLogin(
+        #[Param(
+            from: [ParamFrom::COOKIE, ParamFrom::POST, ParamFrom::GET],
+            key: 'admin_session',
+            validate: [new Required(), new Length(32)],
+        )]
+        string $session,
+    ): bool {
+        $admin = $this->findAdminBySession($session);
+        if ($admin === null) {
+            $this->writeJson(401, null, '登录已失效');
+            return false;
+        }
+        if ($admin->isForbid == 1) {
+            $this->writeJson(403, null, '已被禁止登录');
+            return false;
+        }
+        $this->who = $admin;
+        return true;
+    }
+}
+
+class FormOrders extends FormAdminBase
+{
+    #[Api(
+        allowMethod: HttpMethod::POST,
+        paramFrom: ParamFrom::POST,
+        ignoreOnRequest: ['checkLogin'],
+    )]
+    public function login(
+        #[Param(validate: [new NotEmpty()])] string $account,
+        #[Param(validate: [new NotEmpty()])] string $password,
+    ): void {
+        $this->loginWithPassword($account, $password);
+    }
+
+    #[Api(allowMethod: HttpMethod::POST)]
+    public function profile(): void
+    {
+        $this->writeJson(200, ['adminId' => $this->who->adminId]);
+    }
+
+    #[Api(allowMethod: HttpMethod::POST, paramFrom: ParamFrom::POST)]
+    public function info(
+        #[Param(validate: [new NotEmpty()])] string $orderNum,
+    ): void {
+        $this->showOrder($this->who, $orderNum);
+    }
+
+    #[Api(allowMethod: HttpMethod::POST, paramFrom: [ParamFrom::GET, ParamFrom::POST])]
+    public function list(
+        #[Param(validate: [new Min(1)])] int $page = 1,
+        #[Param(key: 'q', validate: [new Optional(), new MinLength(2)])]
+        ?string $keyword = null,
+    ): void {
+        $this->listOrders($this->who, $page, $keyword);
+    }
+}
+```
+
+例如访问 `list?q=book`，表单只提交有效的 `admin_session`。框架先用 `[$session]` 调用 `checkLogin`，放行后调用原生 `onRequest('list')`，再用 `[1, 'book']` 调用 `list`。三个方法不拼接参数。`profile` 自身没有形参，仍须鉴权。若还要支持 GET 或 JSON 接口，可把公共会话来源改为请求头或 Cookie，见第 9.3 节。
+
+#### 多个普通形参共用一份 JSON 报文
+
+代理接口从同一份 JSON 中读取公共鉴权字段和订单查询条件。`checkSign` 的三个形参分别指定 `from`，子类的 `orderList` 只声明自己的两个字段。两个方法独立校验，共用本次分发的 JSON 解析结果。
+
+```php
+abstract class AgentApiBase extends AnnotationController
+{
+    protected ?AgentUser $who = null;
+
+    #[OnRequest]
+    protected function checkSign(
+        #[Param(from: ParamFrom::JSON, validate: [new NotEmpty()])]
+        string $agentAccount,
+        #[Param(from: ParamFrom::JSON, validate: [new NotEmpty()])]
+        string $sign,
+        #[Param(from: ParamFrom::JSON, validate: [new TimestampBefore('now +30 seconds')])]
+        int $timestamp,
+    ): bool {
+        $body = (string) $this->request()->getBody();
+        $agent = $this->authenticateAgent($agentAccount, $sign, $timestamp, $body);
+        if ($agent === null) {
+            $this->writeJson(401, null, '认证失败');
+            return false;
+        }
+        if ($agent->isForbid == 1) {
+            $this->writeJson(403, null, '账户已被禁用');
+            return false;
+        }
+
+        $this->who = $agent;
+        return true;
+    }
+}
+
+class AgentOrder extends AgentApiBase
+{
+    #[Api(allowMethod: HttpMethod::POST, paramFrom: ParamFrom::JSON)]
+    public function orderList(
+        #[Param(validate: [new Min(1)])] int $page = 1,
+        #[Param(validate: [new Optional(), new InArray([1000, 2000, 3000], strict: true)])]
+        ?int $orderStatus = null,
+    ): void {
+        $this->listOrders($this->who, $page, $orderStatus);
+    }
+
+    #[Api(allowMethod: HttpMethod::POST)]
+    public function profile(): void
+    {
+        $this->writeJson(200, ['agentId' => $this->who->agentId]);
+    }
+}
+```
+
+`authenticateAgent` 由业务实现，负责查询账号、按协议确定签名覆盖范围并验签，失败返回 `null`。传入完整原文可保留未映射字段。示例中的时间规则只限制上界，见第 6.6 节。`listOrders` 由业务按已认证的代理查询订单。
+
+以下输入假设验证时刻为 `1700000000`，测试替身接受示例签名。
+
+```json
+{"agentAccount":"A1","sign":"demo","timestamp":"1700000000","orderStatus":"2000","extra":"keep"}
+```
+
+`checkSign` 收到 `['A1', 'demo', 1700000000]`，验签原文仍含 `extra`。放行后先执行原生 `onRequest('orderList')`，再用 `[1, 2000]` 调用 `orderList`。`profile` 没有业务参数，仍执行同一鉴权。
+
+本例的签名字段位于 JSON 内，绑定 `checkSign` 时就要解析正文。第 3.3 节的回调从请求头取签名，可在解析 JSON 之前拒绝请求。若协议按完整字段集合验签，由业务依照协议处理原文。HTTP 的 `$this->json()` 会独立解码，且不使用第 5.3 节的 `JSON_BIGINT_AS_STRING`。例如在 64 位 PHP 上，数字 `9223372036854775809` 经注解解码保留为字符串，原生方法会得到浮点数。
+
 #### 多个前置方法与三种签名
 
 业务字段优先通过 PHP 继承和 Trait 复用。例如分页字段可以放入抽象父类，租户信息可以放入 Trait。
@@ -1423,7 +2242,7 @@ class OnRequest
 }
 ```
 
-前置方法必须为 `protected`、非静态，显式返回 `bool`。每个方法只注册一次，不能同时作为 `#[Api]`。按照第 2.3 节检查签名，所有顶层字段都必须显式指定 `from`。不合规的声明在扫描阶段抛出 `Annotation`。
+前置方法必须为 `protected`、非静态，显式返回 `bool`。每个方法只注册一次，遵循第 2.2 节的保留方法限制，不能同时标注 `#[Api]` 或 `#[PreCall]`。按照第 2.3 节检查签名，所有顶层字段都必须显式指定 `from`。不合规的声明在扫描阶段抛出 `Annotation`。
 
 同一个控制器可以同时使用三种前置方法。框架仅在方法声明了 DTO 参数时构造请求 DTO。
 
@@ -1478,7 +2297,7 @@ abstract class AdminBase extends AnnotationController
     #[OnRequest(order: 30)]
     protected function checkPermission(): bool
     {
-        if (!$this->canAccess($this->who, $this->getActionName())) {
+        if (!$this->canAccess($this->who, static::class, $this->getActionName())) {
             $this->writeJson(403, null, '没有操作权限');
             return false;
         }
@@ -1502,7 +2321,7 @@ abstract class AdminBase extends AnnotationController
 }
 ```
 
-上例的租户选择、管理员查询、权限判断、放行策略和日志记录由业务实现。`findActiveAdmin` 只返回指定租户下通过会话检查的有效管理员，失败时返回 `null`。`allowAction` 接受可空的管理员，拒绝时由业务决定响应。依赖 action 字段的权限检查见第 9.4 节。
+上例的租户选择、管理员查询、权限判断、放行策略和日志记录由业务实现。`findActiveAdmin` 只返回指定租户下通过会话检查的有效管理员，失败时返回 `null`。`canAccess` 同时接收具体控制器类名和 action 名，可区分订单和商户各自的 `info`。`allowAction` 接受可空的管理员，拒绝时由业务决定响应。依赖 action 字段和目标记录的检查见第 9.4 节。
 
 ### 7.2 继承、重写与排序
 
@@ -1511,12 +2330,19 @@ abstract class AdminBase extends AnnotationController
 | 子类行为 | 生效实现 | 生效顺序 |
 | --- | --- | --- |
 | 不重写 | 继承父类实现 | 保持原顺序 |
-| 新增 `#[OnRequest]` | 新方法 | 未指定时为 `0` |
+| 新增 `#[OnRequest]` | 新方法 | 未指定时保留 `null`，不自动分配顺序 |
 | 重写并声明 `#[OnRequest]` | 子类实现 | `order` 为 `null` 时继承最近一次生效的顺序 |
 | 重写并指定 `order` | 子类实现 | 使用新值，显式 `0` 同样有效 |
 | 重写但遗漏 `#[OnRequest]` | 扫描失败 | 即使更下层重新标注也不能掩盖中间层错误 |
 
 重写遵循 PHP 签名兼容规则。形参模式必须完整重写字段注解，父子方法的 `#[Param]` 不合并。框架只调用最终生效的方法。是否调用 `parent::方法名(...)` 由子类决定。`final` 禁止重写，仍允许接口显式豁免。
+
+**先确定控制器顺序，再按接口豁免。** 以具体控制器完成同名覆盖后的方法表为准，包含父类和子类的全部生效前置方法。
+
+- 没有前置方法时使用空列表。只有一个时可省略 `order`。
+- 有两个及以上时，每个方法都必须有明确且唯一的整数顺序。重写时继承到的整数也有效。`null` 表示尚未确定顺序，`0` 和负数均是有效顺序。
+- 多个方法中有顺序未指定或重复时，扫描抛出 `Annotation`，指出具体控制器、未指定顺序的方法或冲突的顺序和方法名。即使各接口豁免后都只剩一个方法，扫描仍失败。
+- 按整数升序排列一次。父子关系只决定继承和覆盖，不作为排序条件。禁止依赖方法声明位置或反射返回顺序。
 
 ```php
 class OrderController extends AdminBase
@@ -1528,9 +2354,9 @@ class OrderController extends AdminBase
             key: 'x-admin-session',
             validate: [new Length(32)],
         )]
-        string $session,
+        string $token,
     ): bool {
-        return parent::checkLogin($session);
+        return parent::checkLogin($token);
     }
 
     #[OnRequest(order: 25)]
@@ -1546,7 +2372,7 @@ class OrderController extends AdminBase
 }
 ```
 
-先完成同名覆盖，再检查不同方法的最终 `order`。重复时抛出 `Annotation`，指出控制器、冲突顺序和方法名。按整数升序排列，最后才应用各 action 的豁免。两个首次声明且均省略 `order` 的方法同为 `0`，也属于冲突。禁止依赖声明位置或反射返回顺序。
+子类的 `checkLogin` 沿用父类的 `20`，将形参改名为 `$token`，外部键改为 `x-admin-session`。框架按位置传入字符串，不使用父类的 `session` 作命名参数。新增的 `checkMerchant` 用 `25` 插入两个继承方法之间。
 
 上例的前置顺序为 `10 checkTenant → 20 checkLogin → 25 checkMerchant → 30 checkPermission`。登录字段只从请求头读取一次，父类接收子类显式传入的值，不重复绑定。若租户检查返回 `false`，连登录字段都不会读取。
 
@@ -1557,10 +2383,12 @@ class OrderController extends AdminBase
 ```php
 class Auth extends AdminBase
 {
+    protected const SKIP_ACCOUNT_CHECKS = ['checkLogin', 'checkPermission'];
+
     #[Api(
         allowMethod: HttpMethod::POST,
         paramFrom: ParamFrom::POST,
-        ignoreOnRequest: ['checkLogin', 'checkPermission'],
+        ignoreOnRequest: self::SKIP_ACCOUNT_CHECKS,
     )]
     public function login(
         #[Param(validate: [new NotEmpty()])] string $account,
@@ -1598,21 +2426,119 @@ class Auth extends AdminBase
 
 豁免时由业务保证剩余方法的依赖成立。上例 `login` 同时豁免登录与权限检查，因为 `checkPermission` 依赖 `checkLogin` 写入的管理员。`info` 只豁免权限检查，仍可读取已认证的管理员。框架不根据属性访问推断或补执行前置方法。
 
+#### 继承后的豁免范围
+
+豁免按方法名作用于具体控制器的最终实现。子类重写 `checkLogin` 后，继承来的 `login` 仍豁免它。子类新增的其他检查默认执行。被豁免的方法仍须满足声明和排序约束，只在生成各 action 的执行列表时被移除。保留方法的相对顺序不变。
+
+多个接口可复用上例的 `self::SKIP_ACCOUNT_CHECKS`。`self::` 指向声明该 action 的类。子类仅重定义同名常量不会改变继承来的注解。需要调整某个接口时，重写该 action 并按第 2.2 节完整声明 `#[Api]`。
+
+例如新增 `checkMerchant` 依赖管理员身份，宜将它声明在商户控制器或商户专用基类中。若加到 `AdminBase`，`Auth::login` 也会执行这项检查，即使它已经豁免 `checkLogin` 和 `checkPermission`。不要依赖框架自动跳过关联方法。
+
+#### 只在特定控制器检查超级管理员权限
+
+沿用第 7.1 节的 `SessionBase`。只有 `Administrator` 新增 `checkSuper`，其他继承同一基类的控制器不受影响。`listAdmins()` 由业务实现。
+
+```php
+class Administrator extends SessionBase
+{
+    #[OnRequest(order: 20)]
+    protected function checkSuper(): bool
+    {
+        if ($this->who->isSuper !== 1) {
+            $this->writeJson(403, null, '仅超级管理员可操作');
+            return false;
+        }
+        return true;
+    }
+
+    #[Api]
+    public function list(): void
+    {
+        $this->writeJson(200, $this->listAdmins());
+    }
+
+    #[Api(ignoreOnRequest: ['checkSuper'])]
+    public function me(): void
+    {
+        $this->writeJson(200, ['adminId' => $this->who->adminId]);
+    }
+}
+```
+
+#### 同时支持游客和登录用户
+
+仅当同一接口需要根据登录状态返回不同内容时，才需要把“解析身份”和“要求登录”拆开。本例缺少 Cookie 时允许游客浏览，携带无效会话时返回 401。完全公开的接口连会话也不读取。
+
+```php
+class Catalog extends AnnotationController
+{
+    protected ?User $who = null;
+
+    #[OnRequest(order: 10)]
+    protected function resolveUser(
+        #[Param(from: ParamFrom::COOKIE, key: 'user_session')]
+        ?string $session = null,
+    ): bool {
+        if ($session === null) {
+            return true;
+        }
+
+        $this->who = $this->findActiveUser($session);
+        if ($this->who === null) {
+            $this->writeJson(401, null, '会话无效');
+            return false;
+        }
+        return true;
+    }
+
+    #[OnRequest(order: 20)]
+    protected function requireLogin(): bool
+    {
+        if ($this->who === null) {
+            $this->writeJson(401, null, '请先登录');
+            return false;
+        }
+        return true;
+    }
+
+    #[Api(ignoreOnRequest: ['requireLogin'])]
+    public function detail(#[Param] int $id): void
+    {
+        $this->writeJson(200, $this->productDetail($id, $this->who));
+    }
+
+    #[Api]
+    public function favorites(): void
+    {
+        $this->writeJson(200, $this->favoriteProducts($this->who));
+    }
+
+    #[Api(ignoreOnRequest: ['resolveUser', 'requireLogin'])]
+    public function publicConfig(): void
+    {
+        $this->writeJson(200, ['currency' => 'CNY']);
+    }
+}
+```
+
+`findActiveUser`、`productDetail` 和 `favoriteProducts` 由业务实现。`?string $session = null` 允许缺键时传入 `null`，`resolveUser` 仍被调用。`ignoreOnRequest` 才会移除整个前置方法。第 9.3 节列出三种接口的调用和文档结果。
+
 ### 7.4 分发与中断
 
-**先执行所有生效的 `#[OnRequest]`，再执行原生 `onRequest($action)`。两者全部放行后才开始绑定 action 参数。** `order` 只对注解前置方法排序。原生方法的位置固定，不参与排序或接口豁免。
+HTTP 4.x 的 `final public function __hook(): void` 是唯一生命周期入口。注解控制器只重写 `protected function __executeAction(?string $action): void`，不调用父类默认执行策略。这样带必填参数的 action 也能被调用，且原生 `onRequest` 只调用一次。
 
-分发入口先确认目标已注册为 action。未注册的目标按第 2.2 节处理。已注册接口按以下顺序执行。
+先按第 2.2 节确认 action 已注册。未注册时调用 `actionNotFound` 后立即返回。已注册接口在 `__executeAction` 内依次执行以下步骤。
 
 1. 执行类级 `PreCall`。
-2. 检查 HTTP 方法。
-3. 注入控制器属性。
+2. 将请求实际方法与 `allowMethod` 精确比较。不匹配时抛出 `RequestMethodNotAllow`。
+3. 按第 7.5 节向当前实例注入控制器属性一次。
 4. 按第 7.2、7.3 节确定的顺序逐个执行 `#[OnRequest]`。每次只绑定、校验当前方法的参数，按需构造 DTO，然后立即调用。只有返回 `true` 才进入下一步。
 5. 调用一次原生 `onRequest($action)`。即使没有生效的注解前置方法也执行此步。只传 action 名，返回 `true` 或 `null` 均放行。
 6. 绑定和校验 action 参数，按需构造业务 DTO。
 7. 执行方法级 `PreCall`。
-8. 调用 action，暂存其返回的转发路径。
-9. 在 `finally` 中调用一次 `afterAction($action)`。
+8. 按位置展开参数并调用 action，忽略返回值。业务方法建议声明 `void`，不强制。
+
+原生 `onRequest` 遵循 PHP 的方法分派规则。到达第 5 步时，框架仅调用最终生效的实现一次。子类重写后如需执行父类逻辑，须自行调用 `parent::onRequest($action)` 并处理返回值。即使所有 `#[OnRequest]` 均已豁免，第 5 步仍然保留。
 
 #### 中断与异常
 
@@ -1625,19 +2551,30 @@ class Auth extends AdminBase
 | 前置方法或 action 参数绑定失败 | 仅完成此前的阶段 | 当前待绑定的方法不执行，异常交给 `onException` |
 | HTTP 方法检查、属性注入或业务调用抛出异常 | 保留此前已完成的处理 | 异常交给 `onException`，停止后续业务阶段 |
 
-返回 `false` 是正常业务中断。框架不因此调用 `onException`，也不代写响应。调用方可先写入响应再返回 `false`。若抛出异常，即使 `onException` 正常返回也不恢复原流程。
+前置阶段返回 `false` 是正常中断。框架不因此调用 `onException`，也不代写响应。业务可先写入响应再返回 `false`。action 自己返回 `false`、字符串或对象均无分发含义。
 
-已注册接口在正常返回、提前中断、异常或返回转发路径时均执行第 9 步，包含 `onException` 再次抛出异常的情况。`afterAction` 自身抛出的异常交给 `onException`，不重复执行 `afterAction`。
+**异常与收尾。** 注解层不包裹第二套生命周期。`__executeAction` 抛出的异常由 HTTP 的 `__hook` 交给 `onException`。处理器正常返回时不恢复中断的业务步骤，重新抛出时由外层分发器接收。无论是否命中接口，凡已进入 `__hook` 均在其 `finally` 中执行一次 `afterAction`。收尾异常独立交给 `onException`，不再次收尾。
 
-**只有 action 和 `afterAction` 均正常完成，才把 action 返回的转发路径交给分发器。** 任一阶段中断或抛出异常均取消本次转发。即使 `onException` 处理异常后正常返回，也不恢复暂存的路径。
+| 请求到达的位置 | 预期行为 | `afterAction` 次数 |
+| --- | --- | --- |
+| 未找到控制器，或路由回调自行完成响应 | 没有进入控制器生命周期 | 0 |
+| FastRoute 判定方法不允许，未配置自定义回调 | HTTP 默认返回 405 和 `Allow`，不调用注解方法检查 | 0 |
+| 控制器存在，方法不存在、名称大小写不符或没有 `#[Api]` | `actionNotFound`，跳过步骤 1～8 | 1 |
+| 已注册 action，步骤 2 拒绝实际方法 | `RequestMethodNotAllow` 交给 `onException`，由异常处理策略决定响应 | 1 |
+| 正常完成、任一前置阶段中断、绑定失败或业务抛错 | 只执行已到达的步骤，保留业务已写入的响应 | 1 |
+| action 抛出 A，收尾另抛出 B | `onException` 依次收到 A、B。两个异常均重抛时由 HTTP 的异常链向外传递 | 1 |
 
-**JSON 按需解析。** 扫描只检查来源配置。请求处理中，若前置方法只读 Cookie 并返回 `false`，即使 action 声明了 JSON 来源且请求体格式错误，也按前置方法的结果中断。若前置方法自身需要读取 JSON，格式错误会在调用该方法前进入 `onException`。同一请求内可复用已解码的 JSON，保留原始报文。每个方法仍独立绑定，不能提前校验后续方法的字段。
-
-`AnnotationController::__hook()` 统一编排上述阶段，避免与 HTTP 父类重复调用原生 `onRequest`、action 或 `afterAction`。未注册路径的清理细节留给 RFC-0003。
+**按需绑定。** 类级回调、属性注入和每个前置方法只能触发当前阶段需要的工作。若前置方法只读取 Cookie 并返回 `false`，即使 action 需要 JSON 且报文格式错误，也不解析 JSON。若前置方法自身需要 JSON，则在调用它之前报告解析失败。解析状态的生命周期见第 3.2 节。
 
 #### 外部回调 PreCall
 
 需要在不同控制器间共用外部回调时可使用 `#[PreCall]`。回调签名固定，仅返回 `false` 时中断，异常处理遵循本节约定。
+
+每个具体控制器和每个 action 各允许一个 `#[PreCall]`。使用 `#[Attribute(Attribute::TARGET_CLASS | Attribute::TARGET_METHOD)]`，不启用重复声明。同一位置重复声明，或在 `#[OnRequest]` 方法上标注 `#[PreCall]` 时扫描抛出 `Annotation`。类级与方法级可以同时存在，各自按下表执行，无需 `order`。
+
+- 类级只读取具体控制器自身的声明。父类声明的类级回调不会自动执行。
+- 方法级只读取最终生效的 action。直接继承时保留该方法的回调，重写并重新声明 `#[Api]` 时只使用子类方法上的回调，省略 `#[PreCall]` 即无方法级回调。
+- 需要继承的公共检查、排序或逐接口豁免时使用 `#[OnRequest]`。类级 `PreCall` 可与这些前置方法共存。
 
 | 位置 | 回调实参 | 调用时机 |
 | --- | --- | --- |
@@ -1670,7 +2607,24 @@ class ReportController extends AnnotationController
 
 建议将可能因豁免或中断而没有赋值的共享属性初始化为 `null`。后续方法读取的是当前实例上的实际值。若租户检查通过但登录失败，`afterAction` 可以记录租户 ID，管理员 ID 仍为 `null`。若类级 `PreCall` 已中断，两个值都可能为空。重写前置方法时，子类负责维持后续方法所依赖的属性赋值约定。
 
-框架不自动保存前置参数、DTO 或业务结果，不将其写入 Context，也不增加控制器取值方法。共享值不放入静态属性或扫描缓存。内部转发先完成当前控制器的 `afterAction`，目标控制器使用新实例，独立执行其生效的前置方法，不继承上一次分发的实例属性。
+框架不自动保存前置参数、DTO 或业务结果，不将其写入 Context，也不增加控制器取值方法。共享值不放入静态属性或扫描缓存。即使多次分发命中同一控制器类，也各自创建实例。未注册 action 或属性注入前中断时，收尾逻辑只能依赖已初始化的属性。
+
+#### 控制器的 Di 和 Context 属性
+
+```php
+abstract class TenantOrders extends AnnotationController
+{
+    #[Di('orderService')]
+    protected OrderService $orders;
+
+    #[Context('tenantId')]
+    protected ?int $tenantId = null;
+}
+```
+
+`ControllerSchema` 按具体控制器的最终属性扫描。子类未重写时继承声明，重新声明同名属性时只取新声明，省略注解即取消注入。同一属性只可标注一个 `#[Di]` 或 `#[Context]`。同时标注、静态、只读、私有或从 `AnnotationController` 无法写入的属性均在扫描时抛出 `Annotation`。
+
+第 7.4 节第 3 步才按注解键向 `Di` 或 `ContextManager` 取值。启用 `strict_types=1`，按普通 PHP 属性赋值，返回 `null` 时也直接赋值。控制器属性不参与参数绑定，不补默认值或执行验证规则。容器抛出的异常和 PHP 赋值错误按原样交给 `onException`，后续业务中断，收尾仍执行。`#[Param(from: ParamFrom::DI)]` 与 `ParamFrom::CONTEXT` 的参数绑定继续遵循第 1.2、3.2 节。
 
 #### Context 的读取时机
 
@@ -1678,15 +2632,24 @@ class ReportController extends AnnotationController
 
 | 读取方式 | 时机 |
 | --- | --- |
-| 控制器属性 `#[Context]` | 第 7.4 节第 3 步注入一次。前置方法随后写入同名键不会自动刷新该属性 |
+| 控制器属性 `#[Context('tenantId')]` | 第 7.4 节第 3 步注入一次。前置方法随后写入同名键不会自动刷新该属性 |
 | 前置方法参数或其根 DTO 字段的 `ParamFrom::CONTEXT` | 绑定当前前置方法时读取，可见此前方法显式写入的值 |
 | action 参数或其根 DTO 字段的 `ParamFrom::CONTEXT` | 原生 `onRequest` 放行后在第 6 步读取 |
 
-例如业务在 `checkTenant` 中主动写入整数键值 `'tenantId' => 7`，后续方法可用 `#[Param(from: ParamFrom::CONTEXT, key: 'tenantId')] int $tenantId` 接收。豁免 `checkTenant` 只取消该方法的执行，不会清除已有的 Context 键。内部转发可能仍处于同一协程，显式写入的 Context 数据由业务管理其共享范围和清理时机。
+例如业务在 `checkTenant` 中主动写入 `'tenantId' => 7`，后续方法可用 `#[Param(from: ParamFrom::CONTEXT, key: 'tenantId')] int $tenantId` 接收。豁免 `checkTenant` 不清除已有的 Context 键。显式写入的值由业务管理共享范围和清理时机。
 
 ## 8. 响应与完整示例
 
-首阶段保留 `responseParam` 作为响应文档声明。响应文档类可以使用普通 PHP 类，不强制继承 `AbstractDto`。实际 HTTP 状态码、序列化及响应写入继续由业务控制。分发器按第 7.4 节的完成条件处理转发，自动响应留给 RFC-0004。
+首阶段保留 `responseParam` 作为响应文档声明。响应文档类可以使用普通 PHP 类，不强制继承 `AbstractDto`。状态码、序列化、写入与重定向由业务控制。自动响应留给 RFC-0004。
+
+| 调用或返回值 | 结果 |
+| --- | --- |
+| action 只返回 `'/target'`、数组或 DTO | 不再次分发，不自动序列化或写入正文 |
+| 业务调用 `$this->writeJson(201, $result)` | 使用 HTTP 的 JSON 响应。编码异常按第 7.4 节传播，调用方处理写入失败 |
+| 业务调用 `$this->response()->redirect('/target')` | 由 HTTP 设置重定向状态和 `Location`，当前请求不再匹配另一条路由 |
+| Router 的回调返回非空控制器路径 | HTTP 在创建控制器前选择目标，保留本次匹配的路由参数。回调已自行输出时应停止分发 |
+
+应用只安排一个最终提交方。使用框架服务入口时沿用其提交逻辑，自行接入 Swoole 时见第 13 节。
 
 下面是一组独立的 5.x 示例，展示查询参数、请求头、JSON、嵌套 DTO 和对象列表。代码省略命名空间和导入，不依赖上文同名示例。
 
@@ -1821,7 +2784,42 @@ class CreateOrderResponse
 
 ### 9.1 入口、来源与查询
 
-订单查询允许 POST 请求同时携带查询参数和表单字段。分页直接使用 DTO 属性，查询条件只导出允许筛选且实际提交的字段。
+#### 普通形参的取值与校验
+
+下表使用第 2.3、6.5 节的签名，另列的独立声明均为 GET action。记录业务方法实际收到的参数列表。校验失败时不调用方法。
+
+| 声明与输入 | 预期结果 |
+| --- | --- |
+| `search` 仅传 `q=book`，另有未声明的 `extra=1` | 位置参数为 `[1, 20, 'book']`，不传入 `extra` |
+| `search(#[Param] string $account, #[Param] int $page = 1)` 只传 `account=A` | 交付 `['A', 1]`。另测将 `$page = 1` 写在 `$account` 前的签名，PHP 将其视为必需形参，反射无默认值时缺页码即交付失败，不恢复 `1` |
+| `search?page=0&pageSize=bad` | `pageSize` 转换失败，规则名为 `null`。`page` 的 `Min` 尚未运行 |
+| `search?page=0&pageSize=50` | 转换全部成功，报告 `page` 的 `Min` 失败 |
+| `range?min-price=2&max-price=10`，再将上限改为 `2` | 先交付整数 `[2, 10]`，第二次在 `max-price` 报 `GreaterThanField` 失败。引用名为 `minPrice` |
+| `detail(#[Param(validate: [new Required()])] int $id = 1)` 缺键 | 默认值不满足 `Required`。显式传 `id=0` 时交付 `[0]` |
+| `filter(#[Param] bool $enabled)` 分别传 `false`、`0`、`off` 三个字符串 | 前两次交付 `[false]`，最后一次转换失败 |
+| `batch(#[Param] array $ids)` 收到 `ids[]=1&ids[]=2&other=3` | 只有一个实参 `[['1', '2']]`。不展开数组，不推断元素类型 |
+| `find(#[Param(validate: [new MinLength(2)])] ?string $q = null)` 缺键 | `MinLength` 失败。显式在规则组加入 `Optional` 后交付 `[null]` |
+
+#### 通道 DTO 的复用与嵌套验收
+
+使用第 4.5 节的示例。`FormPassageDetail` 和 `ContentOnly` 分别作为独立 POST 表单接口的根 DTO，涉及 `content` 的表单用例除特别说明外均提交 `content=hello`。扫描失败的变体在独立控制器中测试。
+
+| 声明与输入 | 预期结果 |
+| --- | --- |
+| `passageInfo` 和 `update` 的查询串均有 `passageId=123`，更新表单另有 `passageId=999` | 两个入口都得到整数 `123`。更新时只导出 `content` 写入，文档中编号只出现一次，来源为 `GET` |
+| `update` 只在表单传编号，或查询串传 `passageId=0` | 前者不回退到表单，后者保留父类的 `Min(1)`。两者均不调用 action，异常方法为 `update`、来源为 `GET`、路径为 `passageId` |
+| `FormPassageDetail` 的查询串有 `passageId=123`，表单有 `passage_id=0` | 交付 `passageId=0`，不执行父类的 `Min`。文档只展示新编号键。删除表单编号后失败，路径为 `passage_id` |
+| `ContentOnly` 的查询串和表单都传编号 | 两处编号均忽略。`hasProvided('passageId')` 为 `false`，实例的 `passageId` 仍为 `0`，无参 `toArray()`、`FILTER_PROVIDED` 和 JSON 均只含 `content` |
+| `ContentOnly` 的 `content` 新增 `RequiredIf('passageId', 1)`，或从 `PassageInfo` 派生并取消其唯一字段的映射 | 前者引用未映射属性，后者没有有效请求字段。均在扫描时抛出 `Annotation` |
+| `CopyPassage` 输入 `{"passageId":"123","targetId":123}`，再将目标改为 `456` | 首次在 `targetId` 报 `DifferentFromField` 失败，第二次通过。将 `CopyPassage` 改成继承 `PassageRef` 并移除 `use HasPassageId` 后结果相同 |
+| `NestedPassageDetail` 输入 `{"passage":{"passageId":123},"content":"hello"}` | 外层 `hasProvided('passage')` 为真、`hasProvided('passageId')` 为假，内层 `hasProvided('passageId')` 为真 |
+| 上例将编号改为 `0`，或把编号移到外层、保留 `"passage":{}` | 均定位到 `passage.passageId`，来源为 `JSON`。内层不向外查找编号。外层规则若引用 `passageId` 或 `passage.passageId`，扫描失败 |
+| 将 `$passage` 改为 `PassageInfo`，或在嵌套使用的 Trait 字段上显式声明 `from` | 扫描抛出 `Annotation`，指出 `passage.passageId`。作为列表元素使用时同样拒绝 |
+| `update` 同时收到 `passageId=0`、`content=`，随后把编号改为 `abc` | 首次依据当前反射顺序报告先遇到的 `Min` 或 `NotEmpty`。第二次在准备阶段先报编号转换错误，两条规则均未执行 |
+
+#### 需要导出筛选条件的订单查询
+
+订单查询允许 POST 请求同时携带查询参数和表单字段。分页直接使用 DTO 属性，查询条件仅导出允许筛选、实际提交且当前值非 `null` 的字段。
 
 ```php
 class OrderQuery extends AbstractDto
@@ -1832,10 +2830,10 @@ class OrderQuery extends AbstractDto
     #[Param(validate: [new Between(1, 50)])]
     public int $pageSize = 10;
 
-    #[Param(treatAsMissing: [null])]
+    #[Param]
     public ?int $agentId = null;
 
-    #[Param(treatAsMissing: [null])]
+    #[Param]
     public ?string $orderNum = null;
 
     #[Param(from: ParamFrom::HEADER, key: 'x-channel')]
@@ -1851,7 +2849,7 @@ class OrderController extends AnnotationController
     public function orderList(OrderQuery $request): void
     {
         $where = $request->toArray(
-            filter: AbstractDto::FILTER_PROVIDED,
+            filter: AbstractDto::FILTER_PROVIDED | AbstractDto::FILTER_NOT_NULL,
             only: ['agentId', 'orderNum'],
         );
         // 业务查询另取 $request->page、$request->pageSize 和 $request->channel。
@@ -1867,6 +2865,7 @@ class OrderController extends AnnotationController
 | 查询串 `pageSize=51`，表单 `pageSize=10` | 校验失败，不使用表单值重试 |
 | 查询串和表单都有 `x-channel`，请求头未提供该键 | `channel` 为 `null`。补上请求头 `x-channel: web` 后只交付 `'web'` |
 | GET 请求，即使查询字段全部合法 | HTTP 方法检查失败，不调用 action |
+| 另以 JSON 来源复用 `OrderQuery`，提交 `{"agentId":null,"orderNum":"0"}` | `hasProvided('agentId')` 为 `true`，`$where` 只含 `['orderNum' => '0']`。若只用 `FILTER_PROVIDED`，则还会导出 `agentId => null` |
 
 补充用例覆盖独立形参和来源冲突。
 
@@ -1874,9 +2873,13 @@ class OrderController extends AnnotationController
 | --- | --- |
 | `#[Param] ?string $targetUrl = null` 继承上例来源，查询串与表单给出不同值 | 形参接收查询串的值，文档按 GET、POST 排列。业务可使用该形参重定向 |
 | `?string $id = null` 的 `#[Param]` 声明 `from: [ParamFrom::GET, ParamFrom::COOKIE], treatAsMissing: ['']`，Cookie 含 `id=7` | 查询串缺键时交付 `'7'`，查询串为 `id=` 时交付 `null` |
-| `paramFrom` 为空数组、含 `HEADER` 或含非枚举元素 | 扫描时报 `Annotation`。仅在字段上指定 `HEADER` 合法 |
-| 字段来源为 `[GET, CONTEXT]`、`[DI, HEADER]`、`[RAW_POST, GET]` 或 `[FILE, POST]` | 均在扫描时拒绝。不同字段分别使用 `POST` 和 `FILE` 时允许上传 |
+| `paramFrom` 为空数组、含 `HEADER`、`ROUTE` 或非枚举元素 | 扫描时报 `Annotation`。仅在字段上指定 `HEADER` 或 `ROUTE` 合法 |
+| 字段来源为 `[GET, CONTEXT]`、`[DI, HEADER]`、`[RAW_POST, GET]`、`[ROUTE, GET]` 或 `[FILE, POST]` | 均在扫描时拒绝。不同字段分别使用 `POST` 和 `FILE` 时允许上传 |
+| `x-channel` 提供 `['', 'web']`，读取键为 `X-Channel`，候选顺序为 HEADER、GET，查询串也有值 | 命中首值 `''`。若配置 `treatAsMissing: ['']` 则按缺失处理，不再读取第二个值或查询串 |
+| 同一方法两个字段分别读取 `HEADER.X-Id` 和 `HEADER.x-id` | 扫描失败。改为 `ROUTE.id` 和 `GET.id` 后独立取值 |
 | 分别使用 `DI`、`CONTEXT`，返回值类型与字段声明一致 | 返回 `null` 时按缺失处理。返回 `0`、`false` 或 `''` 时保留键和值，除非命中显式输入处理规则 |
+| `#[ListParam(itemType: ParamType::INT)]` 继承 `[GET, COOKIE]`，或直接声明 `from: ParamFrom::CONTEXT` | 均在扫描时抛出 `Annotation`。前者显式覆盖为 `GET` 后，查询参数 `ids[]=1` 交付 `[1]` |
+| POST JSON 的订单号按第 5.3 节分别用字符串形参和 DTO 字段接收 | 两个相邻的超长整数交付为两个不同的十进制字符串。改用 `int` 后，两种模式均在 `JSON.orderNo` 失败 |
 | 同一 DTO 分别用于默认来源为 `JSON` 和 `[GET, POST]` 的两个 POST 接口 | 两个接口各自继承来源。交换扫描及调用顺序，文档和交付结果保持不变 |
 | 第 3.1 节的 `MerchantController::search` 收到查询串 `page=2`、表单 `page=3&keyword=book` 和请求头 `x-channel: web` | `self::FORM_SOURCES` 与内联数组等价。交付 `2`、`'book'`、`'web'`。同名表单字段不能覆盖请求头 |
 
@@ -1889,9 +2892,210 @@ class OrderController extends AnnotationController
 | `{"view":1}` | 原样交付字符串 | 解码并检查权限键和值 |
 | `{` | 仍交付字符串，不触发 JSON 请求体解析 | 业务可拒绝格式错误的配置 |
 
-该场景只需普通字符串字段，无需二次解码注解。
+也可在绑定阶段要求权限配置为 JSON 对象。第 5.5 节的 `InputHandler::permissions` 保留对象形态，由返回类型 `\stdClass` 限定根节点。按第 6.6 节将对象交付为 PHP 数组，业务仍须检查权限键、取值与授权。若直接解码成关联数组，`{}` 和 `[]` 都会得到 `[]`，此后无法区分。以下两个接口分别接收表单权限和批量编号。`savePermissions`、`applyBatch` 由业务实现。
+
+```php
+class BatchAccess extends AnnotationController
+{
+    #[Api(allowMethod: HttpMethod::POST, paramFrom: ParamFrom::POST)]
+    public function update(
+        #[Param(preHandler: [InputHandler::class, 'permissions'])]
+        array $permissions,
+    ): void {
+        $this->savePermissions($permissions);
+    }
+
+    #[Api(allowMethod: HttpMethod::POST, paramFrom: ParamFrom::JSON)]
+    public function batch(BatchIds $request): void
+    {
+        $this->applyBatch($request->ids);
+    }
+}
+```
+
+| 输入 | 预期结果 |
+| --- | --- |
+| 表单 `permissions` 是字符串 `{"ordersView":1}` 或 `{}` | 处理器分别返回含属性的对象和空对象，形参分别收到 `['ordersView' => 1]` 和 `[]` |
+| 表单 `permissions` 是字符串 `[]`、`[1]`、`123` 或 `null` | 处理器返回类型要求 `\stdClass`，在 `POST.permissions` 报 `input.preHandler`，原因为 `TypeError` |
+| 表单 `permissions` 是 `{` | 同一字段报 `input.preHandler`，原因为 `JsonException`。以上失败均不调用 `savePermissions` |
+| JSON 的 `ids` 分别为 `"1,2"`、`["1","2"]` | 每次对整个字段调用一次 `ids`，两次都交付 `[1, 2]` |
+| `ids` 为 `"1,abc"` | `ids[1]` 的 `type.int` 转换错误，元素规则尚未执行 |
+| `ids` 为 `"1,0"` | `ids[1]` 的 `rule.Min` 失败 |
+| `ids` 为 `false` | `ids` 的 `input.preHandler` 失败，未进入列表检查 |
+| `ids` 为 `{"0":"1"}` | 按第 5.3 节传入 `stdClass`，处理器只接受字符串或数组，在 `ids` 报预处理失败 |
+
+#### 表单列表与嵌套对象
+
+以下接口采用 `#[Api(allowMethod: HttpMethod::POST, paramFrom: ParamFrom::POST)]`，唯一形参为 `BatchForm $request`。`SettingsDto` 沿用第 5.1 节的声明。表单以 HTTP 提供的数组为准，示例直接展示方括号以便阅读。
+
+```php
+class FormUser extends AbstractDto
+{
+    #[Param]
+    public string $name;
+}
+
+class BatchItem extends AbstractDto
+{
+    #[Param(validate: [new Min(1)])]
+    public int $id;
+
+    #[Param]
+    public SettingsDto $settings;
+
+    #[ListParam(itemType: ParamType::INT)]
+    public array $roles = [];
+}
+
+class BatchForm extends AbstractDto
+{
+    #[ListParam(itemType: ParamType::INT)]
+    public ?array $ids = null;
+
+    #[Param]
+    public ?FormUser $user = null;
+
+    #[ListParam(itemClass: BatchItem::class)]
+    public ?array $items = null;
+}
+```
+
+| 独立提交的表单 | 预期结果 |
+| --- | --- |
+| `ids[0]=1&ids[1]=2` 或 `ids[]=1&ids[]=2` | HTTP 解析为连续列表，两种写法均交付整数列表 `[1, 2]` |
+| `ids[1]=2` | 在 `POST.ids` 报 `type.list`，不重排下标 |
+| `user[name]=Tom` | `$request->user->name` 为 `'Tom'`，子字段只读 `user` 内的数据 |
+| `items[0][id]=1` | `items[0]` 为 `BatchItem`，`id` 为整数 `1`，自动创建 `settings`，`roles` 默认为 `[]`。该元素只记录 `id` 已提交 |
+| `items[0][id]=1&items[0][roles][]=7&items[0][settings][notification]=0` | 角色列表为 `[7]`，通知开关为 `false`，`settings` 和 `roles` 均登记为已提交 |
+| 客户端把 `items: [{}, {id: 2}]` 编码成 `items[1][id]=2` | HTTP 只提供下标 1，在 `POST.items` 报 `type.list`，不补第一个对象 |
+| 客户端编码 `ids: []` 时省略整个键 | `ids` 为 `null`，`hasProvided('ids')` 为 `false`。若改用 JSON 来源提交 `{"ids":[]}`，则交付 `[]` 且记录已提交 |
 
 ### 9.2 更新、清空与条件校验
+
+#### 同一请求中忽略、清空和写入不同字段
+
+商户编号只定位记录，其余五个字段各自声明空值策略。以下接口接收 JSON，按第 6.1 节处理每个字段。业务用 `FILTER_PROVIDED` 和写入白名单生成一份更新数据，保留需要清空的 `null` 和需要写入的 `0`。
+
+```php
+class UpdateMerchant extends AbstractDto
+{
+    #[Param(validate: [new Min(1)])]
+    public int $merchantId;
+
+    #[Param(treatAsMissing: [null], treatAsNull: [''])]
+    public ?string $remark = null;
+
+    #[Param(treatAsNull: [''], validate: [new Optional(), new Min(1)])]
+    public ?int $proxyId = null;
+
+    #[Param(
+        treatAsMissing: [null, ''],
+        validate: [new Optional(), new Length(32)],
+    )]
+    public ?string $password = null;
+
+    #[Param(
+        treatAsMissing: [null, ''],
+        validate: [new Optional(), new InArray([0, 1])],
+    )]
+    public ?int $isEnable = null;
+
+    #[Param(
+        treatAsNull: [0, '0'],
+        validate: [new Optional(), new Min(1)],
+    )]
+    public ?int $agentId = null;
+}
+
+class MerchantUpdates extends AnnotationController
+{
+    #[Api(allowMethod: HttpMethod::POST, paramFrom: ParamFrom::JSON)]
+    public function update(UpdateMerchant $request): void
+    {
+        $changes = $request->toArray(
+            filter: AbstractDto::FILTER_PROVIDED,
+            only: ['remark', 'proxyId', 'password', 'isEnable', 'agentId'],
+        );
+        if ($changes !== []) {
+            $this->updateMerchant($request->merchantId, $changes);
+        }
+        $this->writeJson(200);
+    }
+}
+```
+
+`updateMerchant` 由业务实现，负责授权、凭据处理及持久化。以下验收只记录传给该方法的参数与调用次数。`Length(32)` 仅演示该接口的输入长度约束。
+
+```json
+{"merchantId":100,"remark":null,"proxyId":"","password":"","isEnable":0,"agentId":0}
+```
+
+| 字段 | DTO 属性值 | `hasProvided()` | 业务处理 |
+| --- | --- | --- | --- |
+| `merchantId` | `100` | true | 单独作为更新条件，白名单排除该键 |
+| `remark` | `null` | false | 原始 `null` 按缺键处理，保留原备注 |
+| `proxyId` | `null` | true | 空串清空代理编号 |
+| `password` | `null` | false | 空串按缺键处理，跳过长度检查，保留原凭据 |
+| `isEnable` | `0` | true | 写入整数 `0`，关闭开关 |
+| `agentId` | `null` | true | 整数 `0` 解除关联 |
+
+只调用一次 `updateMerchant(100, ['proxyId' => null, 'isEnable' => 0, 'agentId' => null])`。若叠加 `FILTER_NOT_NULL`，两项清空都会丢失。检查 `$changes` 中是否含有某个清空操作时用 `array_key_exists`，`isset` 对值为 `null` 的键返回 `false`。
+
+下表各行都另外提交 `"merchantId":100`。成功且有变更时调用一次 `updateMerchant`。不存在待更新字段时仍调用 action，跳过业务写入。
+
+| 其余 JSON 字段 | `$changes` 或失败结果 |
+| --- | --- |
+| `{}` 或 `{"remark":null,"password":"","isEnable":null}` | `[]`，不写入 |
+| `{"remark":"","proxyId":null,"password":null,"isEnable":"","agentId":"0"}` | `['remark' => null, 'proxyId' => null, 'agentId' => null]` |
+| `{"remark":"0","proxyId":"7","isEnable":"0","agentId":12}` | `['remark' => '0', 'proxyId' => 7, 'isEnable' => 0, 'agentId' => 12]` |
+| `{"password":"0123456789abcdef0123456789abcdef","isEnable":1}` | 只传入该 32 字节测试值和整数 `1`，键为 `password`、`isEnable` |
+| `{"remark":"","proxyId":0}` | `proxyId` 的 `Min` 失败，不调用 action，备注保持原值 |
+| `{"proxyId":"","password":"abc"}` | `password` 的 `Length` 失败，不调用 action，不清空代理编号 |
+| `{"isEnable":0,"agentId":""}` | `agentId` 未声明空串策略，报 `type.int`，不调用 action，不关闭开关 |
+
+**预处理。** 单独给 `remark` 增加 `preHandler: 'trim'`，提交 `{"merchantId":100,"remark":"   ","password":""}` 时只导出 `['remark' => null]`。若处理器直接返回 `null`，备注也会被忽略。
+
+**嵌套更新。** 另测一个扩展示例，给 `UpdateMerchant` 增加 `#[Param] public ?SettingsDto $settings = null;`，并按第 4.4 节在 action 中单独处理设置。父层白名单仍只选上面的五个字段。先检查 `hasProvided('settings')`，提交 `null` 时清空整份设置，提交对象时从子 DTO 单独导出。例如提交 `{"merchantId":100,"isEnable":0,"settings":{"language":"en"}}`，父层 `$changes` 为 `['isEnable' => 0]`，子层导出 `['language' => 'en']`，保留原有通知设置。
+
+#### 表单输入与有效提交
+
+绑定从 HTTP 实际提供的数据开始。下表只看来源命中，后续 `preHandler`、空值匹配及默认值仍按第 6.1 节执行。
+
+| 客户端实际发送 | 来源中的值 | 初始状态 |
+| --- | --- | --- |
+| 省略 `x` | 缺键 | 未命中 |
+| 表单 `x=` | `''` | 命中 |
+| 表单 `x=0`、`x=false` | 字符串 `'0'`、`'false'` | 命中 |
+| JSON `{"x":null}`、`{"x":[]}` | `null`、`[]` | 命中 |
+
+例如 `pay-admin` 的通用表单 `getForm()` 会在编码前删除 `null`、空串和纯空白字符串，直接调用 `qs.stringify({x: null})` 则发出 `x=`。前者未提交字段，后者可按声明清空。框架无法从缺键推断用户是否清空过输入框。
+
+将上述 `UpdateMerchant` 单独用于 `paramFrom: ParamFrom::POST` 的表单接口。直接用 `qs.stringify` 编码时，`{remark: null, proxyId: '', password: ''}` 和 `{remark: '', proxyId: '', password: ''}` 都得到 `remark=&proxyId=&password=`。另附 `merchantId=100` 时，两次均导出 `['remark' => null, 'proxyId' => null]`。要保留原备注并清空代理编号，可只发送 `merchantId=100&proxyId=`。协议若需区分显式 `null` 与空串，可采用上面的 JSON 接口。
+
+#### 表单解除代理关联
+
+以 `pay-admin` 支付宝商户直接提交 `proxyId` 取消代理为例，`qs.stringify` 使用当前默认配置。以下表格只列出变动字段，省略每次均提交的 `configId=7`。接口采用 `#[Api(allowMethod: HttpMethod::POST, paramFrom: ParamFrom::POST)]`。
+
+```php
+class UpdateProxyRequest extends AbstractDto
+{
+    #[Param(validate: [new Min(1)])]
+    public int $configId;
+
+    #[Param(treatAsNull: [''], validate: [new Optional(), new Min(1)])]
+    public ?int $proxyId = null;
+}
+```
+
+| 客户端值 | 实际表单 | `toArray(AbstractDto::FILTER_PROVIDED, only: ['proxyId'])` |
+| --- | --- | --- |
+| 省略或 `undefined` | 无该键 | `[]`，保持关联 |
+| `null` 或 `''` | `proxyId=` | `['proxyId' => null]`，解除关联 |
+| `12` | `proxyId=12` | `['proxyId' => 12]` |
+| `0` | `proxyId=0` | 转换成功，`Min` 失败 |
+| 字符串 `'null'` | `proxyId=null` | 整数转换失败 |
+
+若另一个接口约定 `proxyId=0` 表示取消关联，可用 `treatAsNull: [0, '0']` 将其交付为 `null`。若业务需要写入整数 `0`，则保留原值，允许下界为 `0`。这两种约定均独立于上例。要明确清空列表，可用 JSON 提交 `[]`，或将列表编码为表单内的 JSON 字符串并声明相应的 `preHandler`。第 6.5 节的 `UpdatePermissions` 收到 `{"mode":1,"permissions":[]}` 时允许清空，缺少 `permissions` 键时 `RequiredIf` 失败。
 
 #### 可选的整数开关
 
@@ -1913,9 +3117,41 @@ class UpdateAccessRule extends AbstractDto
 | `{}`、`{"forbidForeign":null}` 或 `{"forbidForeign":""}` | 通过，`null` | `[]` |
 | `{"forbidForeign":"0"}` 或 `{"forbidForeign":0}` | 通过，整数 `0` | `['forbidForeign' => 0]` |
 | `{"forbidForeign":1}` | 通过，整数 `1` | `['forbidForeign' => 1]` |
-| `{"forbidForeign":2}` 或 `{"forbidForeign":"abc"}` | 失败 | 不交付 DTO |
+| `{"forbidForeign":2}` | 转换成功，`InArray` 失败 | 不交付 DTO |
+| `{"forbidForeign":"abc"}` | 转换失败，不执行 `Optional` 和 `InArray` | 不交付 DTO |
 
-若接口希望拒绝空串，将上例改为 `treatAsMissing: [null]`，其余声明不变。此时 `""` 无法转换为整数，也无法通过严格的 `InArray`。若业务允许清空，可声明 `treatAsMissing: [null], treatAsNull: ['']`，同一输入通过校验并导出 `['forbidForeign' => null]`。业务层须自行确认目标属性允许清空。
+若接口希望拒绝空串，将上例改为 `treatAsMissing: [null]`，其余声明不变。此时 `""` 无法转换为整数，不会执行 `InArray`。若业务允许清空，可声明 `treatAsMissing: [null], treatAsNull: ['']`，同一输入通过校验并导出 `['forbidForeign' => null]`。业务层须自行确认目标属性允许清空。
+
+#### 缺键放行与显式 null 拒绝
+
+`treatAsMissing` 命中后改变提交状态，`Optional` 命中只跳过本组校验。以下三行分别替换同一 JSON 更新 DTO 的 `isEnable` 字段，均用 `FILTER_PROVIDED` 导出。各行都接受整数 `0`、`1` 及其字符串形式并导出整数，`2` 均在 `InArray` 失败。
+
+| 业务约定与声明 | 缺键 | 显式 `null` | 空串 |
+| --- | --- | --- | --- |
+| 忽略空输入。`#[Param(treatAsMissing: [null, ''], validate: [new Optional(), new InArray([0, 1])])] public ?int $isEnable = null;` | 导出 `[]` | 导出 `[]` | 导出 `[]` |
+| 允许清空。`#[Param(treatAsNull: [''], validate: [new Optional(), new InArray([0, 1])])] public ?int $isEnable = null;` | 导出 `[]` | 导出 `['isEnable' => null]` | 导出 `['isEnable' => null]` |
+| 缺键时业务默认关闭。`#[Param(validate: [new InArray([0, 1])])] public int $isEnable = 0;` | 属性为 `0`，通过校验，导出 `[]` | `InArray` 失败 | `type.int` 失败 |
+
+第三行只有在 `0` 确为业务默认值时才适用。改成默认值 `2` 后，即使缺键也会在 `InArray` 失败。若缺键时属性必须保留 `null`，同时要求拒绝显式 `null`，可用现有 `Func` 读取有效缺失状态。不要在同组添加 `Optional`，否则显式 `null` 也会跳过回调。
+
+```php
+final class SwitchRules
+{
+    public static function valid(ValidateRequest $request): bool
+    {
+        return $request->isMissing()
+            || in_array($request->value(), [0, 1], true);
+    }
+}
+
+class UpdateSwitch extends AbstractDto
+{
+    #[Param(validate: [new Func([SwitchRules::class, 'valid'])])]
+    public ?int $isEnable = null;
+}
+```
+
+验收 `UpdateSwitch` 时，缺键交付 `null` 且导出 `[]`。显式 `null` 和 `2` 均在 `Func` 失败，规则名为 `Func`。`"0"` 导出 `['isEnable' => 0]`。`""` 在转换阶段失败，回调调用次数为 0。
 
 #### 非客户端来源与写入范围
 
@@ -1927,7 +3163,15 @@ class UpdateAccessRule extends AbstractDto
 | `$dto->toArray(AbstractDto::FILTER_PROVIDED, only: ['name'])` | 仅得到 `['name' => 'demo']`，可作为业务允许写入的字段集合 |
 | `$dto->hasProvided('tenantId')`、`$dto->hasProvided('service')` | 均为 `true`，只检查提交记录，不导出服务对象 |
 
-本例的请求文档和在线调试只列出 `name`。若服务端缺少无默认值的非可空 `tenantId` 或 `service`，绑定失败，客户端不能通过表单同名字段补值。
+本例的请求文档和在线调试只列出 `name`。表单中的同名字段不能给 `tenantId` 或 `service` 补值。以下各行独立测试，其他字段均合法。
+
+| 注入字段与来源行为 | 绑定结果 |
+| --- | --- |
+| `int $tenantId` 无默认值，Context 返回 `null` 或字符串 `'7'` | 分别因缺失或类型不符抛出 `ParamValidateFail`，定位到 `CONTEXT.tenantId`。不将字符串转为整数 |
+| `int $tenantId` 声明 `Min(1)`，Context 返回整数 `0` | 已命中来源，`Min(1)` 失败，抛出 `ParamValidateFail` |
+| `?int $tenantId = null` 无额外规则，Context 返回 `null` | 按缺键交付 `null`，`hasProvided('tenantId')` 为 `false` |
+| `UserService $service` 无默认值，DI 返回 `null` 或不符合类型的对象 | 抛出 `ParamValidateFail`，定位到 `DI.service` |
+| DI 工厂或 Context 读取过程抛出异常，即使字段可空或有默认值 | 直接中止绑定，`onException` 收到原异常对象，不用默认值替代 |
 
 #### 其他更新与查询用例
 
@@ -1939,32 +3183,177 @@ class UpdateAccessRule extends AbstractDto
 | 解除关联，`?int $configId = null` 声明 `treatAsNull: [0, '0']` | 缺键导出 `[]`，原始 `0` 和 `'0'` 导出带键的 `null`，`'+0'` 转换为整数 `0` 后不再匹配。字符串标记可单独声明 `treatAsNull: ['none']` |
 | 关闭频率限制，按第 6.1 节 `LimitRequest` 声明 | `queryLimit='0'` 导出整数 `0`，`5` 失败。只提交限制值不会自动增加周期字段 |
 | 金额上下限，按第 6.5 节 `OrderLimits` 声明 | 两端均缺失或均为空串时导出 `[]`。仅提交一端有效值、`0/100`、`10/10`、`20/10` 均失败。`0/0`、`10/20` 导出两个整数。分别用表单字符串和 JSON 整数验证 |
-| 新增时按模式要求凭据，`int $mode` 限制在 0、1，两个可空字符串分别声明 `RequiredIf('mode', 0)` 和 `RequiredIf('mode', 1)` | 仅传 `mode=0` 时缺公钥失败，补上非空公钥通过。仅传 `mode=1` 时缺证书失败，补上非空证书通过 |
+| 新增时 `int $mode` 限制为 0、1，公钥和证书均为可空字符串，各用 `WhenFieldIn('mode', [0], then: [new Required(), new NotEmpty()], strict: true)` 和对应的 `[1]` 分支 | `mode=0` 要求公钥，`mode=1` 要求证书。选中字段缺键或为 `null` 时 `Required` 失败，空串时 `NotEmpty` 失败，非空通过。另一字段可省略 |
 | 更新时只校验提交的凭据，两个字段均声明 `treatAsMissing: [null]` 和 `[new Optional(), new MinLength(1)]` | 只修改名称时无需凭据。显式提交空串时长度校验失败。已有凭据能否满足切换模式的要求由业务层判断 |
 | 可选耗时，`?float $pageLoadTime = null` 声明 `treatAsMissing: [null]` | 原始 `null` 不导出，`"0"` 导出浮点数 `0.0`，空串无法交付。若接口还需忽略空串，可将其加入 `treatAsMissing` |
 | 数值查询，`int $checkCount = 15` 限制为 1～1000，`float $checkAmount = 1.0` 限制为 0～99999999.99 | 缺键交付默认值，金额两端均通过，`'0'` 交付 `0.0`。次数为 `0` 或金额越界时失败 |
 
 ### 9.3 前置方法、请求体与回调
 
+#### 普通形参鉴权与 action 独立绑定
+
+使用第 7.1 节的 `FormOrders`，全部发起 POST 请求。除特别说明外，会话为有效的 32 字节字符串，原生 `onRequest` 放行。参数失败沿用第 6.2 节，不约定统一的 HTTP 状态码。
+
+| 请求或操作 | 应断言的行为 |
+| --- | --- |
+| `login` 提交合法账号和密码，Cookie 内有错误会话 | 不读取会话，不执行 `checkLogin` 的会话查询。原生 `onRequest` 后按位置交付账号和密码。文档只展示登录字段 |
+| `profile` 的 Cookie、表单、查询串各有不同会话 | 只用 Cookie 查询一次，`profile()` 收到 `[]`，从 `$this->who` 读取管理员 |
+| `info` 无 Cookie，表单和查询串都有会话，表单另有 `orderNum=A1` | 用表单会话，`info` 仅收到 `['A1']`。会话仅在查询串时同样可以通过鉴权 |
+| 三处都缺会话，或 Cookie 为空串但表单会话有效 | 分别在 `Required`、`Length` 失败。`getMethodName()` 均为 `checkLogin`，路径均为 `admin_session`，`getSource()` 分别为 `null`、`COOKIE`。不调用 `checkLogin`，也不绑定 action |
+| 会话长度合法但已失效或账号被禁用，同时 `page=bad` | 分别写入 401、403 并返回 `false`。不绑定 `page`，不调用原生 `onRequest`，不触发参数异常 |
+| 鉴权通过，`info` 只在查询串传 `orderNum=A1` | action 只读表单，`orderNum` 的 `NotEmpty` 失败。前置方法的来源不传给 action |
+| `list?q=book`，再提交 `list?page=2` 且表单有 `page=3` | 两次分别交付 `[1, 'book']`、`[2, null]`。两次均重新鉴权，第二次 `Optional` 仅跳过 `q` 的长度检查 |
+| `list?q=`，再提交 `list?page=bad&q=x` | 前者在 `q` 报 `MinLength` 失败。后者先报 `page` 转换错误。两次均已完成鉴权 |
+| 文档枚举四个接口，随后调用 `profile`、`login`、`list` | 只有三个受保护接口各展示一个必填 `admin_session`，候选来源依次为 `COOKIE`、`POST`、`GET`。`list` 自身的外部键为 `page` 和 `q`。全程无需请求 DTO |
+
+以下用独立声明检查普通形参的作用域，前置方法每个形参均显式声明 `from`。
+
+| 声明或输入 | 应断言的行为 |
+| --- | --- |
+| `#[OnRequest]` 的两个形参分别从请求头 `x-account`、`x-sign` 读取 `?string $account = null`、`?string $sign = null`。后者声明 `[new RequiredWith(['account']), new WhenIn([null], else: [new MinLength(1)], strict: true)]` | 两者都缺时方法收到 `[null, null]`。账号非空且缺签名时在 `RequiredWith` 失败，签名为空串时在 `MinLength` 失败。签名真实性由业务检查 |
+| 上例改引用 `x-account`、action 形参或另一个前置方法的形参，或省略任一 `from` | 扫描抛出 `Annotation`。action 配置了 `paramFrom` 也不能补足前置来源 |
+| 前置方法和 action 的 `$token` 分别读 `COOKIE.token` 与 `GET.token`，值为 `a`、`b` | 两次调用分别收到 `['a']`、`['b']`，文档分来源展示 |
+| 两个方法同读 `GET.id`，前置形参为 `string`，action 为 `int` 且声明 `Min(2)`，传 `id=1` | 前置方法收到 `['1']` 并放行，action 在 `Min` 失败。错误指向 action，文档只填一次 `id` 并保留两套约束 |
+| 第 13 节普通形参 `checkSession` 配合 `update(OrderChange $request)`，第 7.3 节 `checkTenant(TenantRequest $request)` 配合 `login` | 分别覆盖形参到 DTO、DTO 到形参。只在到达对应方法时构造该 DTO，其他方法不接收它 |
+
+#### JSON 鉴权与订单查询
+
+使用第 7.1 节的 `AgentOrder`。以示例报文为基础，各行单独修改，原生 `onRequest` 放行。分别记录绑定次数、业务调用、异常查询结果和注解内部的解码次数。
+
+| 输入或操作 | 应断言的行为 |
+| --- | --- |
+| 原样调用 `orderList` | 注解只解码一次。先鉴权，再交付 `[1, 2000]`。原文含额外键，两个方法各自只收到声明的参数。文档展示五个字段，调试时只提交一份 JSON |
+| 删除 `agentAccount` | `checkSign` 的 `JSON.agentAccount` 在 `NotEmpty` 失败。未进入鉴权方法，不读取订单字段 |
+| 同时将 `sign` 改为空串、`timestamp` 改为 `"bad"` | 先报告 `timestamp` 转换错误，规则名为 `null`。鉴权形参的验证器均未执行 |
+| 正文改成 `{` | 绑定 `checkSign` 时解析失败。方法名为 `checkSign`，来源为 `JSON`，路径和规则名均为 `null` |
+| 鉴权有效，增加 `"page":"bad"` | 已调用 `checkSign` 和原生 `onRequest`。错误属于 `orderList`，来源为 `JSON`，路径为 `page`。不查询订单 |
+| 同样提交非法页码，分别让验签失败或账号被禁用 | 仅写入 401 或 403。未调用原生 `onRequest`，未绑定 `page`，不触发参数异常 |
+| 调用 `profile`，额外携带非法页码 | 完成同一鉴权，`profile` 收到 `[]`。文档只列三个鉴权字段 |
+| 验签实现按协议另行解码一次原文 | 注解内部仍只解码一次，业务解码另计。前置方法和 action 的规则各自执行 |
+
+#### 普通形参鉴权与更新、下单 DTO
+
+用第 7.1 节的两个基类分别验收。测试控制器记录传给业务的参数，不实际写库。鉴权方法只接收各自的普通形参，两个 action 分别接收单一 DTO。
+
+```php
+class AdminChange extends AbstractDto
+{
+    #[Param(validate: [new Min(1)])]
+    public int $adminId;
+
+    #[Param(validate: [new Optional(), new InArray([0, 1], strict: true)])]
+    public ?int $isSuper = null;
+
+    #[Param]
+    public ?string $remark = null;
+
+    #[Param(treatAsMissing: [null, ''], validate: [new Optional(), new Length(32)])]
+    public ?string $password = null;
+}
+
+class AdminChanges extends FormAdminBase
+{
+    #[Api(allowMethod: HttpMethod::POST, paramFrom: ParamFrom::POST)]
+    public function update(AdminChange $request): void
+    {
+        $this->recordUpdate($request->adminId, $request->toArray(
+            AbstractDto::FILTER_PROVIDED,
+            only: ['isSuper', 'remark'],
+        ));
+    }
+}
+
+class WechatOrderInput extends AbstractDto
+{
+    #[Param(validate: [new Min(1)])]
+    public int $orderAmount;
+
+    #[Param(validate: [new NotEmpty()])]
+    public string $orderTitle;
+
+    #[Param(validate: [new NotEmpty()])]
+    public string $channelCode;
+}
+
+class AgentPayments extends AgentApiBase
+{
+    #[Api(allowMethod: HttpMethod::POST, paramFrom: ParamFrom::JSON)]
+    public function makeWechatOrder(WechatOrderInput $request): void
+    {
+        $this->recordOrder($this->who, $request->toArray());
+    }
+}
+```
+
+`recordUpdate` 和 `recordOrder` 为测试记录方法。实际更新管理员权限前还要做字段授权。管理员示例特意保留备注空串，区别于第 4.3 节声明了 `treatAsNull` 的资料更新接口。
+
+| 同一 Dispatcher 下的请求 | 预期结果 |
+| --- | --- |
+| 有效会话 Cookie，表单 `adminId=7&isSuper=0&remark=` | `checkLogin` 放行后，DTO 的 `FILTER_PROVIDED` 只有 `adminId=7`、`isSuper=0`、`remark=''`。记录 `7` 和 `['isSuper' => 0, 'remark' => '']`，不含密码或会话 |
+| 再携带有效会话，仅提交 `adminId=8` | 记录 `8` 和 `[]`，`hasProvided('remark')` 为 `false`。前次的空串和零值均不沿用 |
+| 下单时按第 7.1 节的测试时钟提交下方 JSON | 注解层只解码一次。`checkSign` 收到三个鉴权值，订单记录只含 `['orderAmount' => 100, 'orderTitle' => 'demo', 'channelCode' => 'WX']`，另传认证后的代理 |
+| 改为无效签名且 `orderAmount="bad"` | `checkSign` 返回 `false`，不绑定金额，不构造订单 DTO，不调用 `recordOrder` |
+
+```json
+{"agentAccount":"A1","sign":"demo","timestamp":"1700000000","orderAmount":"100","orderTitle":"demo","channelCode":"WX"}
+```
+
 #### 公共登录字段与业务请求体
 
-以 `Admin/Base` 和 `Agent/Base` 的会话来源为例。假设 `checkLogin` 对会话字段声明 `from: [ParamFrom::COOKIE, ParamFrom::POST, ParamFrom::GET]`。先应用接口豁免，再检查所有生效字段的来源。扫描结果与某次请求是否携带 Cookie 无关。
+会话示例沿用 `Admin/Base` 和 `Agent/Base` 的组合来源，假设 `checkLogin` 声明 `from: [ParamFrom::COOKIE, ParamFrom::POST, ParamFrom::GET]`。先应用豁免，再检查所有生效字段的候选来源，结果与请求是否携带 Cookie 无关。标为独立示例的各行只使用该行列出的来源。
 
 | 业务接口 | 扫描与绑定结果 |
 | --- | --- |
 | POST 表单 | 允许。会话按 Cookie、表单、查询串顺序取值 |
 | POST，action 有字段读取 JSON | 抛出 `Annotation`，前置方法的表单来源与 JSON 冲突 |
-| POST，分别组合 XML 与表单字段、XML 与上传文件、XML 与 JSON | 三种组合均抛出 `Annotation`，跨方法声明时结果相同 |
-| POST，前置方法读 `RAW_POST`，action 读 XML | 允许。前置方法先读取原始字节，放行后才按 XML 解析 |
+| 独立示例，POST，分别组合 XML 与表单字段、XML 与上传文件、XML 与 JSON | 三种组合均抛出 `Annotation`，跨方法声明时结果相同 |
+| POST，独立示例的前置方法读 `RAW_POST`，action 读 XML | 允许。前置方法先读取原始字节，放行后才按 XML 解析 |
+| 独立示例，POST，前置方法读 `RAW_POST`，action 读 `FILE` | 扫描失败。若该接口豁免了唯一读取 `RAW_POST` 的前置方法，上传声明合法 |
+| 独立示例，POST，普通表单 `a=1&b=2`，前置读 `RAW_POST`，action 读 `POST.a` | 若 HTTP 提供该原文，分别得到 `'a=1&b=2'` 和 `'1'`。不重新编码表单 |
+| 独立示例，POST，仅声明表单和文件，文件为零字节且成功上传 | 返回文件对象，不读取原始正文。改成部分上传则在文件绑定时报错，`Optional` 也不能跳过 |
 | GET，action 只读查询串 | 抛出 `Annotation`，生效的前置方法仍声明了请求体来源 |
-| 上述两个冲突场景中，子类显式覆写 `#[OnRequest]`，会话只读请求头和 Cookie | 两种接口均可通过来源检查，按覆写后的顺序读取会话 |
+| 上述 GET 查询与 POST JSON 会话冲突场景中，子类显式覆写 `#[OnRequest]`，会话只读请求头和 Cookie | 两种接口均可通过来源检查，按覆写后的顺序读取会话 |
 | 登录接口显式豁免 `checkLogin` | 该方法的来源不参与检查，其他生效方法仍照常检查 |
 
-框架不根据 HTTP 方法或请求头自动删减候选来源。若多个接口共用登录检查，业务可选用它们都支持的来源。
+框架不根据 HTTP 方法或请求头自动删减候选来源。需要同时服务 GET、表单、JSON 和上传接口的公共鉴权，推荐使用不占请求体的来源。例如 `#[Param(from: [ParamFrom::HEADER, ParamFrom::COOKIE], key: 'admin_session')]` 先查请求头，再查 Cookie。二者使用同一个外部键，请求头命中空串时也不回退。只有部分控制器需要表单会话时，可在对应基类或子类上单独声明。
+
+#### 控制器排序与继承验收
+
+下表每行独立扫描具体控制器。括号内为 `order`，`—` 表示省略。未特别说明时其他声明均合法。
+
+| 声明或操作 | 预期结果 |
+| --- | --- |
+| 只有一个 `checkLogin(—)` | 允许，保留未指定的顺序 |
+| 父类 `checkLogin(—)`，子类新增 `checkSuper(20)` | 子类扫描失败。可在父类指定 `10`，或在子类完整重写 `checkLogin` 并指定 `10` |
+| 父类 `checkLogin(10)`，子类新增 `checkSuper(—)` | 子类扫描失败，指出 `checkSuper` 未指定顺序 |
+| 两个方法都省略顺序，两个接口各豁免其中一个 | 仍扫描失败，豁免不改变控制器的排序要求 |
+| 父子不同名方法都指定 `10`，其中一个被所有接口豁免 | 仍扫描失败，错误包含两个方法名和 `10` |
+| 三个方法分别指定 `10`、`-5`、`0` | 依次执行 `-5 → 0 → 10`。豁免中间项后为 `-5 → 10` |
+| 父类顺序 `10`，中间层重写改为 `0`，子类再次重写省略顺序 | 仅子类实现生效，顺序为 `0`。中间层若漏写 `#[OnRequest]` 则扫描失败 |
+| `OrderController::list` 沿用第 7.2 节的重写 | 只读取 `x-admin-session`，显式调用父类不会再读 Cookie。若 `checkTenant` 中断，两个会话来源都不读取 |
+| 将 `#[Api]` 或 `#[OnRequest]` 标到保留方法，例如重写的 `actionNotFound`，或标到 `__` 开头的方法 | 对 PHP 允许的声明，扫描抛出 `Annotation`。改用不同大小写或提升可见性仍拒绝 |
+| 同一方法标注 `#[OnRequest]` 和 `#[PreCall]`，即使所有接口都豁免它 | 扫描失败。将 `PreCall` 移至具体控制器类上则允许，执行顺序见第 7.4 节 |
+
+#### 部分豁免与文档验收
+
+下表重点检查注解前置方法。各 action 接收合法的业务参数，未列出的检查均放行。同步检查执行列表、绑定次数及文档中的公共字段。
+
+| 场景 | 行为与可观察结果 |
+| --- | --- |
+| 子类继承 `Auth::login`，重写 `checkLogin` 并保留注解，另加 `checkRegion(15)` | 执行 `checkTenant → checkRegion`。新的 `checkLogin` 仍被豁免，文档中没有会话字段。仅在子类改写 `SKIP_ACCOUNT_CHECKS` 不改变该结果 |
+| 子类重写 `Auth::info`，只标 `#[Api]`，未新增前置方法 | 父类的豁免不再生效，执行 `checkTenant → checkLogin → checkPermission`。连 `#[Api]` 也省略时不注册 |
+| 接口豁免 `final` 的 `checkTenant`，该方法有必填 DTO，其他方法不依赖它 | 允许。缺少租户头也不绑定该 DTO，文档无租户字段。`final` 只限制 PHP 重写 |
+| 只豁免 `checkLogin`，保留 `checkPermission` | 权限检查仍执行，不自动补登录或跳过权限。业务负责保证剩余检查可独立运行 |
+| 仅大小写不同的重复豁免，或填写未知方法、普通方法、原生 `onRequest`、`*` | 同名项只移除一次。后四种声明分别扫描失败 |
+| 普通管理员访问 `Administrator::me` 和 `Administrator::list` | 都先认证。前者返回自己的资料，后者在 `checkSuper` 返回 403，不执行 `listAdmins`。未登录时两者均在 `checkLogin` 返回 401 |
+| 超级管理员访问 `Administrator::list` | 先执行 `checkLogin`，再执行 `checkSuper`，`listAdmins` 只调用一次，返回 200 |
+| `Catalog::detail` 收到 `id=7`，分别缺少、携带有效或携带失效的 `user_session` | 仅执行 `resolveUser`。分别返回游客详情、会员详情、401。文档展示可空会话字段 |
+| `Catalog::favorites` 缺少会话，或带有效会话 | 执行 `resolveUser → requireLogin`，前者返回 401，后者进入 action。会话参数只绑定一次 |
+| `Catalog::publicConfig` 携带失效会话 | 两个方法均豁免，读取会话和查询用户各 0 次。文档无会话字段，原生 `onRequest` 放行后返回 200 |
 
 #### 运行时调用顺序
 
-以下用例假设来源检查已通过、请求方法合法且其他检查放行。测试时记录每个方法的绑定与调用，分别统计原生 `onRequest`、`onException` 和 `afterAction` 的次数。已注册接口的每次分发都应恰好执行一次 `afterAction`。
+以下用例假设来源检查已通过、请求方法合法且其他检查放行。测试记录每个方法的绑定与调用，分别统计原生 `onRequest`、`onException` 和 `afterAction`。凡进入 HTTP `__hook` 都应恰好执行一次 `afterAction`。
 
 | 第 7 节场景 | 验收结果 |
 | --- | --- |
@@ -1974,6 +3363,7 @@ class UpdateAccessRule extends AbstractDto
 | `Auth::info` 会话有效 | `checkLogin` 读取租户 ID，写入认证后的 `$who`。原生 `onRequest` 和 `info` 读到同一管理员对象，`info` 无需声明参数，Context 中没有框架自动写入的值 |
 | `OrderController::list` 的 `checkMerchant` 返回 `false` | 已完成顺序 10、20、25 的检查，顺序 30 的 `checkPermission`、原生 `onRequest` 和 action 均不执行。`afterAction` 能读到已保存的租户和管理员 |
 | 所有注解前置方法均被豁免，原生 `onRequest` 返回 `null` | 原生方法仍执行一次，随后绑定 action 参数并调用 action |
+| 子类重写原生 `onRequest`，分别省略或显式调用一次 `parent::onRequest($action)` | 两次分发均由框架调用子类实现一次。父类实现分别执行 0 次、1 次。子类返回父类的 `false` 时不绑定 action |
 | `checkTenant` 返回 `false` 且缺少登录 Cookie | 不读取 Cookie，不触发登录参数错误。`afterAction` 中两个共享属性均为 `null` |
 | `checkLogin` 收到长度合法但已失效的会话，写入 401 并返回 `false` | 响应保持不变，不进入 `onException`。不执行权限检查、原生 `onRequest` 和 action 绑定。`afterAction` 只能读到已保存的租户 |
 | `checkLogin` 的会话长度校验失败 | 不调用 `checkLogin`，`ParamValidateFail` 进入 `onException`。租户已保存，管理员为空，后续业务阶段不执行 |
@@ -1982,15 +3372,20 @@ class UpdateAccessRule extends AbstractDto
 | 类级或方法级 `PreCall` 分别返回 `false` | 前者在属性注入前中断，后者在 action 绑定后中断。两者均不调用 action，不因返回 `false` 触发 `onException` |
 | `afterAction` 自身抛出异常 | 该异常进入 `onException`，不再次调用 `afterAction` |
 | 第 7.4 节的 `ReportController::export` 收到 `id=0`，类级回调放行 | 类级回调收到 `'export'`、请求和响应。`Min(1)` 失败后不调用方法级回调。改为 `id=1`，方法级回调只收到请求和响应 |
+| 子类未声明类级回调，直接继承 `ReportController::export`，传入 `id=1` | 不执行父类的 `checkMaintenance`，仍执行继承方法上的 `checkQuota` |
+| 子类重新声明类级回调，重写 `export` 并保留 `#[Api]`、省略方法级 `#[PreCall]` | 两级回调中只执行子类的类级回调，不再执行父类方法的 `checkQuota` |
 
-#### 属性、Context 与转发
+#### 属性、Context 与分发隔离
 
 | 场景 | 验收结果 |
 | --- | --- |
 | 同一控制器类的两个请求分别认证不同管理员 | 各自的 action 和 `afterAction` 只看到本次分发保存的管理员。另一次豁免登录的请求中 `$who` 从 `null` 开始 |
+| 继承 `TenantOrders`，再分别测试同名属性移除注解、改用新键 | 继承时按原键注入一次，移除后不读取该键，改键后只取新键。未注册、类级回调中断或 HTTP 方法不匹配时均无注入 |
+| 控制器属性同时有两种注解，或注入属性为 `static`、`readonly`、`private` | 扫描抛出 `Annotation`，不访问容器，不发布控制器定义 |
+| `TenantOrders` 的 Context 返回 `null`、`0`、字符串 `'7'` | 前两次分别写入 `null`、整数 `0`。最后一次赋值抛出 `TypeError`。另测服务工厂抛出异常，异常实例不变。两种失败均不执行 `#[OnRequest]`、原生 `onRequest` 和 action，收尾一次 |
 | 属性注入时 Context 的 `tenantId` 为 `3`，第一项前置检查显式写入 `7` | 已注入的控制器属性仍为 `3`。后续前置方法和 action 通过 `ParamFrom::CONTEXT` 均读到 `7`。若豁免写入方法，两者仍读到 `3` |
-| action 返回另一已注册接口的转发路径 | 原控制器先执行 `afterAction`。目标控制器从自己的属性初始值开始，独立执行前置检查及原生 `onRequest`，最后执行自己的 `afterAction`。同一协程中业务显式写入且未清理的 Context 值仍可读取 |
-| action 返回 `'/target'`，随后 `afterAction` 抛出异常 | `onException` 正常返回或再次抛出时均不分发 `/target`。本次 `afterAction` 只执行一次 |
+| action 返回 `'/target'`，另一个 action 恰好也叫 `target` | 只执行当前 action 和本次收尾，不创建第二个控制器，不写入路径字符串 |
+| 共享一个 Dispatcher，交替请求同一接口，第一次请求有 `ROUTE.id` 和 JSON，第二次直接按控制器路径访问，未提供路由参数 | 第二次没有上次的路由参数、解析结果、提交集合或控制器属性。缺少必填路由参数时按本次输入报错 |
 
 #### 请求体按需解析与回调
 
@@ -2001,7 +3396,7 @@ class UpdateAccessRule extends AbstractDto
 | 同一请求改为注解前置方法返回 `true`，原生 `onRequest` 放行，action 的 JSON 字段声明 `Optional` | 绑定 action 时抛出 `ParamValidateFail` 并进入 `onException`，不调用 action |
 | 前置方法本身读取 JSON，请求体为 `{` | 绑定前置字段时抛出 `ParamValidateFail`，前置方法和 action 均未被调用 |
 | POST 接口只有一个字段，来源为 `[ParamFrom::GET, ParamFrom::JSON]`，请求体为 `{` | 查询串已命中合法值时正常交付。删除该键后才读取 JSON 并报错 |
-| 前置方法从 JSON 读取账户、签名和时间戳，action 从同一请求读取订单字段，请求体含额外键 | 前置方法可访问完整原始报文，额外键不丢失。通过后 action 只接收自己的字段，拒绝时不绑定订单 DTO。文档展示两组生效字段 |
+| 第 7.1 节的 `AgentOrder` 和第 3.3 节的 `PaymentCallback` 分别收到损坏的 JSON，后者签名头有效且验签放行 | 前者在绑定 `checkSign` 时失败，后者在绑定 `notify` 时失败。来源都是 `JSON`，路径均为 `null` |
 | 第 3.3 节的 `PaymentCallback::notify` 收到带空白和额外字段的 JSON，签名有效 | 允许 `RAW_POST` 与 `JSON` 分别用于两个方法。验签收到逐字节一致的原文，放行后 DTO 只映射 `orderNo` |
 | 同一回调的签名覆盖 `{"orderNo":"A"}`，查询串为 `?orderNo=B` | 验签通过后 action 交付 `'A'`。在线调试只提供签名头和一份 JSON 请求体，不额外要求 `body` |
 | 同一回调收到格式错误的 JSON，签名头已提供 | 验签返回 `false` 时停在 401，不解析 JSON。验签放行后才在绑定 action 时抛出 `ParamValidateFail` |
@@ -2065,31 +3460,63 @@ class MerchantSettings extends AdminBase
 - **写入与授权。** `Alipay::updateMerchantIpAccessRule` 将数据赋给非可空整数属性。输入允许清空而目标不接受 `null` 时，需要项目协调声明与赋值。对敏感字段，业务可在 action 内用 `array_key_exists` 检查导出结果，覆盖显式清空。权限不足时不得写入。授权、关闭限制时同步清零周期等联动和实际写库由业务层测试。
 - **路由注册。** `Router::initialize` 中的微信回调用同一路径处理 GET 地址校验和 POST 事件通知。可按 HTTP 方法分别路由到两个已注册的 `#[Api]` action，各自执行第 7.4 节的流程。也可像现有项目一样由路由直接调用业务方法，此时不经过注解分发，路由和业务自行处理方法、参数和响应。两种方式均无需扩展 `allowMethod`。对 `ThirdPayWayNotify` 等控制器，判断是否遗漏对外入口还需核对路由及业务要求。
 
-#### 框架验收检查
+#### HTTP 4.x 分发集成验收
 
-- 按第 2.2 节覆盖 action 直接继承、重写后重新标注、重写后省略 `#[Api]` 三种情况。检查文档与真实入口一致，继承接口使用具体子类的前置列表和有效来源。
-- 逐行验证第 3.4 节的同层重复映射。继承 `paramFrom` 后来源重叠、嵌套对象内重复映射同一个键均扫描失败。分别让 `GET.id`、`HEADER.id` 失败，确认错误来源可辨。前置方法和 action 同读 `JSON.id` 时，确认调试只提交一次，校验失败能定位到对应方法。
-- 验证第 5.2 节四种合法 `itemType` 及不支持的类型。对照有无 `itemType` 时 `itemValidate` 读到的值和类型。`itemClass` 与非空 `itemValidate` 同时声明时扫描失败，列表级 `validate` 与 `itemClass` 仍可共用。
-- 默认值包含数组内对象或引用时扫描失败。对合法嵌套数组，在一次请求中修改元素后，第二次缺键绑定仍取得原始默认值。
-- 验证只读及框架不可写的映射属性在扫描时被拒绝。验证 `initialize()` 只调用一次，派生字段不进入 `FILTER_PROVIDED`。
-- 在业务方法中核对 `hasProvided()` 与本层 `FILTER_PROVIDED` 的键一致。覆盖外部别名、显式清空、自动创建、未映射属性和未知属性。修改已提交属性后，提交状态不变，导出值随属性更新。单独查询提交状态时不调用子对象的 `jsonSerialize()`。
-- 同一组扁平字段分别声明为形参和 DTO 属性，比较缺键、显式 `null`、默认值、类型错误、前后字段互引、外部键和文档。顺序改变不能影响跨字段校验。
-- 分别验证第 5.1 节的直接循环、经列表间接循环和同级复用。交换自动创建字段与引用字段的声明顺序，验证解析值、交付对象和导出集合不变。
-- 用第 5.2 节的混合输入验证列表规则和同级条件都读取转换后的标量列表。验证 `treatAsMissing` 仍按转换前的原始列表匹配。对 DTO 列表，即使外层规则跳过，元素缺少必填字段也须报告如 `users[0].id` 的路径。
-- 对字符串形参、DTO 字段和字符串列表元素分别传入 `true` 和 `false`，未命中原始输入处理时均拒绝交付。第 6.6 节的 `AmountRequest` 收到 `{"amount":true}` 时失败。`tags` 声明为字符串列表时，`["ok", false]` 定位到 `tags[1]`。
-- 向浮点字段和列表元素传入 JSON 数字 `1e999`，即使 `Min(0)` 通过或本组跳过也不得交付，错误路径须定位到字段或元素。
-- 同组重复 `Min`、`WhenIn` 或 `WhenFieldIn`，同组同时声明 `Optional` 与 `RequiredIf`，以及分支两组均为空时，扫描失败。只写 `else` 合法。未命中的分支若引用不存在的字段，扫描仍失败。
-- 逐行验证第 6.5 节的规则组和频率限制示例。交换两条跳过规则的顺序，跳过结果不变。验证两种分支可同组，各分支可分别声明同名规则，分支内跳过不影响后续外层规则或结构绑定。
-- 第 6.5、6.6 节各表的正反例作为内置规则的验收输入。区分跳过、选择分支、普通规则失败和最终交付失败。
-- 分别运行第 6.5 节的 `RequiredWith`、`RequiredWithout` 组合表，检查必填未触发时空串仍会进入长度校验，`null` 则跳过长度校验。
-- `IsBool()` 与 `bool` 转换独立实现，共用第 5.4 节的正反输入。用不带 `itemType` 的列表单独验证 `IsBool()`，确认 `["FALSE", 1, true]` 校验后各元素的值和类型均保留。
-- `WhenFieldIn` 自引用、标量列表元素跨字段引用均在扫描时拒绝。DTO 列表元素仍可引用本元素的同级属性。核对 `CredentialRequest` 的文档与实际请求，只有 `mode=1` 时要求提交凭据。
-- 按第 6.6 节验证 `Equal`、`Different` 对布尔值和 `null` 的严格比较，`Decimal` 的小数位上限，日期的有效性与格式，以及时间戳的整数秒要求。
-- 逐项验证第 6.6 节容器表，核对 `Func` 收到的数组及长度。JSON `{}` 和 `[]` 都能命中解析值条件 `WhenIn` 的 `[[]]`，仅 `[]` 命中原始配置 `treatAsMissing: [[]]`。结构规则与嵌套 DTO、列表的形态判断须一致。另测 `treatAsMissing: [['a']]` 将 JSON `["a"]` 替换为默认值 `['id' => 1]` 后，`IsObject()` 通过，`IsList()` 失败。
-- 对照第 6.5 节分别提交缺键、显式 `null`、整数 `0` 和字符串 `'0'`，验证默认值能参与分支选择，但不能代替实际提交。
-- 覆盖第 4.3 节更新示例和第 6.1 节严格匹配，确认空串转成的 `null` 不会再次被忽略。重复导出、并发请求及同类 DTO 实例之间互不污染。按第 4.4 节逐行验证父子提交集合，确认仅修改语言时不会导出通知默认值作为更新字段。
-- 验证多层继承、遗漏注解、显式 `order: 0`、同序冲突、大小写不同的重复豁免、无效豁免以及第 7.3 节各 action 的执行列表和文档。前置方法失败时，后续字段即使非法也不能抢先报错。
-- 验证未注册接口、各阶段中断、异常、正常返回与转发路径。已注册请求的 `afterAction` 必须恰好执行一次。
+使用实际的 `Dispatcher`、`Request`、`Response` 和测试控制器。注册第 3.3 节的路由，默认允许未命中时按控制器路径查找，不设置 404、405 路由回调。控制器记录回调顺序，异常处理器分别测试正常返回和重抛。表中状态码只在 HTTP 有默认行为或示例明确写入时断言。
+
+| 场景 | 输入 | 预期结果 |
+| --- | --- | --- |
+| 参数独立 | `GET /users/7?id=8` | 选择 `User::detail`，分别收到整数 7 和 8。URI 路径仍为 `/users/7`，只调用一次 action |
+| 直接寻址 | `GET /user/detail?id=8` | 命中控制器，`ROUTE.id` 缺失，进入 `onException`，不调用 action |
+| HEAD 回退 | `HEAD /users/7`，没有显式 HEAD 路由 | FastRoute 命中 GET 路由，控制器看到 HEAD。步骤 2 拒绝，跳过属性注入和绑定，收尾一次 |
+| 显式 HEAD | 另注册同路径 HEAD 路由到 `#[Api(allowMethod: HttpMethod::HEAD)]` 方法 | 执行 HEAD 方法，未指定来源的字段从查询串读取。业务只写元数据 |
+| 方法不匹配 | `POST /users/7` | 路由层直接返回 405 和 `Allow: GET`，控制器各阶段均为 0 次 |
+| 未注册 action | `GET /user/Detail` 或访问未标注的公开方法 | 默认 404，两级回调、两级前置检查、属性注入和绑定均为 0 次，收尾一次 |
+| 未命中控制器 | 不存在的控制器路径且无兜底控制器，或全局路由模式下路径未匹配 | 默认 404，收尾 0 次 |
+| 回调完成响应 | 路由回调写入 204 并返回 `null` | HTTP 停止分发，收尾 0 次 |
+| 回调选择控制器 | 路由回调返回 `'/user/detail'`，本次匹配捕获 `id=9` | 新建一个控制器，`ROUTE.id` 为 `'9'`，绑定后交付整数 9 |
+| 业务和收尾分别失败 | action 和 `afterAction` 分别抛出异常 | 验证第 7.4 节中两次异常处理与一次收尾，组件不补发响应 |
+
+#### 跨模块验收检查
+
+第 2～7 节各表的正反例直接作为对应模块的验收输入。集成测试再检查以下组合，避免单独测试通过后在分发、缓存或文档阶段改变语义。
+
+| 组合 | 操作与断言 |
+| --- | --- |
+| 入口与文档 | 覆盖第 2.2、7.2、7.3、9.3 节的继承、重写、同序冲突和豁免。分发与文档使用同一份生效定义。带必填形参的合法 action 能调用，未注册方法不能进入业务流程 |
+| 动态时间阈值 | 按第 6.6 节复用同一缓存定义，在不同验证时刻重复提交同一时间戳。覆盖上下界相等、两侧及无效表达式，不依赖真实等待 |
+| 来源与错误定位 | 按第 6.2 节让鉴权和 action 的同名字段分别失败，断言方法、来源、外部路径和规则名。同一来源同一路径只填写一次。另测 `[GET, JSON]` 首项命中 `null` 后被 `treatAsMissing` 忽略，`Required` 失败仍返回 `GET`。嵌套列表中的 `items[1].amount` 失败沿用根字段的 `JSON` |
+| 形参与 DTO | 对同一组扁平字段比较缺键、显式 `null`、默认值、类型错误、同级引用和字段别名。调换顺序时遵循 PHP 形参默认值约定。两种模式的字段交付和错误一致，文档按第 6.4 节区分类型与规则 |
+| 构造与缓存 | 数组默认值含对象时扫描失败。合法嵌套数组在一次请求中被修改后，下次缺键仍得到原始值。分别验证根、嵌套和列表元素 DTO 的 `initialize()` 各执行一次，派生字段不进入提交集合 |
+| 独立 DTO | `PageRequest` 的私有构造器不影响扫描。直接实例化和重写构造器分别由 PHP 拒绝。用独立用例覆盖不可公开写入的映射属性，PHP 8.4+ 加测 `get`、`set` 钩子，均在扫描时拒绝 |
+| 同名属性与严格赋值 | 子类分别映射 `public string $provided`、`public array $properties`、`public array $convertMap`，按提交值读写并导出。业务 `provided` 缺键但有默认值时，`hasProvided('provided')` 为 `false`。单测直接通过 `writeTo` 向 `int` 属性写入字符串应抛 `TypeError`，正常请求由绑定器先转换 |
+| 对象复用 | 第 4 节循环路径被拒绝，同级复用合法。交换自动创建字段与引用字段的顺序，解析值、最终对象和提交记录保持一致 |
+| 列表与分支 | 用第 5.2 节的混合输入核对列表规则、同级条件和元素规则读取同一转换结果。分支跳过后外层继续。外层跳过仍检查元素，缺失必填子字段时定位到 `users[0].id` |
+| 原始值与交付 | 按第 6.1 节，预处理后的值只匹配一次空值策略。JSON `{}` 与 `[]` 在业务规则中都可表现为 PHP 空数组，结构判断仍有区别。声明 `treatAsMissing: [['a']]`，输入 `["a"]` 后使用默认值 `['id' => 1]`，此时 `IsObject()` 通过，`IsList()` 失败 |
+| 预处理声明 | 不存在的函数、实例方法、处理器链，或在 `RAW_POST`、`FILE`、`DI`、`CONTEXT` 上声明处理器，均在扫描时抛 `Annotation`。文档扫描有效声明时调用次数为 0 |
+| 预处理时机 | 对照第 6.1 节 `EditNote`，用计数函数分别验证普通形参和 DTO。缺键、显式 `null` 和默认值均不调用。提交非 `null` 后命中缺失策略也不再次处理默认值，不回退来源 |
+| 字段隔离 | `#[OnRequest]` 和 action 同读 `JSON.code`，前者显式声明 JSON 来源并裁剪 `" A "`，后者保留原文。分别收到 `'A'` 和 `' A '`，注解只解码一次。两者都声明处理器时各执行一次。前置拒绝时 action 的处理器调用次数为 0 |
+| 预处理结果 | 回调返回 `false`、`0`、`''`、`[]` 时，对应类型的字段照常交付。返回 `null` 时分别验证保留提交与 `treatAsMissing: [null]`。处理器把 JSON 对象换成 PHP 列表时按新形态检查 |
+| 嵌套容器 | 第 9.1 节 `BatchForm` 改用 JSON 来源，提交 `{"items":[{"id":1,"settings":{},"roles":[]}]}`。`settings` 构造为 `SettingsDto` 且子层无提交键，`roles` 交付空列表。两者均在该元素登记为已提交 |
+| 嵌套结构错误 | 分别只将上例 `settings` 改为 `[]`、`roles` 改为 `{}` 或 `{"0":7}`。前者在 `items[0].settings` 报 `type.object`，后两者在 `items[0].roles` 报 `type.list` |
+| 嵌套预处理隔离 | 让前置方法和 action 分别用显式 JSON 来源和接口默认 JSON 来源绑定 `items`。原报文中 `roles` 为 `{"0":7}`，仅前置方法的元素 DTO 用处理器返回新列表 `[7]`。前置放行后，action 仍在 `items[0].roles` 报 `type.list`。注解只解码一次，不改写共享对象 |
+| 预处理异常 | 在 `items[1].name` 调用 `trim` 失败，断言所属方法、来源、外部路径、`input.preHandler`、规则名 `null` 和原始 `TypeError`。该元素本层 `Func` 未执行。分别抛出取消、超时和退出异常时，`onException` 收到原实例 |
+| 标量转换 | 两种绑定模式下，整数 `page` 收到 `"abc"`、`false` 或 `[]` 均立即报类型错误。`""` 配合 `SkipIfEmpty` 仍转换失败。改为 `?int $page = null` 且声明 `treatAsMissing: ['']`、`Optional` 后，可交付 `null` |
+| 规则输入 | `bool` 字段收到 `"false"` 时 `Func` 收到布尔值 `false`。收到 `"yes"` 时调用次数为 0。仅声明 `itemValidate: [new IsBool()]` 的列表保留原值。浮点字段及浮点列表元素遇到 `1e999` 时在规则前失败 |
+| 容器与回调 | 按第 6.1 节交换非法容器和带 `Func` 字段的顺序，本层 `Func` 调用次数均为 0。已在非法容器之前执行的预处理器不受影响。第 6.5 节 `QuantityRequest` 通过 PHP 名访问后声明的字段，改在回调中读 `max_count` 时原样抛出 `InvalidArgumentException`。声明式规则引用同一别名则在扫描时失败 |
+| 同级错误顺序 | `int $minAmount` 收到 `"abc"`，`int $maxAmount` 收到 `100`。交换字段顺序后仍定位到 `minAmount`，`GreaterThanField` 调用次数为 0。第 6.1 节的 `amount` 与 `page` 同时非法时先报告 `page` 的转换错误 |
+| 必填与空值 | 按第 6.5 节分别触发四条必填规则。缺键即使有默认值也失败。显式 `null` 失败。合法的 `''`、`[]`、`0` 和 `false` 均通过必填判断。另测 `UpdatePermissions` 清空权限及 `BankRequest` 空串失败规则 |
+| 跳过与交付 | 逐项执行第 5.1 节 `SavePreferences` 与第 11.1 节的用例。非可空对象允许最外层跳过，仍须校验子字段。补入的 `0`、`false`、`5` 均不命中 `SkipIfEmpty` |
+| 比较类型 | 对照第 6.6 节用整数、浮点数、字符串、枚举和列表分别验证省略 `strict` 与显式 `true` 等价。单条改为 `false` 不改变其他规则或两组输入匹配 |
+| 错误消息 | 第 6.2 节的 `PaymentRequest` 核对路径、规则名及消息。另用错误的密码或会话测试默认消息不含原值。分支内失败报告 `MinLength` 等实际规则，类型失败的规则名为 `null` |
+| 模板与隔离 | 同一缓存定义并发处理两种语言，消息键相同且文案互不影响。第 6.2 节在英文模板下分别验证显式 `errorMsg` 中的 `{field}` 原样保留、`type.int` 采用业务模板、未覆盖的 `field.null` 采用框架模板。文案变化不改变消息键。成功请求和显式消息不读取控制器消息表。文档使用独立配置，无需创建控制器 |
+| 规则组复用 | 在 `?int` 字段上复用第 6.5 节交错声明的规则组，依次提交 `null`、`0`、`5`、`10`。分别在第一个跳过条件、第二个跳过条件、`Min` 处停止，最后一次通过。每个到达的条件每次最多判断一次，不复用上次结果 |
+| Trait 复用 | `OrderLimits` 和 `UpdateMerchantLimits` 分别执行金额区间表。对照同级引用、错误路径和导出字段。改变扫描顺序或并发绑定不同金额，提交记录彼此独立 |
+| 导出与更新 | 对照第 4.2～4.4 节检查当前层的 `hasProvided()` 与 `FILTER_PROVIDED`。修改属性不改变提交记录。单独查询状态不触发子对象序列化。嵌套局部更新不写入未提交的默认值 |
+| 多字段混合更新 | 按第 9.2 节验证同一次绑定中属性同为 `null` 的字段可以有不同的 `hasProvided()` 和导出结果。先提交混合更新，再仅提交商户编号，第二次不沿用任何提交键。单字段失败时不调用 action，其他合法字段也不写入 |
+| 筛选与序列化 | `only: []` 返回 `[]`，同名排除优先。按第 4.3 节比较四种过滤结果，未知位 `4` 及负数抛 `ValueError`。`FILTER_NOT_NULL` 保留 `0`、`false` 和 `''`。用未选中的子 DTO 验证只导出其他字段时不读取其属性。随后 JSON 仍按全部映射字段导出 |
+| 递归范围 | 子 DTO、DTO 列表递归导出全部子映射字段，父层过滤不下传。普通数组和直接注入的服务保留原值。以带调用计数的服务验证 `toArray()` 不触发其 `jsonSerialize()` |
+| 分发隔离 | 用计数器确认只读 Cookie 的拒绝路径不读取正文，多个方法绑定 JSON 时注解内部仅解码一次。并发请求只共享定义，DTO、解析结果、错误和提交集合彼此独立 |
 
 ### 9.5 暂缓项
 
@@ -2099,47 +3526,692 @@ class MerchantSettings extends AdminBase
 - 依据实际请求头猜测来源、解析 PHPDoc 泛型、自动构造日期和枚举。
 - 顶层数组专用注解、公共鉴权 DTO 注解、自动响应 DTO。
 - 4.x 参数模式兼容开关和 DTO 对象池。
+- 同一个外部键的多文件上传（如 `photos[]`）。仍可声明多个不同键的单文件字段，见第 3.3 节。
+- 暂不新增 `SkipIfMissing`。`treatAsMissing` 决定有效缺失，`Optional` 只看解析值是否为 `null`。需要区分缺键放行和显式 `null` 拒绝时，见第 9.2 节。
 
 ## 10. RFC 分工与后续工作
 
 | 编号 | 主题 | 范围与待细化内容 |
 | --- | --- | --- |
 | RFC-0001 | 控制器、请求参数与前置处理 | 本稿汇总双模式、DTO、字段语义、公共检查和导出契约 |
-| RFC-0002 | 来源、输入与校验 | 第 3、5、6 节已明确来源继承、按需解析、原始输入匹配、验证器清单与规则组执行顺序。继续细化根请求体状态、容器识别、类型边界与错误映射，核实表单和上传时原始字节的可用性 |
-| RFC-0003 | 前置方法与控制器生命周期 | 第 7 节已明确继承、排序、豁免、中断、属性共享与转发边界。继续细化 HTTP 父类衔接、异常传播及未注册路径清理 |
+| RFC-0002 | 来源、输入与校验 | 细化 XML 映射、容器识别和错误定位。沿用第 3 节的来源与 multipart 边界，以及第 5、6 节的交付和规则契约 |
+| RFC-0003 | 前置方法与控制器生命周期 | 核心决策已并入第 2、7、9 节。保留编号，不另设分发机制或重复编写生命周期规范 |
 | RFC-0004 | 响应 DTO 与文档生成 | 响应声明、自动响应可行性、必填与条件约束展示、在线调试 |
-| RFC-0005 | 内部架构、缓存与场景验证 | 字段定义复用、`SplBean` 绑定、提交集合隔离及第 9 节验收用例 |
+| RFC-0005 | 内部架构、缓存与场景验证 | 第 12 节确定扫描缓存、方法绑定和文档读取方式。实施时按第 9、12 节验证隔离与复用 |
 
-每个验证器独立实现判断逻辑，规则组负责调度。实现时复用 `DtoReflection::isDataValue()` 检查默认值中的对象和引用，另检查浮点数是否有限。按第 6.1 节计算 `hasSet = !fieldMissing && parsedValue !== null`，避免同时维护两个可变标记。提交集合只记录本层属性名，不从补齐默认值后的构造数据反推，也不缓存请求值。
-
-## 11. 核心决策与待讨论项
+## 11. 核心决策
 
 下表保留影响接口设计的选择，具体运行行为与验收条件见对应章节。
 
-| 主题 | Revision 14 决策 | 章节 |
+| 主题 | Revision 25 决策 | 章节 |
 | --- | --- | --- |
-| 控制器入口 | 按最终生效方法的 `#[Api]` 注册，允许无参数、形参或单一 DTO，禁止混用 | 2 |
-| 请求来源 | `Api::paramFrom` 设置默认来源，字段 `from` 完整覆盖。同层按来源和外部键查重。每个请求最多一种结构化请求体解析方式，`RAW_POST` 可独立读原文 | 3 |
-| 请求 DTO | 继承 `AbstractDto`，沿用 `SplBean` 构造器。构造完成后，`hasProvided()` 和 `FILTER_PROVIDED` 共用本层提交集合 | 4 |
-| 请求结构 | 按类型推断嵌套 DTO，`ListParam::itemType` 限四种标量，字符串拒绝布尔值。暂缓顶层 JSON 列表 | 5 |
-| 客户端输入 | 文档按来源和外部路径展示，内部注入值不要求客户端提交，同一份报文只填写一次 | 3.4、6.4 |
-| 条件校验 | `WhenIn` 看当前值，`WhenFieldIn` 看同级值。同组规则名唯一，先按 OR 判断跳过，再依次校验普通规则 | 6 |
-| 验证器 | 66 条内置规则。`IsBool` 与 `bool` 接受范围一致。普通规则使用解析值，结构检查保留有效值的容器形态 | 5.4、6.5、6.6 |
-| 公共检查 | `#[OnRequest]` 显式覆写，接口豁免按方法名忽略大小写并去重。先逐个绑定并执行注解前置方法，再执行原生 `onRequest`，全部放行后才绑定 action | 7.1～7.4 |
-| 中断与共享 | 前置检查返回 `false` 中断后续业务，异常进入 `onException`。每次已注册分发执行一次 `afterAction`，正常完成后才转发。共享数据由业务显式写入控制器实例属性 | 7.4、7.5、9.3 |
+| 控制器入口 | HTTP `__hook` 负责异常与收尾，`__executeAction` 查询注解接口表。允许无参数、形参或单一 DTO，禁止混用。`allowMethod` 精确匹配 | 2、7 |
+| 扫描缓存 | 每进程按具体控制器、DTO 类分别发布首份成功定义。并发首次访问允许重复构建。DTO 按入口检查用途，分发与文档共用生效定义 | 2.4、12.2 |
+| 请求来源 | `paramFrom` 设置默认来源，字段 `from` 完整覆盖。`ROUTE` 只读路径捕获值。每个请求最多一种结构化正文解析方式，`RAW_POST` 与 `FILE` 不能同时生效 | 3 |
+| 字段预处理 | 命中非 `null` 输入时调用一次 `preHandler`，再匹配 `treatAsMissing` 或 `treatAsNull`。缺键及默认值跳过处理器 | 5.5、6.1、9.1 |
+| 绑定异常 | `ParamValidateFail` 按消息键区分原因。文案按第 6.2 节选取。处理器失败保留原异常，控制流程及来源自身异常原样传播 | 1.2、6.1、6.2 |
+| 请求 DTO | 独立 `AbstractDto` 使用私有构造器和内部工厂。`FieldDefinition` 严格读写公开属性，`initialize()` 可读本层提交记录 | 4、12.4 |
+| DTO 导出 | 按映射定义先选字段再读值。`FILTER_PROVIDED` 和 `hasProvided()` 共用提交集合。`FILTER_NOT_NULL` 按当前值筛选。两者可按位或组合。仅对声明的 DTO 结构递归 | 4.2～4.4、9.2、9.4 |
+| DTO 字段复用 | 继承与 Trait 产生同层字段。同名属性采用最终声明，未标注时取消映射。嵌套 DTO 和列表元素各自独立，子字段禁止显式 `from` | 4.5、6.1、9.1 |
+| 请求结构 | `ListParam` 仅从 GET、POST、JSON、XML 读取。`FILE` 每个键只接收单个文件。JSON 超出整数范围的整数字面量按字符串读取 | 3、5 |
+| 客户端输入 | 按实际解码值处理，不推断序列化前的值。多来源只标记一次必填性，内部注入值不要求客户端提交 | 3.2、6.4、9.2 |
+| 字段准备 | 标量转换、当前层容器检查、列表标量元素转换均在本层规则前完成。缺键和 `null` 保留给规则判断，可空类型和默认值均不隐含 `Optional` | 5.2、5.4、6.1 |
+| 必填与非空 | `Required` 及三条条件必填规则触发后统一检查 `hasSet`。`NotEmpty` 单独检查解析值是否非空 | 6.5 |
+| 条件校验 | `WhenIn` 看当前值，`WhenFieldIn` 看同级值。扫描时按组检查唯一性并分类，运行时先按 OR 判断跳过，再依次校验普通规则 | 6.5、12.4 |
+| 验证器 | 66 条内置规则。共享验证器只保留配置。`IsBool` 与 `bool` 接受范围一致。`ValidateRequest` 只读当前字段及同级解析状态，结构检查保留有效值的容器形态 | 5.4、6.5、6.6、12.2 |
+| 前置方法继承与排序 | 同名重写必须重新声明 `#[OnRequest]`，省略 `order` 时沿用原顺序。具体控制器有多个前置方法时，最终顺序必须明确且唯一 | 7.2、9.3 |
+| 部分豁免 | 控制器先排序，action 再按方法名过滤。按需绑定并执行剩余检查，全部放行后调用一次原生 `onRequest`，再绑定 action | 7.3、7.4、9.3 |
+| 控制器属性 | 按最终声明注入 `Di` 或 `Context`，HTTP 方法检查通过后一次严格赋值，不随 Context 变化刷新 | 7.4、7.5、9.3 |
+| 中断与共享 | 前置检查返回 `false` 中断后续业务。进入 `__hook` 后由 HTTP 收尾一次，action 返回值忽略。业务显式使用控制器属性共享数据 | 7.4、7.5、9.3 |
 
-### 11.1 待讨论的三项选择
+### 11.1 比较与跳过规则的验收边界
 
-以下三项尚未定案。正文示例和验收结果暂按“当前约定”执行，备选方案仅供后续讨论。
+| 已确定的行为 | 验收场景 |
+| --- | --- |
+| 支持 `strict` 的规则默认开启严格比较 | `?int $status = null` 仅声明 `InArray([0, 1])`，显式 `null` 失败。表单 `"0"` 转为整数后通过。仅将该条规则改为 `strict: false` 时，`null` 宽松命中 `0` |
+| `SkipIfEmpty` 只判断解析值 | 仅 `null`、`''`、`[]` 命中。缺键补入 `5` 后仍执行 `Min(10)` 并失败 |
+| 非可空嵌套 DTO 允许跳过规则 | `Optional`、`SkipIfEmpty` 及自定义跳过条件都只结束本组。缺键仍自动创建并检查子字段，显式 `null` 仍不能交付，非法容器在规则前失败 |
 
-| 议题 | 当前约定 | 备选方案与影响 |
+## 12. 代码结构定义
+
+第 2～9 节定义外部行为，本章给出 5.x 的实现骨架。内部类名和调用片段用于划分职责，不要求业务代码依赖内部类型。
+
+### 12.1 目录与依赖方向
+
+根命名空间为 `EasySwoole\HttpAnnotation`。`src/` 与 `tests/` 分别对应组件及其测试命名空间。以下列出关键文件，同类规则和属性注解按类名独立存放。
+
+```text
+src/
+├── AnnotationController.php       HTTP 的执行策略入口
+├── Attributes/
+│   ├── Api.php、ApiGroup.php       接口及文档分组
+│   ├── OnRequest.php、PreCall.php  实例前置方法及外部回调
+│   ├── Param.php、ListParam.php    形参与 DTO 属性声明
+│   └── Property/                   Di、Context 等控制器属性注入声明
+├── Enum/                           HttpMethod、ParamFrom、ParamType
+├── Bean/AbstractDto.php            实例构造、提交记录与数组导出
+├── Runtime/
+│   ├── ControllerSchema.php       扫描并缓存具体控制器的接口表、分组、属性和类回调
+│   ├── ActionDefinition.php       一个接口的 Api、业务方法、前置列表和方法回调
+│   ├── MethodDefinition.php       action 与前置方法共用的签名和生效字段
+│   ├── DtoSchema.php              按 DTO 类缓存本层字段声明，检查嵌套关系
+│   ├── FieldDefinition.php        保存字段及预处理声明，按 PHP 名读写 DTO 的公开属性
+│   ├── RequestInput.php           当前分发的来源读取、JSON 和 XML 延迟解析
+│   ├── ArgumentBinder.php         预处理、同层准备与容器检查、共享标量转换、递归绑定和交付
+│   └── FieldValue.php             当前字段的来源、缺失状态、容器形态和解析值
+├── Validator/
+│   ├── AbstractInterface/         规则契约及 SkipConditionInterface
+│   ├── ValidateRequest.php        只读查询当前字段和同级字段的解析状态
+│   ├── RuleGroup.php              扫描时检查并分类，运行时调度跳过、普通规则和分支
+│   └── Min.php、WhenIn.php 等      每条规则独立实现
+├── Exception/                      Annotation、ParamValidateFail、RequestMethodNotAllow
+├── DefaultMessage.php              运行时与文档共用的默认模板及按键替换逻辑
+└── Document/                       读取生效定义，输出接口文档及调试表单
+tests/
+├── Runtime/                        扫描复用、普通形参、DTO 绑定与请求隔离
+├── Validator/                      单条规则正反例与规则组组合
+├── Document/                       展示字段与实际入口一致性
+└── Integration/                    HTTP 分发、继承、鉴权豁免和中断顺序
+```
+
+`AnnotationController` 依赖 HTTP 的 `Controller`，只调度扫描结果和当前请求的绑定。`Document` 与运行时读取同一份生效定义，不实例化控制器、调用业务回调或访问容器。校验器从当前校验上下文取得值，不反查控制器、Request 或其他验证器。HTTP 组件无需加载注解组件。
+
+### 12.2 扫描、缓存与实例所有权
+
+#### 三种定义
+
+`ControllerSchema` 本身就是具体控制器的扫描结果。`DtoSchema` 按 DTO 类返回本层的 `array<string, FieldDefinition>`。这两处直接持有各自的进程内缓存。只为接口、方法和字段保留以下三种定义。
+
+| 类型 | 保存内容 | 复用方式 |
 | --- | --- | --- |
-| `strict` 是否默认开启 | 支持 `strict` 的验证器默认 `false`，可以逐条覆盖 | 倾向改为 `true`。5.x 先按声明类型转换，`int` 字段收到 `"0"` 后仍可匹配整数 `0`，同时避免 `null`、`false` 意外匹配 `0`。保留字符串的字段会受到影响 |
-| `SkipIfEmpty` 是否只看解析值 | 当前字段未设置，或解析值为 `null`、`''`、`[]` 时跳过 | 倾向只检查这三个空值。缺键补入的非空默认值将参与业务校验 |
-| 非可空嵌套 DTO 能否在最外层声明跳过规则 | 按第 5.1 节，框架构造的非可空嵌套 DTO 在最外层声明跳过规则时扫描失败 | 若放开，只允许跳过当前字段的业务规则。缺键仍按空对象绑定并校验子字段，显式 `null` 仍不能交付 |
+| `ActionDefinition` | 一个接口的 `Api`、action 方法、已排序且移除豁免项的前置方法列表、可选的方法级 `PreCall` | 按 action 声明原名查找。只有接口需要 HTTP 方法限制和前置列表 |
+| `MethodDefinition` | 最终生效的方法名、按签名或第 4.5 节反射顺序排列的字段、可选的根 DTO 类名 | action 与 `#[OnRequest]` 共用。多个接口引用同一生效前置方法，不复制其字段或规则组 |
+| `FieldDefinition` | PHP 字段名、外部键、有序来源、类型、可空性、默认值及其存在标记、可选预处理器、两组输入匹配值、规则组、结构与文档信息 | 形参与 DTO 属性共用。DTO 自身声明可保留未指定来源，绑定入口的根字段须已确定来源 |
 
-讨论时可用以下输入区分方案。
+```php
+final readonly class ActionDefinition
+{
+    /** @param list<MethodDefinition> $onRequests */
+    public function __construct(
+        public Api $api,
+        public MethodDefinition $method,
+        public array $onRequests,
+        public ?PreCall $preCall = null,
+    ) {}
+}
 
-- **集合匹配**　`?int $status = null` 仅声明 `InArray([0, 1])`，显式提交 `null` 在宽松模式下通过，严格模式下失败。相同的比较差异也会改变 `SkipIfIn([0])` 的跳过结果及 `WhenIn`、`WhenFieldIn` 的分支选择。第 6.1 节原始输入匹配始终严格，不受此项影响。
-- **非空默认值**　`int $amount = 5` 声明 `[new SkipIfEmpty(), new Min(10)]`。缺键时按当前约定跳过并交付 `5`，按备选方案会在 `Min(10)` 失败。显式提交 `5` 时两种方案均失败。
-- **嵌套对象**　`#[Param(validate: [new Optional()])] public SettingsDto $settings;` 按当前约定扫描失败。若放开，缺键时即使 `Optional` 命中，也必须完成 `SettingsDto` 的子字段校验。两种方案均不改变可空对象、列表和分支内跳过规则的行为。
+final readonly class MethodDefinition
+{
+    /** @param array<string, FieldDefinition> $fields */
+    public function __construct(
+        public string $name,
+        public array $fields,
+        public ?string $dtoClass = null,
+    ) {}
+}
+```
+
+`fields` 用 PHP 字段名作键，便于同级引用。无参数时为 `[]` 且 `dtoClass` 为 `null`。普通形参直接保存方法的字段。DTO 模式保存根 DTO 类名和该入口的顶层字段，不为唯一的 DTO 形参再包一层字段。下表省略与绑定无关的配置。
+
+| 方法 | `fields` 的有序键 | `dtoClass` | 调用实参示例 |
+| --- | --- | --- | --- |
+| `FormOrders::profile` | `[]` | `null` | `[]` |
+| `FormOrders::checkLogin` | `['session']` | `null` | `[$session]` |
+| `FormOrders::list` | `['page', 'keyword']` | `null` | `[1, 'book']` |
+| `AdminBase::checkTenant` 的继承实现 | `['tenantId']` | `TenantRequest::class` | `[$tenantRequest]` |
+
+#### 缓存入口与生命周期
+
+每个 Worker 进程在首次访问某个具体控制器时完整扫描该类。文档生成也可以先触发扫描。同一进程后续查同一类直接使用已发布的接口表。独立文档进程按相同规则自行建立定义，Worker 重启后按需重建。无需跨进程同步、过期时间或额外的缓存管理器。
+
+以下只展示 `ControllerSchema` 的缓存和查询部分。`scan` 负责下文两步扫描，返回新实例。`get` 接收已加载的具体控制器声明名。
+
+```php
+final class ControllerSchema
+{
+    /** @var array<class-string, self> */
+    private static array $cache = [];
+
+    /** @param array<string, ActionDefinition> $actions */
+    private function __construct(
+        public readonly string $class,
+        public readonly ?ApiGroup $apiGroup,
+        public readonly ?PreCall $preCall,
+        public readonly array $properties,
+        public readonly array $actions,
+    ) {}
+
+    public static function get(string $class): self
+    {
+        if (isset(self::$cache[$class])) {
+            return self::$cache[$class];
+        }
+
+        $schema = self::scan($class);
+
+        return self::$cache[$class] ??= $schema;
+    }
+
+    public function findApi(?string $action): ?ActionDefinition
+    {
+        return $action === null ? null : ($this->actions[$action] ?? null);
+    }
+}
+```
+
+**首次成功发布后复用。** `scan` 在局部完成构建，返回后再检查缓存并写入。若扫描期间发生协程切换，多个协程可以同时构建。最先成功发布的定义保留，其他成功完成构建的调用也返回该定义。`DtoSchema` 对本层字段声明采用同一约定。无需协程锁或等待队列。扫描抛错时向本次调用方传播异常，不写入失败结果，也不清除其他协程已发布的定义。
+
+所有接口都通过检查后才写入该类的缓存。任一接口声明错误会使本次整类扫描失败，即使首次请求访问的是另一个接口。缓存命中后，绑定器直接读取方法定义，无需重新反射形参、实例化注解、分类规则、排序或过滤豁免。若整个控制器的 action 和前置方法均未声明请求 DTO，则无需扫描请求 DTO。
+
+#### 配置和请求状态
+
+| 数据 | 产生时机与持有者 | 复用范围与禁止项 |
+| --- | --- | --- |
+| 类反射 | HTTP `ReflectionCache`，传入已加载类的声明名 | 复用反射，不用路由字符串或用户提供的类名作为键 |
+| 控制器定义 | `ControllerSchema` 首次扫描具体控制器，或由文档生成提前触发 | 类级缓存。只在完整检查成功后发布，按原名查 action。不同子类分别计算，未命中不新增键 |
+| DTO 声明 | `DtoSchema` 按具体类读取本层映射属性 | 只缓存已检查的本层声明。入口来源、嵌套用途、展开路径和外部错误路径不回写 |
+| 生效字段与规则组 | `MethodDefinition` 保存生效字段，字段持有已分类的规则组 | 只保存可复用配置。动态时间阈值只保存表达式。输入、服务实例、跳过结果、失败原因和有状态的校验对象均不得写入 |
+| 预处理和消息 | `FieldDefinition` 缓存已检查的函数名或静态方法声明。`ArgumentBinder` 只在本次分发内持有延迟取模板的回调 | 不缓存输入、处理结果、绑定控制器的闭包、当前语言或已渲染的文案 |
+| `RequestInput` | 在属性注入后创建，传给本次分发的绑定逻辑 | 同次调用按需复用解析结果。DI、Context 在各字段绑定时读取，不提前做全量快照 |
+| `FieldValue` 和提交集合 | 每次绑定分别建立本层字段状态。只有 DTO 记录提交集合 | 仅当前层可引用。每次构造新 DTO，私有提交集合归该 DTO 持有 |
+
+`readonly` 只限制属性赋值，不能阻止修改内部对象。缓存引用的注解、规则及嵌套配置也必须只读。验证器遵守第 6.5 节的无状态契约，文档展示时不得改写字段定义。
+
+#### 扫描职责与 DTO 使用位置
+
+`ControllerSchema` 扫描分两步。
+
+1. **按具体控制器。** 统一检查保留名及注解组合，收集最终注册的 action，逐层检查前置方法声明及重写。对每个生效前置方法只建立一份 `MethodDefinition`，检查普通形参的预处理器声明和前置方法的显式来源，按第 7.2 节排序一次。
+2. **按 action。** 对照完整前置方法表检查 `ignoreOnRequest`，按原顺序保留未豁免的方法引用。解析 action 字段的有效来源，合并检查本接口与剩余前置方法的请求体来源，生成 `ActionDefinition`。不得把方法间的字段合成同一层。根 DTO 字段需要继承接口来源时为该入口生成对应字段，保留原始声明。
+
+**DTO 声明和使用位置分开检查。** `DtoSchema` 的缓存键只用 DTO 类名。下表中使用位置的检查发生在构建控制器定义时。命中 DTO 声明缓存后仍需检查当前用途，命中完整控制器定义后无需逐请求复查。
+
+| 时机 | 检查内容 |
+| --- | --- |
+| 首次读取 DTO 本层声明 | 按第 4.5 节读取具体类最终生效的属性，检查类和属性、默认值、预处理器声明及其他显式配置、验证器组合及同级引用。保留未指定来源的字段，不另建父类或 Trait 的合并缓存 |
+| 构建方法的顶层字段 | action 按第 3.2 节确定来源，`#[OnRequest]` 逐个要求显式 `from`。结合生效来源检查字段类型、来源与预处理器的适用范围和同层重复映射 |
+| 展开嵌套属性或列表元素 DTO | 拒绝该层字段显式指定 `from`。沿当前构造路径检查循环，返回上层后移出路径。兄弟字段可复用同一 DTO |
+| 组装具体 action | 只汇总本接口和未豁免前置方法的候选来源，检查 HTTP 方法和请求体冲突 |
+
+例如 `UserDto` 有 `#[Param(from: ParamFrom::HEADER)] public int $userId;`，单独用作根 DTO 合法。另一个控制器用 `#[Param] public UserDto $user;` 嵌套它时，该用法在 `user.userId` 处失败。此次失败的控制器定义不进入缓存，合法的 `UserDto` 本层声明仍可复用。
+
+请求 URL、字段值和校验结果都不作为缓存键。HTTP 的 `Dispatcher::initialize()` 负责目录索引及路由，不能据此认定全部注解已经扫描。
+
+#### 缓存验收
+
+用扫描次数、对象身份和方法调用记录验证以下场景。每行独立运行，首次访问指该进程尚未缓存目标类。除并发用例外按顺序执行。比较合法和非法入口时使用不同的具体控制器，避免同一控制器整类扫描失败影响对照。
+
+| 输入或操作 | 预期行为 |
+| --- | --- |
+| 首次访问 `FormOrders::info`，再访问 `list`、`profile` 并生成文档。另在新进程先生成文档，再发请求 | 每个进程各扫描该类一次，得到四个接口。重复 `get` 返回同一实例，两个顺序的接口描述一致。扫描请求 DTO 的次数为 0 |
+| 两个协程首次取得同一控制器，在首次扫描中让出执行权，第二个协程先发布 | 允许两次构建。两次成功返回值和后续 `get` 按 `===` 比较均相同。再次访问不增加扫描次数 |
+| 同样交错执行，后完成的构建在发布前抛错 | 该次调用收到原异常。先发布的定义仍可直接使用。对 DTO 声明缓存重复两种并发测试，核对返回数组内的字段对象身份 |
+| 对照 `FormOrders` 四个接口的 `onRequests` | `info`、`list`、`profile` 的首项指向同一个 `checkLogin` 定义，`login` 的列表为空。调用一次 `login` 不影响后续鉴权 |
+| 同一控制器的第二个接口引用未知前置方法，首次访问第一个合法接口 | 抛出 `Annotation`，没有可见的半成品接口表。再取该类仍需扫描 |
+| 先扫描第 7.3 节 `Auth`，再扫描第 7.2 节 `OrderController`，随后交换顺序复测 | 对照两者的 `checkLogin`，前者仍用 Cookie 和 `session`，后者只用请求头和 `token`。两者继承的顺序均为 20，字段互不覆盖 |
+| 按第 4.5 节依次扫描 `PassageInfo`、`PassageDetail`、`FormPassageDetail`、`ContentOnly`，换序重测并生成文档 | 各类的字段、来源、外部键及规则保持独立。子类重写或取消编号映射不改变父类的 `GET.passageId` 和 `Min(1)`，再次读取同一类时字段顺序不变 |
+| 同一 DTO 的字段未指定来源，分别用作 GET、POST 表单、POST JSON 的根 DTO，交换扫描顺序 | 三份接口的字段分别读取 `GET`、`POST`、`JSON`，原声明仍未指定来源 |
+| 同一未指定来源的 DTO 分别用于 GET action 和 `#[OnRequest]`，两个顺序各测一次 | 前者成功，后者因缺少显式 `from` 失败。不能借用另一个方法的生效来源 |
+| 含请求头字段的 `UserDto` 先作为根、再作为嵌套 DTO，逆序再测，并改用列表元素 DTO | 两个顺序下根用法均成功，嵌套和元素用法均失败。错误指向对应的字段路径 |
+| 两次请求复用含自定义规则的同一字段定义，第一次失败，第二次通过，另测交错执行 | 复用规则实例。每次只读取各自的校验上下文，失败信息不进入另一次调用。生成文档不触发规则 |
+| 父类 action 被两个子类继承，只有其中一个新增前置方法 | 分别生成两个控制器定义，前置列表与文档各自一致 |
+| 连续访问同一类下大量不存在的 action | 复用已有接口表，不为每个未知名称保存失败记录 |
+| 同一接口并发接收不同订单，前置检查结果不同 | 只共享定义。解析结果、控制器属性、错误和提交集合独立。一个请求被拒绝不改变另一个请求的前置列表 |
+
+### 12.3 控制器执行入口
+
+下例为内部调用示意。`findApi` 接受可空名称。`runClassPreCall` 和 `runMethodPreCall` 仅在回调严格返回 `false` 时中断。`arguments` 返回从下标 0 开始的参数列表，DTO 模式也只返回一个位置。
+
+```php
+abstract class AnnotationController extends Controller
+{
+    protected function validationMessages(): array
+    {
+        return [];
+    }
+
+    protected function __executeAction(?string $action): void
+    {
+        $schema = ControllerSchema::get(static::class);
+        $definition = $schema->findApi($action);
+        if ($definition === null) {
+            $this->actionNotFound($action);
+            return;
+        }
+
+        if (!$this->runClassPreCall($schema, $action)) {
+            return;
+        }
+        $this->checkRequestMethod($definition->api->allowMethod);
+        $this->injectProperties($schema);
+
+        $binder = new ArgumentBinder(
+            new RequestInput($this->request()),
+            $this->validationMessages(...),
+        );
+        foreach ($definition->onRequests as $method) {
+            $args = $binder->arguments($method);
+            if ($this->{$method->name}(...$args) === false) {
+                return;
+            }
+        }
+        if ($this->onRequest($action) === false) {
+            return;
+        }
+
+        $method = $definition->method;
+        $args = $binder->arguments($method);
+        if (!$this->runMethodPreCall($definition)) {
+            return;
+        }
+        $this->{$method->name}(...$args);
+    }
+}
+```
+
+辅助方法按第 7.4 节传递回调参数。上例不重复实现 HTTP 的 `__hook`、异常分发及 `afterAction`，也不从默认 `ActionCache` 获取允许列表。业务控制器只需声明接口和实际使用的钩子。 `$this->validationMessages(...)` 传递可调用对象，只有错误需要模板时才求值。
+
+### 12.4 绑定器、规则组与 DTO
+
+`ArgumentBinder::arguments(MethodDefinition $method): array` 只绑定即将执行的方法。一次分发共用一个 `RequestInput`，每次调用都在局部建立独立的同级字段状态。
+
+以下是绑定器的入口示意。把方法名随本次绑定传给内部方法，用于第 6.2 节的错误定位。`bindDto` 内部也调用 `bindFields`。
+
+```php
+public function arguments(MethodDefinition $method): array
+{
+    if ($method->fields === []) {
+        return [];
+    }
+
+    if ($method->dtoClass === null) {
+        return array_values($this->bindFields($method->fields, $method->name));
+    }
+
+    return [$this->bindDto($method->dtoClass, $method->fields, $method->name)];
+}
+```
+
+| 签名 | 绑定与交付 |
+| --- | --- |
+| 无参数 | 直接返回 `[]`。调用方照常执行该方法，其他方法的绑定与调用不受影响 |
+| 普通形参 | 用 `bindFields` 按声明顺序得到以 PHP 形参名为键的已校验数据，返回 `array_values($data)`。一个或多个形参走相同流程，不构造 DTO 或提交集合 |
+| 单一 DTO | 用同一个 `bindFields` 处理顶层属性，额外记录提交集合，构造 DTO 后返回 `[$dto]` |
+
+`bindFields` 遵循第 6.1 节。单形参和多形参走同一流程。无规则的字段仍须准备值供同级引用并完成最终交付检查，无需为它创建校验上下文。嵌套绑定沿用入口方法名，逐层传递本次选中的来源和外部路径。
+
+- `RequestInput` 按来源取值、延迟解析。`ArgumentBinder` 逐个处理同层字段，执行预处理和空值匹配，按第 6.1 节检查非 `null` 容器。普通形参、DTO 属性及 `itemType` 元素在绑定器内共用同一份标量转换实现。准备全部成功后才调用 `RuleGroup`。递归绑定使用经预处理、空值匹配和默认值处理后的有效容器。各层在对应结构检查完成前须保留对象和列表的区别，包括空对象与数字键对象。不得用供业务规则读取的数组覆盖共享解析结果。构造结果不回写同级解析值。
+- `FieldValue` 只保存跨步骤需要的来源、`fieldMissing`、解析值和容器形态。`hasSet` 由 `!fieldMissing && parsedValue !== null` 推导。跳过只在当前规则组内生效，不写入字段状态。
+- `ValidateRequest` 复用本次绑定的 `FieldValue`，按第 6.5 节提供 `value()`、`isMissing()` 和 `hasSet()`。仅在执行规则时创建，分支沿用同一上下文。它不复制字段值，不持有控制器或 HTTP 请求，不进入缓存。
+- `RuleGroup` 在扫描时检查同组唯一性、互斥关系及同级引用，递归构建分支。执行时先遍历 `skipRules`，命中即返回当前组。未命中再遍历 `rules`，在分支原位置执行选中的子组。每个验证器独立实现判断，不修改字段值，不重新分类或检查其他跳过规则。
+- `bindDto` 为每个 DTO 组装 `$data`，将本层 `!fieldMissing` 的属性记为 `$provided[$property] = true`，最后调用 `$class::fromBoundData($data, $provided)`。`AbstractDto` 负责创建实例和保存私有集合。无需反射写入或提供修改集合的 setter。
+
+用第 7.1 节的 `FormOrders` 验收普通形参分支。鉴权放行时，`profile` 只有前置方法调用 `bindFields`，`info` 和 `list` 各自连同前置方法调用两次。`login` 只为自身调用一次。四个接口的 `bindDto` 调用次数与提交集合创建次数均为 0。第 13 节的 `update` 只为 `OrderChange` 构造一次 DTO 并记录本层提交集合，前置拒绝时两项均为 0。
+
+#### 处理器调用边界
+
+以下展示 `ArgumentBinder` 在第 6.1 节第 2 步调用的内部方法。只在已命中来源时进入。`failure` 表示统一构建 `ParamValidateFail` 的内部逻辑，按第 6.2 节解析消息，并保留 `previous`。后续两组匹配、类型转换和规则执行均在 `try` 之外。
+
+```php
+declare(strict_types=1);
+
+private function preprocess(
+    FieldDefinition $field,
+    mixed $value,
+    string $method,
+    ParamFrom $source,
+    string $path,
+): mixed {
+    $handler = $field->preHandler;
+    if ($handler === null || $value === null) {
+        return $value;
+    }
+
+    try {
+        return $handler($value);
+    } catch (\Swoole\Coroutine\CanceledException | \Swoole\Coroutine\TimeoutException | \Swoole\ExitException $e) {
+        throw $e;
+    } catch (\Throwable $e) {
+        throw $this->failure($method, $source, $path, 'input.preHandler', previous: $e);
+    }
+}
+```
+
+#### 按映射定义读写 DTO
+
+`DtoSchema::get($class)` 返回按 PHP 属性名索引的本层映射定义。写入和导出复用这份缓存，无需再次反射。以下仅列出 `FieldDefinition` 与预处理及 DTO 读写相关的成员。`$dtoClass` 和 `$itemClass` 表示由框架构造的子 DTO 和对象列表元素类型。普通字段及直接注入的对象均不设置这两个标记。普通形参沿用同一份字段描述，不调用这两个方法。
+
+```php
+declare(strict_types=1);
+
+final readonly class FieldDefinition
+{
+    public function __construct(
+        public string $name,
+        public ?string $dtoClass = null,
+        public ?string $itemClass = null,
+        public string|array|null $preHandler = null,
+    ) {}
+
+    public function writeTo(AbstractDto $dto, mixed $value): void
+    {
+        $dto->{$this->name} = $value;
+    }
+
+    public function readFrom(AbstractDto $dto): mixed
+    {
+        return $dto->{$this->name};
+    }
+}
+```
+
+读写发生在 `FieldDefinition` 的作用域，只访问已扫描的公开业务属性。即使子类映射了 `public string $provided`，基类内部的 `private readonly array $provided` 仍独立保存提交记录。无需保留特殊属性名。`writeTo` 只赋值，正常请求中的非法输入应在到达这里之前由绑定器拒绝。
+
+#### 构造与导出
+
+```php
+abstract class AbstractDto implements \JsonSerializable
+{
+    public const FILTER_PROVIDED = 1;
+    public const FILTER_NOT_NULL = 2;
+
+    /** @param array<string, true> $provided */
+    final private function __construct(private readonly array $provided) {}
+
+    /** @internal */
+    final public static function fromBoundData(array $data, array $provided): static
+    {
+        $dto = new static($provided);
+        foreach (DtoSchema::get(static::class) as $name => $field) {
+            $field->writeTo($dto, $data[$name]);
+        }
+        $dto->initialize();
+
+        return $dto;
+    }
+
+    protected function initialize(): void {}
+
+    final public function hasProvided(string $property): bool
+    {
+        return isset($this->provided[$property]);
+    }
+
+    /**
+     * @param list<string>|null $only
+     * @param list<string> $except
+     */
+    final public function toArray(
+        int $filter = 0,
+        ?array $only = null,
+        array $except = [],
+    ): array {
+        if (($filter & ~(self::FILTER_PROVIDED | self::FILTER_NOT_NULL)) !== 0) {
+            throw new \ValueError('Unknown DTO filter');
+        }
+
+        $fields = DtoSchema::get(static::class);
+        if (($filter & self::FILTER_PROVIDED) !== 0) {
+            $fields = array_intersect_key($fields, $this->provided);
+        }
+        if ($only !== null) {
+            $fields = array_intersect_key($fields, array_flip($only));
+        }
+        if ($except !== []) {
+            $fields = array_diff_key($fields, array_flip($except));
+        }
+
+        $result = [];
+        foreach ($fields as $name => $field) {
+            $value = $field->readFrom($this);
+            if ($value === null) {
+                if (($filter & self::FILTER_NOT_NULL) === 0) {
+                    $result[$name] = null;
+                }
+                continue;
+            }
+            $result[$name] = match (true) {
+                $field->dtoClass !== null => $value->toArray(),
+                $field->itemClass !== null => array_map(
+                    static fn(self $item): array => $item->toArray(),
+                    $value,
+                ),
+                default => $value,
+            };
+        }
+        return $result;
+    }
+
+    final public function jsonSerialize(): array
+    {
+        return $this->toArray();
+    }
+}
+```
+
+`$fields` 的筛选结果只属于本次调用，不修改缓存。实例只保留提交集合和自身业务属性。框架不额外保存 `FieldValue`、原始报文副本或校验上下文。显式映射的 `RAW_POST` 仍按普通业务属性交付。
+
+### 12.5 文档与验收入口
+
+文档通过 `ControllerSchema::get($class)->actions` 枚举已注册接口，依次读取 `$definition->onRequests` 各方法的 `fields` 和 `$definition->method->fields`。按第 6.4 节显示来源、外部键和各方法的约束。嵌套结构按 `DtoSchema` 展开。无需再反射方法、解析注解或重复计算豁免。文档扫描不触发 `__hook`，没有请求时也能发现声明错误。
+
+外部路径由路由配置或调用方给出。允许同一 action 对应多条路由，不通过控制器名反推唯一 URL。例如第 7.1 节 `FormOrders::list` 的文档展示会话 `admin_session`、页码 `page` 和关键字 `q`。不展示 PHP 形参名 `session`、`keyword` 或控制器属性 `who`。
+
+| 检查层级 | 输入 | 应断言的结果 |
+| --- | --- | --- |
+| 单元测试 | 第 5、6 节逐项正反例 | 原始值、预处理结果、解析值、提交状态、失败阶段、可空的规则名、消息键、消息和字段路径 |
+| 组件测试 | 同一字段分别声明为方法形参和 DTO 属性 | 交付类型与错误相同，DTO 额外核对导出记录 |
+| 缓存与文档测试 | 第 12.2 节的顺序及并发扫描、第 9.3 节的 `FormOrders` 与 `AgentOrder` | 检查首次成功发布、DTO 用途、请求隔离及生效字段。文档生成不调用前置方法、action 或绑定器 |
+| 分发测试 | 第 9.4 节 Router 与真实 Dispatcher | 方法名、顺序、参数、异常和收尾次数，HTTP 结果与注解结果分别断言 |
+| 端到端 | 第 13 节的原生请求 | 路由、状态码、响应体和业务动作。只有实际输出的内容可以作为响应断言 |
+
+## 13. 实际调用示例与预期结果
+
+本例演示订单查询和局部更新。查询用形参，更新用 DTO。两者先检查请求头，再检查各自的业务参数。示例将待写入字段直接返回，便于核对，不连接数据库。示例令牌只用于测试。401、422 与错误正文是该业务控制器的选择，不属于注解组件的统一响应格式。
+
+以下文件放在独立示例项目中，假定已安装实现本 RFC 的 `easyswoole/http-annotation` 5.x，并通过 Composer 将 `App\` 映射到 `app/`。第 3、7、8 节的同名示例互相独立，无需一起加载。
+
+### 13.1 注册路由 · `app/HttpController/Router.php`
+
+```php
+<?php
+namespace App\HttpController;
+
+use EasySwoole\Http\AbstractInterface\RouterInterface;
+use EasySwoole\Http\DispatcherConfig;
+use FastRoute\RouteCollector;
+
+final class Router implements RouterInterface
+{
+    public static function initialize(RouteCollector $routes, DispatcherConfig $config): void
+    {
+        $routes->get('/orders/{id:\d+}', '/order/detail');
+        $routes->post('/orders/{id:\d+}', '/order/update');
+    }
+}
+```
+
+两个路由共用路径模板。`id` 来自路径。`\d+` 允许 `0`，业务要求正整数由 `Min(1)` 处理，以便区分路由未命中和字段校验失败。
+
+### 13.2 更新 DTO · `app/Dto/OrderChange.php`
+
+```php
+<?php
+namespace App\Dto;
+
+use EasySwoole\HttpAnnotation\Attributes\Param;
+use EasySwoole\HttpAnnotation\Bean\AbstractDto;
+use EasySwoole\HttpAnnotation\Enum\ParamFrom;
+use EasySwoole\HttpAnnotation\Validator\InArray;
+use EasySwoole\HttpAnnotation\Validator\Min;
+use EasySwoole\HttpAnnotation\Validator\Optional;
+
+final class OrderChange extends AbstractDto
+{
+    #[Param(from: ParamFrom::ROUTE, key: 'id', validate: [new Min(1)])]
+    public int $orderId;
+
+    #[Param(treatAsNull: [''])]
+    public ?string $remark = null;
+
+    #[Param(
+        treatAsMissing: [null],
+        validate: [new Optional(), new InArray([0, 1], strict: true)],
+    )]
+    public ?int $status = null;
+}
+```
+
+`orderId` 只定位订单。`remark` 缺键时不更新，显式 `null` 或空串表示清空。`status` 的原始 `null` 表示不更新，整数 `0` 或字符串 `"0"` 表示关闭。两个字段都继承 action 的 JSON 来源。
+
+### 13.3 控制器 · `app/HttpController/Order.php`
+
+```php
+<?php
+namespace App\HttpController;
+
+use App\Dto\OrderChange;
+use EasySwoole\HttpAnnotation\AnnotationController;
+use EasySwoole\HttpAnnotation\Attributes\Api;
+use EasySwoole\HttpAnnotation\Attributes\OnRequest;
+use EasySwoole\HttpAnnotation\Attributes\Param;
+use EasySwoole\HttpAnnotation\Bean\AbstractDto;
+use EasySwoole\HttpAnnotation\Enum\HttpMethod;
+use EasySwoole\HttpAnnotation\Enum\ParamFrom;
+use EasySwoole\HttpAnnotation\Exception\ParamValidateFail;
+use EasySwoole\HttpAnnotation\Exception\RequestMethodNotAllow;
+use EasySwoole\HttpAnnotation\Validator\Min;
+
+final class Order extends AnnotationController
+{
+    #[OnRequest]
+    protected function checkSession(
+        #[Param(from: ParamFrom::HEADER, key: 'X-Demo-Session')]
+        ?string $token = null,
+    ): bool {
+        if ($token === 'demo') {
+            return true;
+        }
+        $this->writeJson(401, null, 'login required');
+        return false;
+    }
+
+    #[Api]
+    public function detail(
+        #[Param(from: ParamFrom::ROUTE, key: 'id', validate: [new Min(1)])]
+        int $orderId,
+        #[Param(key: 'id')] ?int $queryId = null,
+    ): void {
+        $this->writeJson(200, ['id' => $orderId, 'queryId' => $queryId]);
+    }
+
+    #[Api(allowMethod: HttpMethod::POST, paramFrom: ParamFrom::JSON)]
+    public function update(OrderChange $request): void
+    {
+        $changes = $request->toArray(
+            AbstractDto::FILTER_PROVIDED,
+            only: ['remark', 'status'],
+        );
+        $this->writeJson(200, ['id' => $request->orderId, 'changes' => $changes]);
+    }
+
+    protected function onException(\Throwable $throwable): void
+    {
+        if ($throwable instanceof RequestMethodNotAllow) {
+            $this->response()->withStatus(405)->withHeader('Allow', 'GET, POST');
+            return;
+        }
+        if ($throwable instanceof ParamValidateFail) {
+            $this->writeJson(422, null, 'invalid input');
+            return;
+        }
+        throw $throwable;
+    }
+}
+```
+
+`checkSession` 只负责放行或中断，不提前绑定订单参数。未登录时由它写入 401。示例将 `ParamValidateFail` 映射为 422，这是本控制器的业务选择。即使将来增加 `DI` 或 `CONTEXT` 参数，绑定失败仍进入同一分支。来源读取本身抛出的异常按原类型传播。
+
+### 13.4 接入原生 Swoole · `server.php`
+
+示例使用全局路由模式，只公开已匹配的路径。已有 HTTP 服务入口的项目可直接复用其 Dispatcher 和响应提交逻辑，省略本文件。
+
+```php
+<?php
+use EasySwoole\Http\Dispatcher;
+use EasySwoole\Http\DispatcherConfig;
+use EasySwoole\Http\Request;
+use EasySwoole\Http\Response;
+
+require __DIR__ . '/vendor/autoload.php';
+
+$dispatcher = new Dispatcher(new DispatcherConfig(
+    namespacePrefix: 'App\\HttpController',
+    globalMode: true,
+    controllerDir: __DIR__ . '/app/HttpController',
+));
+
+$server = new Swoole\Http\Server('127.0.0.1', 9501);
+$server->on('request', static function (
+    Swoole\Http\Request $incoming,
+    Swoole\Http\Response $outgoing,
+) use ($dispatcher): void {
+    try {
+        $request = new Request($incoming);
+        $response = new Response($outgoing);
+        $dispatcher->dispatch($request, $response);
+        if (!$response->__response()) {
+            error_log('Response submission failed');
+        }
+    } catch (Throwable $error) {
+        error_log((string) $error);
+    }
+});
+$server->start();
+```
+
+每个请求独立创建 Request、Response 和控制器，复用 Dispatcher。示例在首次分发时初始化路由。只有 `dispatch()` 正常返回后才尝试一次提交。未处理异常在入口记录，不由注解层猜测响应能否重写，也不保证此时一定能发出 500。
+
+### 13.5 请求与预期结果
+
+完成 5.x 实现后，在示例项目执行 `php server.php`，再在另一终端发起以下请求。
+
+```sh
+base=http://127.0.0.1:9501
+session='X-Demo-Session: demo'
+json='Content-Type: application/json'
+
+curl -i -H "$session" "$base/orders/42?id=9"
+curl -i -H "$session" -H "$json" -d '{"remark":"","status":"0","id":99}' "$base/orders/42"
+curl -i -H "$session" -H "$json" -d '{"status":null}' "$base/orders/42"
+curl -i -H "$json" -d '{' "$base/orders/42"
+curl -i -H "$session" -H "$json" -d '{' "$base/orders/42"
+curl -i -H "$session" "$base/orders/0"
+curl -I "$base/orders/42"
+curl -i -X DELETE "$base/orders/42"
+```
+
+下表除明确缺少会话的场景外，GET 和 POST 均携带上例会话头。成功响应列只列 `result` 或其子字段。空的 `changes` 是 PHP 空数组，默认序列化为 `[]`。
+
+| 场景 | 请求与输入 | 可观察结果 |
+| --- | --- | --- |
+| 同名键 | `GET /orders/42?id=9` | 200，`{"id":42,"queryId":9}`。只访问路径时 `queryId` 为 `null` |
+| 显式清空与零值 | `POST /orders/42`，`{"remark":"","status":"0","id":99}` | 200，`{"id":42,"changes":{"remark":null,"status":0}}`。正文的 `id` 不参与定位或更新 |
+| 提交状态 | 同一路径，`{"status":null}` 或 `{}` | 200，`changes=[]`。`hasProvided('status')` 为 `false` |
+| 显式 null | 同一路径，`{"remark":null}` | 200，`changes={"remark":null}`。`hasProvided('remark')` 为 `true` |
+| 声明外字段 | 同一路径，`{"isAdmin":true}` | 200，`changes=[]`，无额外写入字段 |
+| 前置拒绝 | `POST /orders/42`，不带会话头，正文为 `{` | 401，`msg` 为 `login required`。不解析 JSON，不构造 DTO |
+| 正文解析失败 | 同一非法正文，带有效会话头 | 422，`msg` 为 `invalid input`。不调用 `update` |
+| 枚举或类型失败 | `POST /orders/42`，分别传 `{"status":2}`、`{"status":false}` | 均为 422，定位到 `JSON.status`。前者失败规则是 `InArray`，后者在转换时失败，规则名为 `null`。响应仍只显示 `invalid input` |
+| 参数规则失败 | `GET /orders/0` | 路由命中，`ROUTE.id` 的 `Min(1)` 失败，返回 422 |
+| 路由未命中 | `GET /orders/abc` 或 `GET /order/detail?id=42` | 全局路由模式返回 404，不创建控制器 |
+| HEAD 回退 | `HEAD /orders/42` | 匹配 GET 路由，实际方法仍为 HEAD。注解拒绝，示例处理器设置 405，无正文，收尾一次 |
+| 路由层拒绝 | `DELETE /orders/42` | HTTP 默认返回 405，`Allow` 包含 GET、POST，不调用控制器 |
+
+第二个请求的完整响应示例为
+
+```json
+{"code":200,"result":{"id":42,"changes":{"remark":null,"status":0}},"msg":null}
+```
+
+验收时另记录调用次数。正常更新只构造一个 `OrderChange`，同一层字段只转换一次。前置拒绝和正文失败都不进入 `update`，已进入 `__hook` 的请求均收尾一次。两次请求之间只共享类定义及路由配置。
