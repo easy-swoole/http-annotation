@@ -3,7 +3,7 @@
 | 项目 | 内容 |
 | --- | --- |
 | 目标版本 | 5.x |
-| 修订 | Revision 46（扫描与绑定分工、来源与正文分析、错误消息、只读配置及字段示例） |
+| 修订 | Revision 47（转换与消息职责、字段来源复制验收、控制器静态发现与自动加载） |
 | 状态 | Draft，待讨论 |
 | 变更类型 | 不兼容变更（Breaking Change） |
 | 注解组件对照版本 | `easyswoole/http-annotation` 4.x，`ddf8b94` |
@@ -34,7 +34,7 @@
 
 ### 1.1 运行环境与职责
 
-运行基线为 PHP 8.2+、Swoole 6.2.0+ 和 `easyswoole/http` 4.x。Composer 显式声明提供 `Di` 和 `ContextManager` 的 `easyswoole/component`。请求 DTO 独立实现，组件自身未直接使用 SPL 时，由 HTTP 管理其 `easyswoole/spl` 依赖。开发依赖应允许在 PHP 8.2 上安装和运行测试，最低版本与当前开发版本均纳入测试，不能只允许依赖更高 PHP 版本的 PHPUnit。
+运行基线为 PHP 8.2+、Swoole 6.2.0+ 和 `easyswoole/http` 4.x。Composer 显式声明提供 `Di` 和 `ContextManager` 的 `easyswoole/component`，以及控制器扫描使用的 `ext-tokenizer`（`"ext-tokenizer": "*"`）。PHP [默认启用 tokenizer](https://www.php.net/manual/zh/tokenizer.installation.php)，编译时可以关闭。声明依赖后，缺少扩展的环境可在安装阶段发现问题。请求 DTO 独立实现，组件自身未直接使用 SPL 时，由 HTTP 管理其 `easyswoole/spl` 依赖。开发依赖应允许在 PHP 8.2 上安装和运行测试，最低版本与当前开发版本均纳入测试，不能只允许依赖更高 PHP 版本的 PHPUnit。
 
 | 层级 | 职责 |
 | --- | --- |
@@ -4978,15 +4978,15 @@ RFC-0001 统一定义控制器生命周期、参数绑定与校验、响应文�
 
 下表保留影响接口设计的选择，具体运行行为与验收条件见对应章节。
 
-| 主题 | Revision 46 决策 | 章节 |
+| 主题 | Revision 47 决策 | 章节 |
 | --- | --- | --- |
 | 控制器入口 | HTTP `__hook` 负责异常与收尾，`__executeAction` 查询注解接口表。无参直接调用。根 DTO 独占签名。形参模式每个字段均有 `Param`，可组合多个嵌套 DTO、标量、数组、列表、单文件和注入对象。`allowMethod` 精确匹配 | 2、7 |
 | 扫描缓存 | 每进程按具体控制器、DTO 类分别发布首份成功定义。并发首次访问允许重复构建。已发布的框架配置只读。DTO 按入口检查用途，分发、`AnnotationChecker::check()` 和文档共用生效定义。仅文档按分组筛选 | 2.4、12.2 |
-| 扫描职责 | `FieldScanner` 读取形参和属性，构建 `FieldDefinition`。`DtoSchema` 检查 DTO 结构，`ControllerSchema` 检查 HTTP 用法并保存每个 action 的 `bodySources` | 2.4、3.1、12.2 |
+| 扫描职责 | `ControllerScanner` 先提取候选类名，再通过应用自动加载器筛选具体控制器。`FieldScanner` 读取形参和属性，构建 `FieldDefinition`。`DtoSchema` 检查 DTO 结构，`ControllerSchema` 检查 HTTP 用法并保存每个 action 的 `bodySources` | 2.4、3.1、12.2 |
 | 扩展对象 | 验证器、跳过条件、`Func`、`PreCall` 和 `preHandler` 可携带状态。同一 Worker 内复用缓存定义中的对象，开发者负责跨请求隔离与并发访问 | 5.5、6.5、7.4、12.2 |
 | 请求来源 | `Api` 与 `OnRequest` 各自用 `paramFrom` 指定默认来源，仅 GET、HEAD action 可隐式读 GET，字段 `from` 完整覆盖。`ROUTE` 只读路径捕获值。每个请求最多一种结构化正文解析方式，`RAW_POST` 与 `FILE` 不能同时生效 | 3 |
 | 字段预处理 | 命中非 `null` 输入时调用一次 `preHandler`，再匹配 `treatAsMissing` 或 `treatAsNull`。缺键及默认值跳过处理器 | 5.5、6.1、9.1 |
-| 绑定异常 | `ParamValidateFail` 按消息键区分原因。同一次绑定共用 `ValidationMessage`，按第 6.2 节选取文案。处理器失败保留原异常，控制流程及来源自身异常原样传播 | 1.2、6.1、6.2 |
+| 绑定异常 | `ParamValidateFail` 按消息键区分原因。同一次绑定共用 `Binding\ValidationMessage`，按第 6.2 节选取文案。处理器失败保留原异常，控制流程及来源自身异常原样传播 | 1.2、6.1、6.2 |
 | 请求 DTO | HTTP 按外部键映射，业务数组按 PHP 属性名读取，均不回退。`__construct(array $data = [])` 统一赋值、登记提交状态并初始化。直接 `new` 恢复可信数据 | 3.4、4.1、9.4、12.4 |
 | 递归职责 | `ArgumentBinder` 直接递归校验 HTTP 与 `validate()`。`AbstractDto` 直接恢复业务数组。共用字段约束和标量转换，字段定义不持有或回调绑定器 | 4.1、12.1、12.4 |
 | 非 HTTP 校验 | `SomeDto::validate($data, messages: $messages)` 复用绑定器和本次消息模板，忽略来源查找和别名，递归校验后返回 DTO。输入失败抛 `ParamValidateFail` | 4.1、6、9.4、12.4、13.7 |
@@ -5051,25 +5051,25 @@ src/
 │       ├── XmlRequestExample.php、XmlResponseExample.php
 │       └── FormRequestExample.php、FormResponseExample.php
 ├── Schema/
-│   ├── ControllerScanner.php      为声明检查和文档生成发现具体注解控制器
+│   ├── ControllerScanner.php      用 PhpToken 发现候选类，按应用自动加载规则筛选具体控制器
 │   ├── ControllerSchema.php       扫描并缓存控制器，检查签名、HTTP 来源、使用位置与前置顺序
 │   ├── ActionDefinition.php       一个接口的 Api、业务方法、前置列表、正文来源和方法回调
 │   ├── MethodDefinition.php       方法名、生效字段和可选的根 DTO 类名
 │   ├── DtoSchema.php              按类收集并缓存映射属性，检查同级引用与嵌套循环
 │   ├── FieldScanner.php           共用形参及属性反射、声明检查、默认值准备和规则组构建
-│   └── FieldDefinition.php        已检查的字段、来源兼容性、值准备、结构判断和属性读写
+│   ├── FieldDefinition.php        已检查的字段、来源兼容性、值准备、结构判断和属性读写
+│   ├── ValueConverter.php         静态默认值、绑定和直接恢复共用的标量转换
+│   └── ConversionFailure.php      内部传递标量转换的消息键和可选元素下标
 ├── Binding/
-│   ├── ValueConverter.php         标量字段与列表标量元素共用的类型转换
 │   ├── RequestInput.php           当前分发的来源读取、JSON 解码与 XmlInput 的延迟创建
 │   ├── XmlInput.php               解析并持有本次分发的 DOM，按字段声明提取 XML 结构
 │   ├── ArgumentBinder.php         HTTP 与 validate 的同层准备、规则、列表交付、子层递归和字段路径定位
-│   ├── ConversionFailure.php      内部传递标量转换的消息键和可选元素下标
+│   ├── ValidationMessage.php      读取与绑定按本次消息配置生成 ParamValidateFail
 │   └── FieldValue.php             本次字段的来源列表、路径、缺失状态、有效容器、解析值和交付值
 ├── Validator/
 │   ├── AbstractInterface/         AbstractValidator、SkipConditionInterface
 │   ├── ValidateRequest.php        只读查询当前字段与同级解析状态，提供当前字段或元素的容器形态
 │   ├── RuleGroup.php              编译各组与分支，检查同级引用，运行时调度规则
-│   ├── ValidationMessage.php      按本次绑定的消息配置生成 ParamValidateFail
 │   └── Min.php、WhenIn.php 等      每条规则独立实现
 ├── Exception/                      Annotation、ParamValidateFail、RequestMethodNotAllow
 └── Document/
@@ -5083,8 +5083,8 @@ src/
     ├── doc.tpl                     HTML 模板
     └── assets/                     展示文档与发起调试请求
 tests/
-├── Schema/                         扫描与复用、声明错误、来源解析及正文冲突
-├── Binding/                        读取、普通形参、HTTP 与业务数组校验、递归绑定及隔离
+├── Schema/                         类发现、声明扫描、来源复制、正文冲突及标量转换
+├── Binding/                        读取、递归绑定、异常定位、消息模板及调用隔离
 ├── Bean/                           数组恢复、初始化、提交状态与递归导出
 ├── Validator/                      单条规则正反例与规则组组合
 ├── Document/                       目录扫描、路径映射、规则说明、响应类型、报文编码、输出一致性与调试提交
@@ -5093,7 +5093,9 @@ tests/
 
 `AnnotationController` 依赖 HTTP 的 `Controller`，只调度扫描结果和当前请求的绑定。`Document` 复用生效的接口与请求定义，独立读取文档注解，不实例化控制器、调用业务回调或访问容器。校验器从当前校验上下文取得值，不反查控制器、Request 或其他验证器。HTTP 组件无需加载注解组件。
 
-`Schema` 处理声明、检查和进程内复用，`Binding` 处理本次调用的输入与交付。扫描静态默认值和运行时输入共用无状态的 `ValueConverter`。定义对象不持有绑定器、消息回调或请求数据。`Document` 只读已发布的定义，正文发送模式和展示文本只在文档层生成。
+`Schema` 负责声明与字段类型约束。扫描默认值、请求绑定、业务数组校验和直接恢复都使用 `Schema\ValueConverter`。转换失败由 `Schema\ConversionFailure` 携带消息键和可选下标。字段扫描与类型转换无需依赖 `Binding` 中的请求对象或消息处理。
+
+`Binding` 使用已发布的定义处理本次输入，由 `Binding\ValidationMessage` 构造参数异常。`Validator` 负责规则判定与分支调度，`ValidateRequest` 仍只读访问本次 `FieldValue`。定义对象不持有绑定器、消息回调或请求数据。`Document` 只读已发布的定义，正文发送模式和展示文本只在文档层生成。
 
 #### 类、方法与调用方
 
@@ -5101,17 +5103,18 @@ tests/
 
 | 类 | 主要方法 | 调用方与结果 |
 | --- | --- | --- |
-| `Schema\ControllerScanner` | `static classes(string $path): iterable` | `AnnotationChecker` 和 `Document` 遍历具体控制器类名 |
+| `Schema\ControllerScanner` | `static classes(string $path): iterable` | 内部 `candidateNames(string $source): iterable` 只读源码。`classes` 筛选后供 `AnnotationChecker` 和 `Document` 共用 |
 | `Schema\ControllerSchema` | `static get(string $class): self`、`findApi(?string $action): ?ActionDefinition` | 内部用 `resolveFields` 统一解析 action 与前置方法的顶层来源。控制器按原名查接口。声明检查和文档共用已发布定义 |
 | `Schema\DtoSchema` | `static get(string $class): array` | 扫描、绑定、构造、导出和文档按 PHP 属性名读取 `array<string, FieldDefinition>` |
-| `Schema\FieldScanner` | `static fromParameter(ReflectionParameter $parameter): FieldDefinition`、`static fromProperty(ReflectionProperty $property): FieldDefinition` | 两个入口共用内部 `build`，由`ControllerSchema` 和 `DtoSchema` 分别调用 |
+| `Schema\FieldScanner` | `static fromParameter(ReflectionParameter $parameter): FieldDefinition`、`static fromProperty(ReflectionProperty $property): FieldDefinition` | 两个入口共用内部 `build`，由 `ControllerSchema` 和 `DtoSchema` 分别调用 |
 | `Schema\FieldDefinition` | `withSources(array $sources): self`，其余见第 12.4 节 | 只在 HTTP 顶层需要继承来源时生成生效定义 |
+| `Schema\ValueConverter` | `static convert(ParamType $type, mixed $value): string\|int\|float\|bool` | 字段准备和静态默认值检查共用四种标量转换 |
+| `Schema\ConversionFailure` | `__construct(string $messageKey, ?int $index = null, ?Throwable $previous = null)` | 转换层只提供失败信息，各入口按第 12.4 节处理 |
 | `Enum\ParamFrom` | `static normalize(self\|array $input, string $location): array`、`allowsMethodDefault()`、`isExclusive()`、`isInjected()`、`isBodySource()` | 规范化及来源自身的固定特征，见第 2.5、3.1 节 |
 | `Binding\RequestInput` | `__construct(Request $request, ValidationMessage $messages)`、`read(FieldDefinition $field, string $method): array` | 绑定器只在 HTTP 根层调用。返回 `array{missing: bool, value: mixed, sources: list<ParamFrom>}`。读取错误按第 6.2 节定位 |
 | `Binding\XmlInput` | `__construct(string $body, ValidationMessage $messages)`、`read(FieldDefinition $field, string $method): array` | `RequestInput` 按需创建。读取当前字段的 `array{missing: bool, value: mixed}`。由本次 `read` 指定所属方法 |
 | `Binding\ArgumentBinder` | `arguments(MethodDefinition $method): array`、`static validateDto(string $class, array $data, array $messages): AbstractDto` | 控制器取得位置实参，`AbstractDto::validate()` 取得已校验的实例 |
-| `Binding\ValueConverter` | `static convert(ParamType $type, mixed $value): string\|int\|float\|bool` | 字段准备和静态默认值检查共用四种标量转换 |
-| `Validator\ValidationMessage` | `__construct(?Closure $templates = null)`、`failure(...)`、`ruleFailure(...)` | 读取与绑定共用一个实例，失败时才解析文案，见第 12.4 节 |
+| `Binding\ValidationMessage` | `__construct(?Closure $templates = null)`、`failure(...)`、`ruleFailure(...)` | 读取与绑定共用一个实例，失败时才解析文案，见第 12.4 节 |
 | `Validator\RuleGroup` | `firstFailure(ValidateRequest $request): ?AbstractValidator` | 绑定器取得首个具体失败规则。分支递归只发生在规则组内 |
 | `Validator\ValidateRequest` | `__construct(array $values, string $name)`、`value()`、`isMissing()`、`hasSet()`、`containerType()` | 验证器按第 6.5 节查询当前字段和同层值，不取得 HTTP 请求 |
 | `Bean\AbstractDto` | `__construct(array $data = [])`、`static validate(array $data, array $messages = []): static`、`hasProvided(string $property): bool`、`toArray(int $filter = 0, ?array $only = null, array $except = []): array` | 直接恢复、校验、提交状态与导出见第 4 节。内部恢复和赋值见第 12.4 节 |
@@ -5316,6 +5319,22 @@ private static function resolveFields(Api|OnRequest $declaration, array $fields,
 
 `FieldDefinition` 在构造时对非空来源列表执行 `assertSources`，通过 `isExclusive()` 及字段种类、类型、预处理器检查兼容性。`withSources` 用相同的构造检查生成生效定义，复用规则组、处理器和已准备的默认值。显式来源完整覆盖默认来源。`isInjected()` 只识别 DI 和 Context，文件另按 `FILE` 处理。
 
+**`withSources` 的复制契约。** 仅对未声明来源的顶层字段调用。返回新定义，只有 `sources` 替换为已规范化的默认列表。原定义及此前生成的其他入口定义保持不变。实现用具名参数显式构造，沿用构造器的来源检查。以下为 `tests/Schema` 中对每组合法样本执行的断言，`$field` 是扫描得到的原定义。
+
+```php
+$before = get_object_vars($field);
+self::assertNull($field->sources);
+$effective = $field->withSources($sources);
+
+$expected = $before;
+$expected['sources'] = $sources;
+self::assertNotSame($field, $effective);
+self::assertSame($before, get_object_vars($field));
+self::assertSame($expected, get_object_vars($effective));
+```
+
+全属性比较只用于测试。严格比较同时检查配置的类型、顺序及对象身份。用多组样本覆盖互斥配置，新增属性有非默认取值时同步补样本。
+
 **正文来源只分析一次。** `ControllerSchema` 先按执行顺序遍历生效前置方法的顶层字段，再遍历 action 的顶层字段，保留首次出现的正文来源。结果仅用于组合检查和文档生成，不改变单字段候选顺序，不触发请求读取。
 
 ```php
@@ -5411,7 +5430,45 @@ AnnotationChecker::check(EASYSWOOLE_ROOT . '/App/HttpController');
 // AnnotationChecker::check(EASYSWOOLE_ROOT . '/App/HttpController/OrderController.php');
 ```
 
-内部的 `Schema\ControllerScanner::classes(string $path): iterable` 递归发现目录下 PHP 文件声明的类，传入单个 PHP 文件时只检查该文件。按应用自动加载规则取得非抽象的 `AnnotationController` 子类的完整声明名，不按分组过滤。路径不存在时抛 `Annotation` 并指出路径。两个入口共用此发现逻辑。
+`Schema\ControllerScanner::classes(string $path): iterable` 供 `AnnotationChecker` 和 `Document` 共用。目录递归遍历 PHP 文件，单文件只检查自身。路径不存在时抛 `Annotation` 并指出路径。正常请求按已选定的控制器类查 `ControllerSchema`，不扫描源码目录。
+
+**先发现候选类名。** 对每个文件的源码使用 `PhpToken::tokenize()`。忽略空白、注释和文档注释，只接受 `class` 后的具名标识符，按当前命名空间拼接完整类名。以下是 `ControllerScanner` 内部方法。
+
+```php
+/** @return iterable<string> */
+private static function candidateNames(string $source): iterable
+{
+    $namespace = '';
+    $previous = null;
+    foreach (\PhpToken::tokenize($source, TOKEN_PARSE) as $token) {
+        if ($token->isIgnorable()) {
+            continue;
+        }
+        if ($previous === T_NAMESPACE) {
+            $namespace = $token->text === '{' ? '' : $token->text . '\\';
+        } elseif ($previous === T_CLASS && $token->id === T_STRING) {
+            yield $namespace . $token->text;
+        }
+        $previous = $token->id;
+    }
+}
+```
+
+**再筛选具体控制器。** 以下是 `classes()` 处理单个文件内容的片段。只对候选名触发应用自动加载，按反射取得声明原名。分组筛选留给文档入口。
+
+```php
+foreach (self::candidateNames($source) as $class) {
+    if (!is_subclass_of($class, AnnotationController::class)) {
+        continue;
+    }
+    $reflection = new ReflectionClass($class);
+    if (!$reflection->isAbstract()) {
+        yield $reflection->getName();
+    }
+}
+```
+
+静态提取不执行源码。`is_subclass_of()` 可能触发 Composer 自动加载，候选类所在文件的顶层代码仍可能执行。扫描器不逐文件 `require_once`，不实例化控制器，也不自行解析继承链。业务应保证候选控制器可自动加载。同文件有多个类时，可通过 Composer classmap 提供映射。
 
 ```php
 final class AnnotationChecker
@@ -5434,12 +5491,17 @@ final class AnnotationChecker
 | 输入或操作 | 预期行为 |
 | --- | --- |
 | 目录包含已分组的合法控制器和未分组的控制器，后者有一条引用不存在字段的规则 | `Document::scan()` 仅收录前者。`AnnotationChecker::check($dir)` 指出后者的错误。只检查前者的 PHP 文件时通过，检查不存在的路径时指出路径 |
+| 仅含注释、字符串中的 `class Fake`、`Foo::class`、匿名类和顶层计数语句的文件 | 候选名为空，不触发候选类自动加载，计数不变。目录和单文件入口都验证 |
+| 通过 classmap 加载同一文件内的普通类、抽象控制器和两个具体注解控制器，仅一个带 `ApiGroup` | 静态提取四个完整类名，不执行文件。筛选时允许自动加载执行顶层代码。`classes()` 只返回两个具体控制器，`check()` 检查两个，文档只收录已分组的一个 |
+| 分别扫描分号式命名空间、多个括号式命名空间和 `namespace { ... }`，在 `class` 与类名间加入注释 | 按声明顺序取得完整类名，保留大小写，全局命名空间不沿用前一段前缀。忽略接口、Trait 和枚举 |
 | 对合法目录先执行 `check` 再分发，同一进程另测说明文件缺失或响应类无映射属性 | 运行时声明检查通过，首次请求复用已发布的定义。检查期间构造控制器、查询容器、执行规则和调用前置方法的次数均为 0。两种文档错误仅在生成对应文档时报告 |
 | 在已分组接口的 `ApiExample` 中使用带构造计数的 `RequestExample` 子类和文件正文，依次执行 `check`、分发、两次 `scan()`，两次间修改文件 | 前两步实例化次数为 0，不读文件。两次文档各创建一次示例，各自保留当时的内容。已发布的运行时定义保持同一实例 |
 | 同一控制器两个 POST 接口分别保留和豁免读取 `RAW_POST` 的前置方法，均读取多个 JSON 字段 | 按本节示例核对 `bodySources` 和文档 `bodyMode`。先后生成两份文档，扫描结果不变，均未解析正文。另测 `POST` 与 `FILE` 得到 `multipart`，只有查询串和请求头时得到 `none` |
 | 读取已缓存的 `ActionDefinition`，分别尝试改写 `api->allowMethod` 和追加 `api->ignoreOnRequest[]` | 两次均由 PHP 抛出 `Error`，后续分发仍使用原配置。有状态扩展仍按本节复用 |
 | 首次访问 `FormOrders::info`，再访问 `list`、`profile` 并生成文档。另在新进程先生成文档，再发请求 | 每个进程各构建该类的运行时定义一次，得到四个接口。重复 `get` 返回同一实例，两个顺序的接口描述一致。扫描请求 DTO 的次数为 0 |
 | `SearchIds` 分别用于默认 GET、默认 COOKIE 和非 HTTP 校验，交换首次访问顺序 | GET 和业务数组均成功。继承 COOKIE 的控制器扫描失败，不影响其他入口。缓存中的 `ids` 仍未指定来源，GET 生效字段与原声明共用规则和处理器（若有） |
+| 对未指定来源的整数列表字段执行 `withSources([XML])`，配置 `XmlItem`、元素规则、字段规则和可转换的列表默认值 | 按本节全属性断言核对 `xml`、`itemGroup`、`group` 的对象身份及已转换的默认值。元素规则在绑定时仍执行。改传 `[COOKIE]` 时声明检查失败，原定义不变 |
+| 对同一可空标量配置非默认外部键、实例 `preHandler`、`treatAsMissing: [null]`、`treatAsNull: ['']`，分别继承 GET 和 JSON | 全属性断言只允许 `sources` 改变。两份定义共用原处理器，后生成的定义不改写前者。另以嵌套对象和 DTO 列表覆盖 `dtoClass` 与 `itemClass` |
 | `SearchIds` 的列表显式指定 GET，方法默认 COOKIE | 只使用 GET，复用原字段定义。换为前置方法结果相同。移除字段来源后两者均因列表继承 COOKIE 被拒绝 |
 | 分别声明 `#[Param(from: ParamFrom::FILE)] #[ListItems]`、`Param(from: [ParamFrom::GET, ParamFrom::DI])`、`Param(from: ParamFrom::DI, preHandler: 'trim')` | 直接构造、业务数组校验和 HTTP 扫描均在单字段检查时抛 `Annotation`。不读取来源、不执行处理器。三种声明改用普通形参也在扫描时拒绝 |
 | 普通形参与 DTO 属性各声明一组同级比较，引用排列在后的字段。另将目标改成不存在的名字并放进未命中的 `else` | 前者两种模式均通过，后者均在扫描时指出当前字段、分支和错误目标，不依赖运行时输入 |
@@ -5574,7 +5636,7 @@ private function bindDto(
 
 #### 统一生成绑定异常
 
-每次分发只创建一个 `ValidationMessage`，由 `RequestInput`、按需创建的 `XmlInput` 和 `ArgumentBinder` 共用。业务数组校验每次独立创建一个。它持有可选的模板提供函数，按第 6.2 节的优先级返回 `ParamValidateFail`，由调用处立即抛出。只有默认模板表 `MAP` 是静态配置。
+每次分发只创建一个 `Binding\ValidationMessage`，由 `RequestInput`、按需创建的 `XmlInput` 和 `ArgumentBinder` 共用。业务数组校验每次独立创建一个。它持有可选的模板提供函数，按第 6.2 节的优先级返回 `ParamValidateFail`，由调用处立即抛出。只有默认模板表 `MAP` 是静态配置。
 
 | `ValidationMessage` 方法 | 调用约定 |
 | --- | --- |
@@ -5807,7 +5869,7 @@ final readonly class RuleGroup
 | 位置 | 三个入口如何复用 |
 | --- | --- |
 | `DtoSchema` | 提供同一份按 PHP 名索引的属性定义。直接构造无需控制器、`RequestInput` 或虚构的来源 |
-| `ValueConverter` | 只实现第 5.4 节的四种标量转换，供普通形参、DTO 属性和 `ListItems::$type` 元素共用。无状态，不生成 HTTP 消息 |
+| `Schema\ValueConverter` | 只实现第 5.4 节的四种标量转换，供普通形参、DTO 属性和 `ListItems::$type` 元素共用。无状态，不生成 HTTP 消息 |
 | `FieldDefinition` | 单字段默认值、标量转换、容器检查、可空性及自动创建条件。读写已扫描的公开属性。无子层遍历、绑定回调、业务规则或 HTTP 消息 |
 | `ArgumentBinder` | HTTP 和 `validate()` 共用 `bindFields`。选择来源与输入约定，准备字段，调用规则，直接递归绑定并定位错误 |
 | `AbstractDto` | 构造器识别已交付的 `FieldValue`，直接取值和缺失标记。业务数组走私有 `restoreField`。两个分支统一写入、登记和初始化 |
@@ -5856,7 +5918,7 @@ final class ValueConverter
 
 普通形参与 DTO 属性由字段定义将 PHP 类型对应到四种 `ParamType`。`prepareInput` 对标量调用一次 `convert`，对 `ListItems::$type` 列表按下标逐个调用，普通数组不递归转换。扫描静态默认值复用相同的转换逻辑。`null`、对象、直接注入值及第 5.4 节的注入类型兼容检查由字段定义处理。
 
-四种标量转换失败均抛出内部的 `ConversionFailure`。标量失败的 `index` 为 `null`。`FieldDefinition::prepareInput` 在标量列表循环中仅包住单项转换，保留下标，不解析异常文本。
+四种标量转换失败均抛出内部的 `Schema\ConversionFailure`。标量失败的 `index` 为 `null`。`FieldDefinition::prepareInput` 在标量列表循环中仅包住单项转换，保留下标，不解析异常文本。
 
 ```php
 /** @internal */
@@ -5893,7 +5955,7 @@ foreach ($values as $index => $item) {
 | `validate()`，PHP 属性名为 `roleIds` | `ParamValidateFail`，路径 `roleIds[1]`，无 HTTP 来源 |
 | 业务直接 `new` | 作为 `InvalidArgumentException` 传播，无需 HTTP 上下文 |
 
-扫描与绑定包装失败时保留 `previous`。绑定只在 `index !== null` 时追加下标，以上两种校验入口均报 `type.int`，规则名为 `null`，本层规则调用 0 次。将首项改为 `'bad'` 时应定位到 `[0]`。不捕获整段递归或业务回调。`false` 与 `0` 是合法的转换结果，`null` 元素仍按第 6.1 节处理。
+`FieldScanner` 把静态默认值的转换失败包装为 `Annotation`。`ArgumentBinder` 在对应的转换调用处处理 `ConversionFailure`，仅当 `index !== null` 时追加下标，再由 `Binding\ValidationMessage` 生成 `ParamValidateFail`。两者都保留 `previous`。直接构造沿用 `InvalidArgumentException` 契约。上述两个校验入口均报 `type.int`，规则名为 `null`，本层规则调用 0 次。首项为 `'bad'` 时定位到 `[0]`。不要捕获整段递归或业务回调，`null` 元素仍按第 6.1 节处理。
 
 #### 处理器调用边界
 
@@ -6219,7 +6281,7 @@ $document = new Document(
 $result = $document->scan();
 ```
 
-1. 复用第 12.2 节的 `ControllerScanner::classes()` 发现指定目录或文件内的具体注解控制器。
+1. 复用第 12.2 节的 `ControllerScanner::classes()` 发现指定目录或文件内的具体注解控制器。文档入口不再自行加载目录中的文件。
 2. 仅对自身声明 `#[ApiGroup]` 的控制器调用 `ControllerSchema::get()`。按第 2 节收录该类最终生效的 `#[Api]`，无需额外遍历父类。入选控制器的声明错误直接抛出。
 3. 从 `ControllerSchema::get($class)->actions` 读取每个接口的 `onRequests` 和 `method`，依次展开各方法的 `fields`，嵌套结构复用 `DtoSchema`。`RequestSchema` 只对文档可见的字段按 PHP 名定位最终方法的 `ReflectionParameter` 或所属 DTO 的 `ReflectionProperty`，按需实例化 `ParamDoc`。继承未重写时沿用原声明，重写后只读新声明。豁免方法与 `DI`、`CONTEXT` 字段不读取字段文档。无需重新解析绑定规则或计算豁免。生成文档不实例化控制器，不触发 `__hook`，也不初始化 Router。
 4. 通过具体控制器的反射按 action 原名取得最终方法，分别遍历 `getAttributes(ApiResponse::class)` 与 `getAttributes(ApiExample::class)`，在文档生成时调用 `newInstance()`。用 `ResponseSchema` 展开结构，用示例自身的方法读取正文。只处理入选接口，失败时指出控制器、方法和对应的声明或字段位置，保留原始异常。
@@ -6552,6 +6614,8 @@ foreach ($api->request['fields'] as $field) {
 | 检查层级 | 输入 | 应断言的结果 |
 | --- | --- | --- |
 | 单元测试 | 第 5、6 节逐项正反例 | 原始值、预处理结果、解析值、提交状态、失败阶段、可空的规则名、消息键、消息和字段路径，覆盖首项和后续项转换失败 |
+| Schema 单元测试 | 第 12.2 节静态类名提取和 `withSources` 的合法样本，第 12.4 节标量与列表转换 | 分别核对候选名、字段复制前后所有公开属性、`ConversionFailure` 的消息键及下标。无需 HTTP 请求 |
+| Binding 消息测试 | 第 9.4 节读取失败、模板隔离及第 12.4 节的转换失败 | 同次读取与绑定共用消息配置，跨调用不共享。解析和转换错误没有规则名，规则失败保留实际规则名 |
 | DTO 单元测试 | 第 4.1、9.4 节的直接构造、业务数组校验和对应 HTTP 绑定结果 | 比较值、类型、每层提交记录、规则及初始化次数、异常路径和实例复用。业务数组用例无需启动 HTTP 或容器 |
 | 组件测试 | 同一字段分别声明为方法形参和 DTO 属性 | 交付类型与错误相同，DTO 额外核对导出记录 |
 | 缓存与文档测试 | 第 12.2 节的顺序及并发扫描、第 9.3 节的 `FormOrders` 与 `AgentOrder` | 检查文档注解延迟实例化、报文原文与编码、未分组控制器的声明、首次成功发布、DTO 用途、请求隔离及生效字段。文档生成不调用前置方法、action 或绑定器 |
@@ -6990,12 +7054,12 @@ $task->service === $service;  // true
 | 容器形态查询 | 6.5～6.6、12.4 | 6.5 的 `PreferencesController` | 6.6、9.4 空对象、数字键、默认值与元素形态，输入形态与导出结果的区别 |
 | 前置顺序、继承、豁免及外部回调 | 7.1～7.4、12.3 | 7.3～7.4、13.6 | 9.3、9.4 中断后不再绑定，进入 `__hook` 后收尾一次 |
 | DI、Context、控制器共享及 Service | 2.3、3.2、5.1、7.5 | 3.3、9.2、13.6～13.7 | 9.1～9.3、13.7 注入时机、已校验租户、字段白名单和业务数组恢复 |
-| 全量声明检查、缓存与并发隔离 | 12.1～12.2 | 5.5、7.1、9.3、12.2 | 12.2 无分组检查、单文件与目录、首次发布、换序扫描、配置只读、框架请求状态隔离、扩展对象跨请求复用 |
-| 字段声明与 HTTP 入口检查 | 2.4、3.1～3.2、12.2 | 12.2 的 `SearchIds` | 12.2 `FieldScanner` 共用声明检查、显式与继承来源、普通形参与 DTO 同级引用、失败入口隔离 |
+| 全量声明检查、缓存与并发隔离 | 12.1～12.2 | 5.5、7.1、9.3、12.2 | 12.2 静态提取与自动加载边界、无分组检查、单文件与目录、首次发布、换序扫描、配置只读、框架请求状态隔离、扩展对象跨请求复用 |
+| 字段声明与 HTTP 入口检查 | 2.4、3.1～3.2、12.2 | 12.2 的 `SearchIds` | 12.2 `FieldScanner` 共用声明检查、`withSources` 全属性保留与原定义隔离、显式与继承来源、普通形参与 DTO 同级引用、失败入口隔离 |
 | 字段文档与示例 | 5、6.4、8.1、12.5 | 5.5、7.1、8.3、9.1 | 9.4 原始输入与交付类型、显式空值、字段示例三项输出和弃用、继承与豁免、文档与绑定隔离 |
 | 描述、响应声明与类型推断 | 2.5、5、8.1、12.5 | 8.1、8.3 | 9.4 状态码与响应头、标量、普通数组、根对象列表与包装响应、继承与重写、循环截断及同层重名 |
 | 请求与响应情景 | 1.2、8.2、12.5 | 8.2～8.3 | 9.4、12.2 单侧与多组示例、多值头、正文编码、原文保留及运行时缓存隔离 |
-| 文档扫描、默认路径与 `pathMap` | 2.5、12.1、12.5 | 3.3、12.5、13.1、13.6～13.7 | 9.4 目录与单文件收录、多级导航、项目说明和地址、继承、路径重名、实例隔离及 `ROUTE` 占位符替换与路径解码 |
+| 文档扫描、默认路径与 `pathMap` | 2.5、12.1、12.5 | 3.3、12.5、13.1、13.6～13.7 | 9.4、12.2 候选类筛选、目录与单文件收录、多级导航、项目说明和地址、继承、路径重名、实例隔离及 `ROUTE` 占位符替换与路径解码 |
 | 文档 DTO、规则说明与在线调试 | 6.4、12.4、12.5 | 6.2、6.5、12.5 | 9.4 文档 DTO 与 HTML 一致，规则说明与错误消息独立，比较值保留类型，JSON 导出、同一输入的多组约束、复用 `bodySources` 决定 `bodyMode`、正文构造与原文保留、Cookie 及字段省略 |
 | HTTP 服务入口与提交 | 7.4、8 | 13.4 | 13.5 业务负责写入，服务入口统一提交 |
 
