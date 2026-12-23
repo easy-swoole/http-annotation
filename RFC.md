@@ -3,7 +3,7 @@
 | 项目 | 内容 |
 | --- | --- |
 | 目标版本 | 5.x |
-| 修订 | Revision 53（数值比较精度、嵌套字段与 DTO 恢复、文档必填与规则说明） |
+| 修订 | Revision 54（DTO 直接恢复异常的字段名与列表下标） |
 | 状态 | Draft，待讨论 |
 | 变更类型 | 不兼容变更（Breaking Change） |
 | 注解组件对照版本 | `easyswoole/http-annotation` 4.x，`ddf8b94` |
@@ -965,6 +965,8 @@ public function callback(
 
 这里的 `[]` 由业务属性声明区分空对象与空列表。HTTP 输入仍按第 6.6 节区分对象与列表。缺键后仍无法赋值、结构不符或转换失败时直接抛出 `InvalidArgumentException`，PHP 自身的类型错误原样传播，不包装成 `ParamValidateFail`。声明错误仍按第 1.2 节处理。
 
+**直接恢复的错误位置。** 消息使用 `当前 DTO 完整类名.PHP 属性名 (错误键)`。当前字段的列表元素出错时，在属性名后追加原下标，含 `[0]`。列表本身结构错误时不加下标。进入子 DTO 后由该 DTO 定位自身字段，父层不追加路径。HTTP 和 `validate()` 仍按第 6.2 节报告完整路径。
+
 **直接构造时复用已有实例。** 嵌套 DTO 属性和 DTO 列表元素共用同一条判断。传入对象时要求 `$value::class === $class`，其中 `$class` 为声明的具体类。子类可能新增或取消映射，按父类恢复时会丢失这些差异，因此传子类或其他类型实例抛 `InvalidArgumentException`。仍可继承 DTO 并直接声明使用该子类。文件和服务等直接交付的对象按 PHP 声明类型接收，允许兼容的子类或接口实现。
 
 数组恢复和缺键自动创建各自产生独立实例。传入已有实例时保留对象身份和原提交记录，不克隆、不再次调用 `initialize()`。若两个父对象复用同一个子实例，修改该实例会对双方可见。父层只记录自己是否收到这个键。
@@ -1059,6 +1061,17 @@ $dto->toArray();
 只传 `['merchantId' => '42']` 时，`primary` 自动创建，`$dto->hasProvided('primary')` 为 `false`。再传 `'primary' => []`，得到相同的子属性值，父层改为 `true`。两次 `$dto->primary->toArray(AbstractDto::FILTER_PROVIDED)` 都是 `[]`。
 
 同一份 `$data` 也可调用 `$checked = MerchantConfig::validate($data)`。此时 `remark` 的显式 `null` 命中 `treatAsMissing`，得到 `'默认备注'` 且未提交。上面的直接构造保留 `null` 且已提交。
+
+下例中，第一个角色编号无法转换为整数。消息使用 `MerchantConfig::class` 的完整类名，保留首项下标。
+
+```php
+try {
+    new MerchantConfig(['merchantId' => 42, 'roleIds' => ['bad']]);
+    throw new \LogicException('应拒绝非法角色编号');
+} catch (\InvalidArgumentException $e) {
+    assert($e->getMessage() === MerchantConfig::class . '.roleIds[0] (type.int)');
+}
+```
 
 例如 `$other = new MerchantConfig(['merchantId' => 43, 'primary' => $dto->primary]);`，此时 `$other->primary === $dto->primary`，两个父对象都提供了 `primary`，共享的子对象仍只提供了 `enabled`。
 
@@ -5021,7 +5034,7 @@ class MerchantSettings extends AdminBase
 | 显式传 `roleIds = ['1', '2']` | 与缺键交付值相同，`hasProvided('roleIds')` 为 `true`。另测缺键时修改列表，下个实例仍使用原默认值 |
 | `roleIds` 默认 `['1', '2']`，加上元素规则 `validate: [new Min(2)]`，两组均缺键 | 扫描时只转换元素，不执行规则。HTTP 在 `roleIds[0]` 报 `Min` 失败。直接构造得到 `[1, 2]` 且未提交。重复构造不再次转换默认值 |
 | 对第 5.2 节的非法列表默认值分别先做 HTTP 扫描和直接构造，即使提供了合法列表 | 均在读取声明时抛 `Annotation`，不发布错误定义。另测合法声明下业务传非空 `backups` 可以恢复 |
-| HTTP 只给 `merchantId` 或业务数组只给 `merchant_id` | HTTP 的 `merchant_id` 缺失，解析值 `null` 在 `Min` 失败。直接构造因缺少 `merchantId` 抛 `InvalidArgumentException`。另用第 3.4 节的可空 `channelId` 验证双键同时出现和显式 `null` |
+| HTTP 只给 `merchantId` 或业务数组只给 `merchant_id` | HTTP 的 `merchant_id` 缺失，解析值 `null` 在 `Min` 失败。直接构造报 `MerchantConfig::class . '.merchantId (field.missing)'`。显式传 `merchantId = null` 则报 `field.null`，位置不变。另用第 3.4 节的可空 `channelId` 验证双键同时出现和显式 `null` |
 | 第 3.4 节的 `ImportOrderRequest`，分别通过 HTTP 和 `new` 提供订单及明细 | HTTP 逐层读 `line-items`、`product-id`，业务数组逐层读 `items`、`productId`。两者均以 PHP 名导出，按 PHP 名查询提交状态 |
 | `channelId` 映射 `id`，同级 `id` 映射 `order_id`，HTTP 提交 `{"id":10,"order_id":20}` | 导出 `['channelId' => 10, 'id' => 20]`，用该数组重新构造仍分别得到 `10`、`20`。外部键与其他属性的 PHP 名同名不构成重复映射 |
 | `remark` 依次传 `null`、`'  '` | 业务数组分别保留 `null`、两个空格，均已提供。HTTP 前者使用默认备注且未提交，后者经 `trim` 后清空为 `null` 且已提交 |
@@ -5031,8 +5044,11 @@ class MerchantSettings extends AdminBase
 | 同一 `ChannelConfig` 实例同时传入 `primary` 和 `backups[0]` | 两处均为原实例，修改一处对另一处可见。对照组分别传入内容相同的数组，得到两个独立实例 |
 | 分别给 `primary`、`backups[0]` 传入 `ChannelConfig` 子类实例 | 两次均抛 `InvalidArgumentException`。另测将声明改为该具体子类后可复用其同类实例。DI 服务接口仍接受实现类 |
 | `primary` 或 `backups[0]` 的 `initialize()` 抛出预先创建的 `InvalidArgumentException` | HTTP 的 `onException` 和直接构造的调用方各自收到原异常实例，父对象不执行 `initialize()`。另测子字段类型错误仍按各自入口报告 |
+| 直接恢复时，`primary` 的 `initialize()` 内执行 `new PaymentRequest([])`，捕获后原样重抛 | 外层收到同一异常实例，消息为 `PaymentRequest::class . '.amount (field.missing)'`，不带 `primary` 前缀。另测 `TypeError` 同样原样传播 |
 | 业务传 `merchantId = '0'` 或将 `roleIds` 加上元素规则 `validate: [new Min(1)]` 后传 `roleIds = ['0']` | 分别得到 `0`、`[0]`，不执行字段或元素规则。HTTP 在对应规则失败。另测 `merchantId = '01'`、`enabled = 'yes'`、`weight = '1e999'`，两种入口均拒绝转换 |
-| 业务传 `roleIds = [null]`、`backups = [null]`、稀疏列表或把 JSON 文本交给 `primary` | 均抛 `InvalidArgumentException`，不重排、解码或回退默认值。HTTP 元素转换失败仍按第 6.2 节返回带下标的 `ParamValidateFail` |
+| 直接恢复 `roleIds = ['bad']`、`['1', 'bad']`、`[null]`、`[1 => '7']` | 均抛 `InvalidArgumentException`，消息以 `MerchantConfig::class . '.'` 开头，依次接 `roleIds[0] (type.int)`、`roleIds[1] (type.int)`、`roleIds[0] (field.null)`、`roleIds (type.list)`。前两项的 `getPrevious()` 保留原 `ConversionFailure` 及下标 |
+| 直接恢复 `backups = [null]`、`backups = [[], [1]]`，或把 JSON 文本交给 `primary` | 由 `MerchantConfig` 报 `type.object`，分别定位到 `backups[0]`、`backups[1]`、`primary`。不重排、解码或回退默认值 |
+| 直接构造和 `validate()` 传 `backups = [['weight' => 1], ['weight' => 'bad']]`，HTTP 提交相同的对象列表 | 直接构造报 `ChannelConfig::class . '.weight (type.float)'`。两个校验入口仍抛 `ParamValidateFail`，路径均为 `backups[1].weight` |
 | 将 `primary` 的子类型换成要求提供 `#[Param] public int $id` 的 DTO，再省略 `primary` | 子层缺少 `id` 时构造失败。另测可空且无默认值的 `?string $memo` 和 `?ChannelConfig $secondary`，缺键均已初始化为 `null` 且未提交 |
 | 业务恢复带 DI 服务属性的 DTO | 传匹配实例时保留原对象，不查容器。非可空服务缺失或传数组均失败 |
 | 全量导出再恢复，或将同一实例直接传给 Service | 重新构造后的字段值相同，各层导出的键均算提供过。直接传实例保留原提交记录 |
@@ -6282,7 +6298,7 @@ foreach ($values as $index => $item) {
 | 声明默认值 | 扫描时抛 `Annotation`，指出属性和下标 1 |
 | HTTP，外部键为 `ids` | `ParamValidateFail`，路径 `ids[1]`，保留所属方法与来源 |
 | `validate()`，PHP 属性名为 `roleIds` | `ParamValidateFail`，路径 `roleIds[1]`，无 HTTP 来源 |
-| 业务直接 `new` | 作为 `InvalidArgumentException` 传播，无需 HTTP 上下文 |
+| 业务直接 `new`，以 `MerchantConfig` 为例 | 抛 `InvalidArgumentException`，消息为 `MerchantConfig::class . '.roleIds[1] (type.int)'`，保留原转换异常 |
 
 `FieldScanner` 把静态默认值的转换失败包装为 `Annotation`。`ArgumentBinder` 在对应的转换调用处处理 `ConversionFailure`，仅当 `index !== null` 时追加下标，再由 `Binding\ValidationMessage` 生成 `ParamValidateFail`。两者都保留 `previous`。直接构造沿用 `InvalidArgumentException` 契约。上述两个校验入口均报 `type.int`，规则名为 `null`，本层规则调用 0 次。首项为 `'bad'` 时定位到 `[0]`。不要捕获整段递归或业务回调，`null` 元素仍按第 6.1 节处理。
 
@@ -6418,6 +6434,8 @@ final readonly class FieldDefinition
 
 #### 构造与导出
 
+直接恢复时，`prepare`、`assertItem` 和 `assertObject` 的类型或结构错误使用已有的 `ConversionFailure`。只在各自调用处捕获，按第 4.1 节补充当前位置并保留 `previous`。转换阶段的列表下标取自异常，逐项检查时取自当前循环。只在失败时拼接消息，不包裹子 DTO 构造、属性写入或 `initialize()`。
+
 ```php
 abstract class AbstractDto implements \JsonSerializable
 {
@@ -6465,35 +6483,64 @@ abstract class AbstractDto implements \JsonSerializable
             return $this->restoreObject($field, $field->dtoClass, $value);
         }
 
-        $value = $field->prepare($value, $missing);
+        try {
+            $value = $field->prepare($value, $missing);
+        } catch (ConversionFailure $e) {
+            throw $this->restoreError($field, $e->messageKey, $e->index, $e);
+        }
         if ($value === null && !$field->nullable) {
-            throw new InvalidArgumentException($missing ? 'field.missing' : 'field.null');
+            throw $this->restoreError($field, $missing ? 'field.missing' : 'field.null');
         }
         if ($value === null || !$field->isList) {
             return $value;
         }
         foreach ($value as $index => $item) {
             if ($field->itemClass !== null) {
-                $value[$index] = $this->restoreObject($field, $field->itemClass, $item);
+                $value[$index] = $this->restoreObject($field, $field->itemClass, $item, $index);
             } else {
-                $field->assertItem($item);
+                try {
+                    $field->assertItem($item);
+                } catch (ConversionFailure $e) {
+                    throw $this->restoreError($field, $e->messageKey, $index, $e);
+                }
             }
         }
         return $value;
     }
 
-    private function restoreObject(FieldDefinition $field, string $class, mixed $data): AbstractDto
-    {
+    private function restoreObject(
+        FieldDefinition $field,
+        string $class,
+        mixed $data,
+        ?int $index = null,
+    ): AbstractDto {
         if (is_object($data) && $data::class === $class) {
             return $data;
         }
         if (!is_array($data)) {
-            throw new InvalidArgumentException('type.object');
+            throw $this->restoreError($field, 'type.object', $index);
         }
         if ($data !== []) {
-            $field->assertObject($data);
+            try {
+                $field->assertObject($data);
+            } catch (ConversionFailure $e) {
+                throw $this->restoreError($field, $e->messageKey, $index, $e);
+            }
         }
         return new $class($data);
+    }
+
+    private function restoreError(
+        FieldDefinition $field,
+        string $key,
+        ?int $index = null,
+        ?ConversionFailure $previous = null,
+    ): InvalidArgumentException {
+        $location = static::class . '.' . $field->name;
+        if ($index !== null) {
+            $location .= "[$index]";
+        }
+        return new InvalidArgumentException("$location ($key)", previous: $previous);
     }
 
     protected function initialize(): void {}
