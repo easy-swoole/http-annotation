@@ -1,0 +1,44 @@
+# 常见问题
+
+[返回教程目录](../../README.md#guide) · [安装](#install) · [服务](#server) · [接口](#api) · [文档](#docs)
+
+<a id="install"></a>
+## 安装依赖和自动加载
+
+| 现象 | 先检查什么 |
+| --- | --- |
+| Composer 提示缺少 `ext-swoole` 或其他扩展 | 用 `php --ini` 查看命令行 PHP 加载的配置，`php -m` 查看扩展。修好后再执行 `composer install` 和 `composer check-platform-reqs` |
+| 找不到 `vendor/autoload.php` 或 `App\...` 类 | 确认在项目根目录安装了依赖，检查路径、文件名大小写和命名空间。修改过 `composer.json` 的自动加载设置后执行 `composer dump-autoload` |
+
+<a id="server"></a>
+## 启动服务和访问地址
+
+| 现象 | 先检查什么 |
+| --- | --- |
+| `Address already in use` | 端口已占用。停止之前启动的示例服务，或修改 `server.php` 的端口，并同步替换请求和文档地址中的 `9501` |
+| 连接不上服务 | 检查终端一是否还在运行。本例只监听本机，浏览器与 PHP 应在同一台机器上运行 |
+
+访问 `http://127.0.0.1:9501/` 返回 404 是正常的。示例没有首页，请打开[订单查询](http://127.0.0.1:9501/order/detail?id=42)。
+
+<a id="api"></a>
+## 接口没有返回预期结果
+
+以下状态码对应[第 3 章的异常处理](validation.md)和[第 5 章的登录检查](auth.md)。
+
+| 现象 | 先检查什么 |
+| --- | --- |
+| 401 请先登录 | 第 5 章之后，修改接口需要请求头 `X-Demo-Session: demo`。查询接口出现 401 时检查 `ignoreOnRequest` |
+| 404 找不到接口 | 先访问 `/order/detail?id=42`。检查类名、公开方法和 `#[Api]`。更新接口还要确认路由已注册且路径中的编号是数字 |
+| 405 方法不允许 | 核对路由和 `allowMethod`。浏览器地址栏发的是 GET，试 POST 时用 `curl -d` 或「立即尝试」 |
+| 422 参数错误 | 检查 `result.field` 和 `result.reason`。`parse.json` 表示 JSON 正文解析失败，此时 `field` 可以是 `null` |
+| 500 或改了代码却没生效 | 看服务终端的异常输出，检查 `use` 导入和类名。完成第 6 章后可执行 `php make-docs.php` 检查声明，重启常驻服务 |
+
+<a id="docs"></a>
+## 文档生成和浏览器调试
+
+| 现象 | 先检查什么 |
+| --- | --- |
+| 文档打不开或没有接口 | 检查 `public/api.html` 是否已生成，访问 `/api.html`。控制器自身要有 `#[ApiGroup]` 且至少有一个生效的 `#[Api]`。同一次扫描的完整分组名必须唯一，`订单` 和 `订单.退款` 可以共存 |
+| 命令行能调，浏览器却失败 | 用服务提供的 HTTP 地址打开文档，确认项目地址、路径和字段勾选。跨域时打开开发者工具查看请求与浏览器提示 |
+
+修改注解后先重启服务，再执行 `php make-docs.php` 并刷新文档。若命令行和页面发送的请求不同，请对照[在线调试手册](reference.md#debug)。
