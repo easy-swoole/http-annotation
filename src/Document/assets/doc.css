@@ -34,7 +34,9 @@ nav a.active {background:var(--pale);font-weight:600}
 h1 {font-size:clamp(21px,3vw,30px);line-height:1.4;flex-wrap:wrap;margin:16px 0}
 h1 .verb {font-size:16px;padding:6px 10px}
 .endpoint,.try-address,.try-actions {display:flex;align-items:center;gap:14px}
-.endpoint h1 {min-width:0;flex:1}
+.endpoint h1 {min-width:0;flex:1;flex-wrap:nowrap;align-items:baseline}
+.endpoint-path {min-width:0;font:600 clamp(18px,1.65vw,24px)/1.45 ui-monospace,monospace}
+.endpoint .flag {flex:none}
 .try-open {flex:none;padding:8px 16px}
 h2 {font-size:18px;margin:22px 0 9px}
 h3 {margin:14px 0 6px;font-size:16px}
@@ -46,6 +48,14 @@ code {background:var(--bg);white-space:pre-wrap}
 .tag {background:var(--pale);color:var(--accent)}
 pre {background:#182a39;color:#e1ebf8;padding:16px;white-space:pre-wrap;overflow:auto;border-radius:8px;font-size:13px;max-height:56vh}
 pre code {background:none}
+.markdown {overflow-x:auto}
+.markdown h1 {font-size:23px;display:block}
+.markdown table {width:100%;border-collapse:collapse;margin:12px 0;font-size:14px;text-align:left}
+.markdown th,.markdown td {padding:7px 12px;border:1px solid var(--line)}
+.markdown th {background:var(--bg)}
+.markdown blockquote {margin:14px 0;padding:4px 15px;border-left:3px solid var(--accent);background:var(--bg);color:var(--muted)}
+.markdown ul,.markdown ol {margin:8px 0;padding-left:24px}
+.markdown li + li {margin-top:4px}
 .panel {border:1px solid var(--line);border-radius:10px;padding:15px 18px;margin:12px 0}
 .fields {table-layout:fixed;width:100%;border-spacing:0;border:1px solid var(--line);border-radius:8px;text-align:left;font-size:14px;line-height:1.5}
 .fields th,.fields td {padding:7px 10px;vertical-align:top}
@@ -69,10 +79,11 @@ pre code {background:none}
 .field .optional {background:var(--bg);color:var(--muted)}
 .field .conditional,.field .constrained {background:#fff1da;color:#864815}
 .field .notes > ul {padding-left:0;list-style:none;color:var(--muted);font-size:13px}
-.field .notes > ul > li + li {margin-top:3px}
-.notes:not(.expanded) {max-height:6em;overflow:hidden}
+.notes,.notes .muted,.notes ul {line-height:21px}
+.notes ul {margin:0}
+.notes:not(.expanded) {max-height:84px;overflow:hidden}
 .info button {display:block;font-size:13px;padding:0;margin-top:3px;border:0;color:var(--accent)}
-.field .info code {display:inline-block;max-width:100%}
+.field .info code {display:inline-block;vertical-align:top;max-width:100%;line-height:21px;padding:0 5px}
 .sample {display:block;max-width:100%;padding:0;border:0;text-align:left;background:none;color:var(--accent)}
 .sample code,.sample span {display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:0;background:none}
 .sample:hover code,.sample:focus-visible code {text-decoration:underline;text-underline-offset:3px}
@@ -88,6 +99,10 @@ dialog pre {margin:10px 0 0;user-select:text}
 .status.redirect {background:#e2effc;color:#1b5089}
 .status.failure {background:#ffedeb;color:#ac303b}
 .example {margin:8px 0;padding:0 14px}
+.example-body {position:relative}
+.example-body pre {padding-right:92px}
+.example-body .copy {position:absolute;right:8px;top:8px;padding:3px 8px;background:#304655;color:white;border-color:#536775;font-size:12px}
+.example-body .copy:hover {background:#456276}
 .example summary {padding:10px 0;font-size:14px}
 .example[open] summary {border-bottom:1px solid var(--line)}
 .example[open] {padding-bottom:10px}
@@ -108,7 +123,19 @@ ul {margin:2px 0;padding-left:20px}
 .try-address input {font-family:ui-monospace,monospace;font-size:14px}
 .try-headers {font-size:14px}
 .try-headers textarea {min-height:80px;margin-top:8px;font:13px/1.5 monospace}
-.try-fields:not(:empty) {margin-top:16px}
+.try-fields:not(:empty) {margin-top:12px}
+.input-section {border-top:1px solid var(--line);padding:8px 0}
+.input-section > summary {font-size:14px}
+.input-section > summary span {float:right;color:var(--muted);font-size:13px;font-weight:400}
+.input-guide,.input-name {font-size:13px}
+.input-name {font-weight:600}
+.input-guide summary {font-weight:600}
+.input-guide small,.input-name small {display:block;font-size:12px;font-weight:400;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.input-guide[open] small {white-space:normal}
+.input-guide[open] {padding:6px 8px;background:var(--bg);border-radius:5px}
+.input-guide ul {padding-left:16px}
+.try-fields > strong {display:block;margin:6px 0}
+.try-fields > textarea,.input-section > textarea {margin-top:8px}
 .try-actions {flex:none;padding:12px 22px;border-top:1px solid var(--line)}
 .try-actions label {color:var(--muted);font-size:14px}
 .try-actions input[type=number] {width:86px;padding:6px}
@@ -120,7 +147,7 @@ ul {margin:2px 0;padding-left:20px}
 .try-result a {color:var(--accent);font-weight:600}
 .try-result > button {margin-right:12px;padding:4px 8px;font-size:13px}
 .try-result pre {max-height:36vh}
-.control {margin:10px 0;display:grid;grid-template-columns:minmax(110px,28%) minmax(0,1fr);gap:10px;align-items:center}
+.control {margin:9px 0;display:grid;grid-template-columns:minmax(0,32%) minmax(0,1fr);gap:10px;align-items:center}
 .control > input[type=checkbox] {justify-self:start}
 .input {display:flex;gap:5px;align-items:center}
 .input textarea {min-height:40px;font:inherit;line-height:1.35}

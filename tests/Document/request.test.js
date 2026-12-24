@@ -68,6 +68,29 @@ test('keep the edited address, replace route values and append query fields befo
     assert.equal(result.init.credentials, 'include');
 });
 
+test('consume selected ROUTE keys only in the path and keep a manually entered URL', () => {
+    const route = field('ROUTE', ['id'], 0);
+    route.format.value = '';
+    const send = (url, inputs = [route]) => page.prepareRequest('GET', 'none', url, inputs, false).url;
+    assert.equal(send('/orders/{id}/{id}.html?q={id}#fragment'), '/orders/0/0.html?q={id}');
+    assert.equal(send('/orders/42', []), '/orders/42');
+    for (const url of ['/orders/42', '/orders/42?ref={id}', '/orders/42#{id}']) {
+        assert.throws(() => send(url), /ROUTE.*id.*占位符/);
+    }
+    assert.throws(() => send('/orders/{id}', []), /路径参数 id/);
+    route.input.value = '';
+    assert.throws(() => send('/orders/{id}'), /路径参数 id/);
+});
+
+test('check GET fields against decoded query keys without rewriting the original URL', () => {
+    const send = (url, input) => page.prepareRequest('POST', 'form', url, [input], false);
+    assert.throws(() => send('/save?%69d=42', field('GET', ['id'], 33)), /id.*重复/);
+    assert.throws(() => send('/save?user%5Bname%5D=A', field('GET', ['user', 'name'], 'B')), /user\[name\].*重复/);
+    const url = '/save?tag=a&tag=b&signed=A%20B%2fc';
+    assert.equal(send(url + '#?page=1', field('GET', ['page'], 2)).url, url + '&page=2');
+    assert.equal(send(url, field('POST', ['tag'], 1)).init.body.get('tag'), '1');
+});
+
 test('reject unsafe integers in JSON fields without rewriting text or raw input', () => {
     const id = field('JSON', ['id'], Number.MAX_SAFE_INTEGER);
     assert.equal(request('json', [id]).init.body, '{"id":9007199254740991}');

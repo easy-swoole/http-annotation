@@ -54,10 +54,23 @@ final class Accounts extends AccountBase
     public function ping(): void {}
 }
 
+final class FilterInput extends AbstractDto
+{
+    #[Param]
+    public int $id;
+}
+
 // The child controller above is discovered before its parent directory.
 #[ApiGroup('后台', description: '后台公共说明')]
 final class Dashboard extends AnnotationController
 {
     #[Api]
     public function overview(): void {}
+
+    #[Api(HttpMethod::POST)]
+    public function filter(
+        #[Param(ParamFrom::ROUTE)] int $id,
+        #[Param([ParamFrom::COOKIE, ParamFrom::GET, ParamFrom::POST], preHandler: 'json_decode')]
+        #[ParamDoc('筛选条件')] FilterInput $filter,
+    ): void {}
 }

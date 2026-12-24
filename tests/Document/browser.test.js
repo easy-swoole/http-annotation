@@ -30,7 +30,7 @@ async function checkPage() {
         && decodeURIComponent(actionLink) === '#api/后台.账户/update';
     const admin = all('nav details').find(folder => folder.firstChild.textContent === '后台');
     checks.parentFirst = decodeURIComponent(admin.children[1].hash) === '#group/后台'
-        && decodeURIComponent(admin.children[2].hash) === '#api/后台/overview' && admin.children[3].matches('details')
+        && decodeURIComponent(admin.children[2].hash) === '#api/后台/overview' && admin.lastElementChild.matches('details')
         && all('nav details').find(folder => folder.firstChild.textContent === '业务').children[1].matches('details');
     visit(groupLink);
     checks.group = find('nav a.active').hash === groupLink && find('main strong').textContent === '账户管理'
@@ -53,6 +53,11 @@ async function checkPage() {
     search.value = '项目说明';
     search.dispatchEvent(new Event('input'));
     checks.filter = all('nav a').length === 1 && find('nav a').hash === '#project' && detail.isConnected;
+    for (const [term, hash] of [['接入指南', '#project'], ['登录和更新接口', groupLink]]) {
+        search.value = term;
+        search.dispatchEvent(new Event('input'));
+        checks[term] = all('nav a').length === 1 && find('nav a').hash === hash && detail.isConnected;
+    }
     search.value = '';
     search.dispatchEvent(new Event('input'));
     checks.restored = !all('nav details').find(group => group.firstChild.textContent === '订单').open;
@@ -66,7 +71,11 @@ async function checkPage() {
     sample.click();
     checks.fullText = find('dialog[open] pre').textContent === code.textContent
         && sample.title === code.textContent && sample.title.includes('第一营业部');
-    find('dialog[open] button').click();
+    let copied;
+    Object.defineProperty(navigator, 'clipboard', {value: {writeText: async text => { copied = text; }}});
+    await find('dialog[open] .copy').onclick();
+    checks.copySample = copied === code.textContent;
+    find('dialog[open] header button').click();
     checks.close = !find('dialog[open]');
     const trigger = find('.endpoint .try-open');
     let sent;
@@ -106,9 +115,14 @@ async function checkPage() {
         && find('.try-result details').textContent.includes('x-test: visible')
         && find('.payload').textContent === '{\n  "id": 9007199254740993\n}';
     find('.try-result button').click();
+    await find('.try-result .copy').onclick();
+    checks.copyResponse = copied === '{"id":9007199254740993}';
     checks.raw = find('.payload').textContent === '{"id":9007199254740993}';
     format.value = '文本';
     format.dispatchEvent(new Event('change'));
+    input.value = '大字段'.repeat(1000);
+    input.dispatchEvent(new InputEvent('input', {inputType: 'insertFromPaste', bubbles: true}));
+    checks.grows = input.clientHeight > 80 && input.clientHeight < 300;
     input.value = '第一行\n第二行';
     const address = find('.try-address input');
     address.value = 'https://example.test:443/edit';
@@ -142,6 +156,7 @@ async function checkPage() {
         && !find('.try-result details details') && find('.payload').textContent === 'done';
     address.value = 'https://example.test:444/edit';
     address.dispatchEvent(new Event('change'));
+    checks.clearedCount = find('[data-source="HEADER"] > summary').textContent.includes('0 / 2');
     checks.origin = !extra.value && !find('.follow').checked && !find('.origin-notice').hidden
         && !find('input[aria-label="发送 HEADER · X-Tenant"]').checked;
     window.fetch = async () => ({
@@ -159,7 +174,7 @@ async function checkPage() {
     window.fetch = async () => new Response(large);
     await find('.debug .primary').onclick();
     const link = find('.try-result a[download]');
-    checks.preview = find('.payload').textContent === 'a'.repeat(16383) && link.download === 'response.txt';
+    checks.preview = !find('.try-result .copy') && find('.payload').textContent === 'a'.repeat(16383) && link.download === 'response.txt';
     await find('.try-result button').onclick();
     checks.full = find('.payload').textContent === large && !find('.try-result').innerText.includes('仅预览');
     format.value = 'JSON';
@@ -178,12 +193,55 @@ async function checkPage() {
     open('ping');
     checks.ignored = fields() === '' && inputs() === '';
     checks.noEmptyTable = !find('table.fields');
+    open('filter');
+    checks.automatic = find('.field:nth-child(2) .tag').textContent === '自动创建'
+        && find('.request').innerText.includes('filter.id') && !!find('.nested-hint');
+    find('.try-open').click();
+    const form = find('.try-fields details[data-source="POST"]');
+    const query = find('textarea[aria-label="GET · filter"]');
+    checks.preHandler = inputs() === 'ROUTE · id,GET · filter,POST · filter'
+        && find('select[aria-label="POST · filter 格式"]').value === '文本'
+        && query.closest('.control').textContent.includes('COOKIE → GET → POST')
+        && query.closest('.control').textContent.includes('筛选条件');
+    checks.fallback = !form.open && query.offsetWidth > 0;
+    // Another method can bind the same location as a structured object.
+    const api = pages.get(location.hash).api;
+    const filter = api.request.fields.find(field => field.key === 'filter');
+    const structured = {...filter, method: 'guard', preHandler: false, sources: ['POST']};
+    const shared = find('#try-template').content.firstElementChild.cloneNode(true);
+    debugFields(shared, {...api, request: {...api.request, fields: [structured, filter]}});
+    const parent = shared.querySelector('[aria-label="POST · filter"]');
+    checks.shared = shared.querySelectorAll('[aria-label="POST · filter"]').length === 1
+        && parent.closest('.control').textContent.includes('guard')
+        && parent.closest('.control').textContent.includes('预处理')
+        && shared.querySelector('[aria-label="POST · filter 格式"]').value === '文本'
+        && !!shared.querySelector('[aria-label="POST · filter.id"]')
+        && shared.querySelector('details[data-source="POST"]').open;
+    form.open = true;
+    const post = find('textarea[aria-label="POST · filter"]');
+    post.value = '{"id":2}';
+    post.dispatchEvent(new Event('input', {bubbles:true}));
+    form.open = false;
+    checks.counter = form.querySelector('summary').textContent.includes('1 / 1');
+    query.value = '{"id":1}';
+    query.dispatchEvent(new Event('input', {bubbles:true}));
+    const route = find('input[aria-label="ROUTE · id"]');
+    route.value = '42';
+    route.dispatchEvent(new Event('input'));
+    sent = null;
+    window.fetch = async (url, init) => { sent = {url, init}; return new Response('ok'); };
+    await find('.debug .primary').onclick();
+    checks.routeConflict = !sent && find('.try-result').textContent.includes('占位符');
+    find('.try-address input').value += '/{id}';
+    await find('.debug .primary').onclick();
+    checks.multi = sent.url.pathname.endsWith('/42') && sent.url.searchParams.get('filter') === query.value
+        && sent.init.body.get('filter') === post.value;
     open('create');
     const badges = all('.example summary .status');
     checks.status = badges.map(b => b.textContent).join() ===
-        '请求与响应,HTTP 204 · 成功,HTTP 422 · 失败,HTTP 503 · 失败,HTTP 302 · 重定向,HTTP 200 · 成功';
+        '请求与响应,HTTP 204,HTTP 422,HTTP 503,HTTP 302,HTTP 200';
     checks.httpOnly = badges[5].parentNode.textContent.includes('业务失败')
-        && find('.response-block .status').textContent === 'HTTP 200 · 成功';
+        && find('.response-block .status').textContent === 'HTTP 200' && badges[4].classList.contains('redirect');
     checks.collapsed = !find('.example[open]') && badges.every(b => b.offsetWidth > 0);
     badges[2].click();
     checks.expand = find('.example[open] h3').textContent === '响应 · HTTP 422';
@@ -214,6 +272,13 @@ async function checkPage() {
     checks.footer = content.scrollTop > 0 && footer.getBoundingClientRect().top === top
         && footer.getBoundingClientRect().bottom <= innerHeight;
     checks.width = document.documentElement.scrollWidth <= innerWidth;
+    const section = find('[data-source="JSON"]');
+    const switcher = section.querySelector('.control > input[type=checkbox]');
+    switcher.click();
+    checks.rawMode = section.querySelector('summary').textContent.includes('原文模式')
+        && !find('[aria-label="请求原文"]').hidden && !find('[aria-label="JSON · order_type"]').offsetWidth;
+    switcher.click();
+    checks.fieldsAgain = find('[aria-label="请求原文"]').hidden && find('[aria-label="JSON · order_type"]').offsetWidth > 0;
     clearInterval(tick);
     document.body.textContent = JSON.stringify(checks);
 }

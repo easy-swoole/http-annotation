@@ -76,6 +76,7 @@ function textResult(result, text) {
         };
         result.append(toggle);
     }
+    if (text) result.append(copyButton(payload));
     result.append(payload);
 }
 

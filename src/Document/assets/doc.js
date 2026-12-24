@@ -36,8 +36,10 @@ const joinPath = (base, key) => !key || /[.\[\]]/.test(key)
 function describe(parent, data) {
     if (!data.description) return;
     const node = el('div');
-    if (data.isMarkdown) node.innerHTML = markdown[data.description];
-    else {
+    if (data.isMarkdown) {
+        node.className = 'markdown';
+        node.innerHTML = markdown[data.description];
+    } else {
         node.className = 'blurb';
         node.textContent = data.description;
     }
@@ -53,7 +55,8 @@ function navigation() {
     nav.replaceChildren();
     const groups = new Map();
     for (const [hash, {group, api, title}] of pages) {
-        const match = [group?.groupName, group?.controller, title, api?.action, api?.path, api?.method, api?.description];
+        const description = (api ?? group ?? doc).description;
+        const match = [group?.groupName, group?.controller, title, api?.action, api?.path, api?.method, description];
         if (filter && !match.join(' ').toLowerCase().includes(filter)) continue;
         let parent = nav;
         let path = '';
@@ -120,6 +123,27 @@ function showEnum(parent, data) {
     }
 }
 
+function copyButton(pre) {
+    const button = el('button', '复制', 'copy');
+    button.onclick = async () => {
+        try {
+            await navigator.clipboard.writeText(pre.textContent);
+            button.textContent = '已复制';
+        } catch {
+            button.textContent = '请手动复制';
+        }
+        setTimeout(() => button.textContent = '复制', 1800);
+    };
+    return button;
+}
+
+function appendExample(parent, text) {
+    const pre = el('pre', text);
+    const block = el('div', null, 'example-body');
+    block.append(copyButton(pre), pre);
+    parent.append(block);
+}
+
 function sampleButton(field, sample) {
     const button = el('button', null, 'sample');
     button.title = sample.text;
@@ -137,7 +161,7 @@ function sampleButton(field, sample) {
         header.append(el('strong', title), close);
         dialog.append(header);
         if (sample.description) dialog.append(muted(sample.description));
-        dialog.append(el('pre', sample.text));
+        appendExample(dialog, sample.text);
         main.append(dialog);
         dialog.showModal();
     };
@@ -146,6 +170,9 @@ function sampleButton(field, sample) {
 
 function fieldTable(parent, list, action, base = '') {
     if (!list.length) return;
+    if (action && list.some(field => field.fields.length || field.items?.fields.length)) {
+        parent.append(el('p', '子字段的必填要求在所属对象参与绑定时生效，列表中的每个元素分别校验。', 'muted nested-hint'));
+    }
     const table = el('table', null, action ? 'fields request' : 'fields response');
     const head = el('thead');
     const row = el('tr');
@@ -156,6 +183,31 @@ function fieldTable(parent, list, action, base = '') {
     fields(body, list, base, action);
     table.append(head, body);
     parent.append(table);
+}
+
+const presenceLabels = {required:'必填', optional:'可省略', conditional:'条件必填', constrained:'受规则限制'};
+const presenceText = field => field.autoCreate && field.required === 'optional' ? '自动创建' : presenceLabels[field.required];
+
+function fieldNotes(info, field) {
+    if (field.autoCreate) info.append(muted('缺键时自动创建，仍校验子字段'));
+    if (field.hasDefault) info.append(el('code', '默认 ' + field.defaultText), ' ');
+    if (field.xml?.kind === 'item') info.append(el('code', 'XML 子元素 ' + field.xml.name), ' ');
+    showEnum(info, field);
+    if (field.preHandler) info.append(muted('提交原始值，服务端预处理后再转换类型'));
+    for (const [policy, title] of [['treatAsMissing','视为缺失'], ['treatAsNull','转为 null']]) {
+        const values = Object.values(field[policy] || {});
+        if (values.length) info.append(muted(title + ' · ' + values.map(v => v.text).join('，')));
+    }
+    if (field.rules?.length || field.skipRules?.length) {
+        const rules = el('ul');
+        constraints(rules, field);
+        info.append(rules);
+    }
+    if (field.items?.rules?.length || field.items?.skipRules?.length) {
+        const items = el('ul');
+        constraints(items, field.items);
+        info.append(muted('每个元素'), items);
+    }
 }
 
 function fields(body, list, base = '', action) {
@@ -181,9 +233,8 @@ function fields(body, list, base = '', action) {
         if (field.sources) {
             const source = el('td', field.sources.join(' → '), 'source');
             if (field.method !== action) source.append(muted(field.method));
-            const labels = {required:'必填', optional:'可省略', conditional:'条件必填', constrained:'受规则限制'};
             const presence = el('td');
-            presence.append(el('span', labels[field.required], 'tag ' + field.required));
+            presence.append(el('span', presenceText(field), 'tag ' + field.required));
             row.append(source, presence);
         } else {
             row.append(el('td', field.nullable === null ? '可空性未知' : field.nullable ? '可空' : '不可空', 'muted'));
@@ -192,25 +243,7 @@ function fields(body, list, base = '', action) {
         const info = el('div', null, 'notes');
         cell.append(info);
         describe(info, field);
-        if (field.autoCreate) info.append(muted('缺键时自动创建'));
-        if (field.hasDefault) info.append(el('code', '默认 ' + field.defaultText), ' ');
-        if (field.xml?.kind === 'item') info.append(el('code', 'XML 子元素 ' + field.xml.name), ' ');
-        showEnum(info, field);
-        if (field.preHandler) info.append(muted('先预处理，再匹配输入'));
-        for (const [policy, title] of [['treatAsMissing','视为缺失'], ['treatAsNull','转为 null']]) {
-            const values = Object.values(field[policy] || {});
-            if (values.length) info.append(muted(title + ' · ' + values.map(v => v.text).join('，')));
-        }
-        if (field.rules?.length || field.skipRules?.length) {
-            const rules = el('ul');
-            constraints(rules, field);
-            info.append(rules);
-        }
-        if (field.items?.rules?.length || field.items?.skipRules?.length) {
-            const items = el('ul');
-            constraints(items, field.items);
-            info.append(muted('每个元素'), items);
-        }
+        fieldNotes(info, field);
         const samples = el('td', null, 'samples');
         for (const sample of field.examples) samples.append(sampleButton(label, sample));
         row.append(cell, samples);
@@ -247,13 +280,10 @@ function httpStatus(code) {
     const status = el('span', 'HTTP ' + code, 'status');
     if (code >= 200 && code < 300) {
         status.classList.add('success');
-        status.append(' · 成功');
     } else if (code >= 300 && code < 400) {
         status.classList.add('redirect');
-        status.append(' · 重定向');
     } else if (code >= 400 && code < 600) {
         status.classList.add('failure');
-        status.append(' · 失败');
     }
     return status;
 }
@@ -278,10 +308,10 @@ function examples(api, params) {
             box.append(el('h3', type + (msg.statusCode ? ' · HTTP ' + msg.statusCode : '')));
             describe(box, msg);
             if (msg === sample.request) {
-                for (const [part, text] of Object.entries(params?.[i] || {})) box.append(el('pre', part + ' ' + text));
+                for (const [part, text] of Object.entries(params?.[i] || {})) appendExample(box, part + ' ' + text);
             }
             showHeaders(box, msg.headers);
-            if (msg.body !== null) box.append(el('pre', msg.body));
+            if (msg.body !== null) appendExample(box, msg.body);
         }
         main.append(box);
     }
@@ -319,7 +349,7 @@ function renderApi(group, api) {
     path.append(' / ' + group.controller + '::' + api.action);
     main.append(path);
     const heading = el('h1');
-    heading.append(verb(api.method), api.path);
+    heading.append(verb(api.method), el('span', api.path, 'endpoint-path'));
     if (api.deprecated) heading.append(el('span', '已弃用', 'flag'));
     const endpoint = el('div', null, 'endpoint');
     const trigger = el('button', '立即尝试', 'primary try-open');
@@ -357,18 +387,174 @@ function httpUrl(value) {
     try { return new URL(value); } catch { return null; }
 }
 
-function debug(api, trigger) {
+function growOnPaste(event) {
+    if (event.inputType !== 'insertFromPaste') return;
+    const input = event.target;
+    if (input.tagName === 'TEXTAREA' && input.scrollHeight > input.clientHeight) {
+        const limit = Math.min(240, window.innerHeight * 0.32);
+        if (input.offsetHeight < limit) input.style.height = Math.min(input.scrollHeight + 2, limit) + 'px';
+    }
+}
+
+function inputGuide(field, from, path, action) {
+    const guide = el('details', null, 'input-guide');
+    const summary = el('summary', path);
+    const type = (field.nullable ? '?' : '') + typeName(field).split('\\').at(-1);
+    const hint = [type, presenceText(field)];
+    if (field.method !== action) hint.push(field.method);
+    if (field.preHandler) hint.push('预处理');
+    if (field.sources.length > 1) hint.push(field.sources.join(' → '));
+    if (field.description) hint.push(field.description);
+    summary.title = hint.join(' · ');
+    const meta = el('small', summary.title);
+    summary.append(meta);
+    guide.append(summary);
+    if (field.sources.length > 1) {
+        guide.append(muted('按顺序读取首个存在的键，空串和 null 也算存在。'));
+    }
+    if (from === 'ROUTE') guide.append(muted('路径需有 {' + field.key + '}，直接填写实际地址时请取消勾选。'));
+    fieldNotes(guide, field);
+    if (field.preHandler && ['GET','POST'].includes(from)) {
+        guide.append(muted('文本按原值发送，JSON 会将对象和数组展开成多个键。'));
+    }
+    if (guide.childElementCount === 1 && !field.description) {
+        const plain = el('div', path, 'input-name');
+        plain.append(meta);
+        return plain;
+    }
+    return guide;
+}
+
+function fieldInput(section, field, from, keys, path) {
+    const title = from + ' · ' + path;
+    const check = el('input');
+    check.type = 'checkbox';
+    check.title = '发送此字段（取消则省略）';
+    check.setAttribute('aria-label', '发送 ' + title);
+    section.checks.push(check);
+    const row = el('div', null, 'control');
+    const label = el('div');
+    const group = el('div', null, 'input');
+    row.append(label, group);
+    section.rows.append(row);
+    const multiline = ['POST','GET','JSON'].includes(from);
+    const input = el(multiline ? 'textarea' : 'input');
+    if (!multiline) input.type = from === 'FILE' ? 'file' : 'text';
+    input.setAttribute('aria-label', title);
+    const structured = !field.preHandler && (field.items || field.fields.length);
+    input.placeholder = structured ? 'JSON 数组或对象' : '原始输入';
+    if (from === 'ROUTE') input.placeholder = '替换 {' + field.key + '}，手写实际路径时取消勾选';
+    const format = el('select');
+    const variants = from === 'JSON' ? ['文本', 'JSON', 'null'] : ['文本', 'JSON'];
+    if (multiline) {
+        format.setAttribute('aria-label', title + ' 格式');
+        for (const variant of variants) format.append(new Option(variant, variant));
+        if (structured) format.value = 'JSON';
+        input.rows = format.value === 'JSON' ? 3 : 1;
+        input.spellcheck = false;
+        format.onchange = () => {
+            input.rows = format.value === 'JSON' ? 3 : 1;
+            check.checked = true;
+            section.refresh();
+            input.disabled = format.value === 'null';
+        };
+        group.append(format);
+    }
+    input.oninput = () => {
+        if (!check.checked) {
+            check.checked = true;
+            section.refresh();
+        }
+    };
+    group.prepend(check, input);
+    return {from, keys, check, input, format, label};
+}
+
+function debugFields(dialog, {request, action}) {
     let nextId = 0;
-    function control(parent, title, input, target = input) {
+    function control(parent, title, input) {
         const row = el('div', null, 'control');
         const label = el('label', title);
-        target.id = 'debug-' + nextId++;
-        label.htmlFor = target.id;
+        input.id = 'debug-' + nextId++;
+        label.htmlFor = input.id;
         row.append(label, input);
         parent.append(row);
-        return input;
     }
 
+    const mode = request.bodyMode;
+    const inputs = new Map();
+    const names = {ROUTE:'路径参数', HEADER:'请求头', GET:'Query 查询参数', POST:'Form 表单', JSON:'JSON 正文', FILE:'上传文件'};
+    const groups = new Map();
+    const panel = dialog.querySelector('.try-fields');
+    const raw = el('input');
+    raw.type = 'checkbox';
+    raw.checked = ['raw', 'json-raw', 'xml'].includes(mode);
+    const media = el('input');
+    media.value = 'text/plain';
+    const source = el('textarea');
+    source.setAttribute('aria-label', '请求原文');
+    source.spellcheck = false;
+    source.placeholder = '完整正文，按原文发送';
+
+    // Group by wire location, independently of each method's lookup order.
+    function add(field, from, keys, primary) {
+        if (!groups.has(from)) {
+            groups.set(from, {rows: el('div'), checks: [], open: false});
+        }
+        const section = groups.get(from);
+        section.open ||= primary || from === 'HEADER';
+        const id = JSON.stringify([from, from === 'HEADER' ? keys[0].toLowerCase() : keys]);
+        const path = keys.reduce(joinPath, '');
+        if (!inputs.has(id)) {
+            inputs.set(id, fieldInput(section, field, from, keys, path));
+        }
+        const entry = inputs.get(id);
+        if (field.preHandler && entry.format.value === 'JSON') {
+            entry.format.value = '文本';
+            entry.input.rows = 1;
+            entry.input.placeholder = '原始输入';
+        }
+        entry.label.append(inputGuide(field, from, path, action));
+        if (from === 'HEADER' || field.preHandler) return;
+        for (const child of field.fields) add(child, from, [...keys, child.key], primary);
+    }
+    for (const field of request.fields) {
+        const editable = field.sources.filter(from => Object.hasOwn(names, from) && !(from === 'JSON' && mode === 'json-raw'));
+        editable.forEach((from, i) => add(field, from, [field.key], i === 0));
+    }
+    for (const [from, name] of Object.entries(names)) {
+        const group = groups.get(from);
+        if (!group) continue;
+        const box = el('details', null, 'input-section');
+        box.dataset.source = from;
+        box.open = group.open;
+        const count = el('span');
+        const summary = el('summary', name);
+        summary.append(count);
+        box.append(summary);
+        const switchable = (from === 'POST' && mode === 'form') || from === 'JSON';
+        if (switchable) control(box, '改用原文', raw);
+        box.append(group.rows);
+        if (switchable) box.append(source);
+        group.refresh = () => {
+            const useRaw = switchable && raw.checked;
+            group.rows.hidden = useRaw;
+            if (switchable) source.hidden = !useRaw;
+            count.textContent = useRaw ? '原文模式' : '已选 ' + group.checks.filter(c => c.checked).length + ' / ' + group.checks.length;
+        };
+        if (switchable) raw.onchange = group.refresh;
+        for (const check of group.checks) check.onchange = group.refresh;
+        group.refresh();
+        panel.append(box);
+    }
+    if (raw.checked) {
+        if (mode === 'raw') control(panel, 'Content-Type', media);
+        panel.append(el('strong', {xml:'XML 原文', 'json-raw':'JSON 原文', raw:'请求原文'}[mode]), source);
+    }
+    return {inputs, raw, source, media, headers: groups.get('HEADER')};
+}
+
+function debug(api, trigger) {
     const mode = api.request.bodyMode;
     const dialog = document.getElementById('try-template').content.firstElementChild.cloneNode(true);
     dialog.querySelector('h2').textContent = api.action + ' · 立即尝试';
@@ -386,7 +572,8 @@ function debug(api, trigger) {
             : '请填写项目地址，或直接修改本次请求的完整 HTTP 或 HTTPS 地址。';
     }
     project.oninput = resetAddress;
-    const inputs = new Map();
+    dialog.addEventListener('input', growOnPaste);
+    const {inputs, raw, source, media, headers} = debugFields(dialog, api);
     const follow = dialog.querySelector('.follow');
     const notice = dialog.querySelector('.origin-notice');
     const headerSummary = dialog.querySelector('.try-headers summary');
@@ -407,6 +594,7 @@ function debug(api, trigger) {
                     changed = true;
                 }
             }
+            headers?.refresh();
             notice.hidden = !changed;
             notice.textContent = '已切换站点，附加请求头已清空，HEADER 和自动跟随重定向已取消勾选。';
         }
@@ -421,69 +609,6 @@ function debug(api, trigger) {
     let origin = httpUrl(address.value)?.origin;
     main.append(dialog);
     trigger.onclick = () => dialog.showModal();
-    const panel = dialog.querySelector('.try-fields');
-    const switchable = ['form', 'json'].includes(mode);
-    const raw = el('input');
-    raw.type = 'checkbox';
-    raw.checked = ['raw', 'json-raw', 'xml'].includes(mode);
-    const media = el('input');
-    media.value = 'text/plain';
-    if (mode === 'raw') control(panel, 'Content-Type', media);
-    const form = el('div');
-    const body = el('div');
-    const source = el('textarea');
-    source.setAttribute('aria-label', '请求原文');
-    source.spellcheck = false;
-    source.placeholder = '完整正文，按原文发送';
-    panel.append(form);
-    if (switchable) control(panel, '改用原文', raw);
-    panel.append(body, source);
-    function add(field, from, keys) {
-        if (['RAW_POST', 'COOKIE', 'XML'].includes(from) || (from === 'JSON' && mode === 'json-raw')) return;
-        const id = JSON.stringify([from, from === 'HEADER' ? keys[0].toLowerCase() : keys]);
-        if (!inputs.has(id)) {
-            const container = ['FILE', 'JSON', 'POST'].includes(from) ? body : form;
-            const title = from + ' · ' + keys.reduce(joinPath, '');
-            const check = el('input');
-            check.type = 'checkbox';
-            check.title = '发送此字段（取消则省略）';
-            check.setAttribute('aria-label', '发送 ' + title);
-            const group = control(container, title, el('div', null, 'input'), check);
-            const multiline = ['POST','GET','JSON'].includes(from);
-            const input = el(multiline ? 'textarea' : 'input');
-            if (!multiline) input.type = from === 'FILE' ? 'file' : 'text';
-            input.setAttribute('aria-label', title);
-            input.placeholder = !field.preHandler && (field.items || field.fields.length) ? 'JSON 数组或对象' : '原始输入';
-            const format = el('select');
-            const variants = from === 'JSON' ? ['文本', 'JSON', 'null'] : ['文本', 'JSON'];
-            if (multiline) {
-                format.setAttribute('aria-label', title + ' 格式');
-                for (const label of variants) format.append(new Option(label, label));
-                if ((field.items || field.fields.length) && !field.preHandler) format.value = 'JSON';
-                input.rows = format.value === 'JSON' ? 3 : 1;
-                input.spellcheck = false;
-                format.onchange = () => {
-                    input.rows = format.value === 'JSON' ? 3 : 1;
-                    check.checked = true;
-                    input.disabled = format.value === 'null';
-                };
-                group.append(format);
-            }
-            input.oninput = () => check.checked = true;
-            group.prepend(check, input);
-            inputs.set(id, {from, keys, check, input, format});
-        }
-        if (from === 'HEADER') return;
-        for (const child of field.fields) add(child, from, [...keys, child.key]);
-    }
-    for (const field of api.request.fields) {
-        for (const from of field.sources) add(field, from, [field.key]);
-    }
-    raw.onchange = () => {
-        body.hidden = raw.checked;
-        source.hidden = !raw.checked;
-    };
-    raw.onchange();
     const submit = dialog.querySelector('.primary');
     const timeout = dialog.querySelector('input[type=number]');
     const result = dialog.querySelector('.try-result');
@@ -586,7 +711,9 @@ function prepareRequest(method, mode, path, inputs, raw, source, media) {
     const query = new URLSearchParams();
     const route = new Map();
     const form = mode === 'multipart' ? new FormData() : new URLSearchParams();
-    const textKeys = {GET: new Set(), POST: new Set()};
+    // Preserve the original query bytes, including repeated keys and signatures.
+    const [, origin = '', pathname, search = ''] = /^(https?:\/\/[^/?#]*)?([^?#]*)(\?[^#]*)?/i.exec(path);
+    const textKeys = {GET: new Set(new URLSearchParams(search).keys()), POST: new Set()};
     const data = {GET: Object.create(null), POST: Object.create(null), JSON: Object.create(null)};
     for (const {from, keys, check, input, format} of inputs) {
         if (!check.checked || (raw && ['POST','JSON'].includes(from))) continue;
@@ -617,11 +744,16 @@ function prepareRequest(method, mode, path, inputs, raw, source, media) {
             append(from === 'POST' ? form : query, textKeys[from], name, value);
         }
     }
-    path = path.split('#', 1)[0].replace(/\{([^{}]+)\}/g, (_, key) => {
+    const unused = new Set(route.keys());
+    const resolved = pathname.replace(/\{([^{}]+)\}/g, (_, key) => {
         if (!route.has(key) || route.get(key) === '') throw new Error('请填写路径参数 ' + key);
+        unused.delete(key);
         return encodeURIComponent(route.get(key));
     });
-    const url = path + (query.size ? (path.includes('?') ? '&' : '?') + query : '');
+    for (const key of unused) {
+        throw new Error('ROUTE · ' + key + ' 在路径中没有对应的 {' + key + '} 占位符，请取消勾选或修改地址');
+    }
+    const url = origin + resolved + search + (query.size ? (search ? '&' : '?') + query : '');
     const init = {method, headers, credentials: 'include'};
     if (raw) init.body = source;
     else if (mode === 'json') init.body = JSON.stringify(data.JSON);

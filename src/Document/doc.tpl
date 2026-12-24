@@ -34,7 +34,7 @@
                 <textarea aria-label="附加请求头" spellcheck="false" placeholder="Authorization: Bearer …&#10;X-Trace-Id: demo"></textarea>
                 <p class="muted">每行一个名称和值，用冒号分隔。已在下方勾选的 HEADER 无需重复填写。</p>
             </details>
-            <div class="try-fields"></div>
+            <div class="try-fields" role="group" aria-label="请求参数"></div>
             <section class="try-result" aria-live="polite" hidden></section>
         </div>
         <div class="try-actions">
