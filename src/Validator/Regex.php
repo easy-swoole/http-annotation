@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace EasySwoole\HttpAnnotation\Validator;
 
+use EasySwoole\HttpAnnotation\Exception\Annotation;
 use EasySwoole\HttpAnnotation\Validator\AbstractInterface\AbstractValidator;
 
 final class Regex extends AbstractValidator
@@ -13,6 +14,9 @@ final class Regex extends AbstractValidator
         ?string $errorMsg = null,
     ) {
         parent::__construct($errorMsg);
+        if (@preg_match($pattern, '') === false) {
+            throw new Annotation("Invalid Regex pattern: {$pattern}");
+        }
     }
 
     public static function ruleName(): string

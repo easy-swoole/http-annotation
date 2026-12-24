@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace EasySwoole\HttpAnnotation\Validator;
 
 use DateTimeImmutable;
+use EasySwoole\HttpAnnotation\Exception\Annotation;
 use EasySwoole\HttpAnnotation\Validator\AbstractInterface\AbstractValidator;
 
 final class DateAfter extends AbstractValidator
@@ -27,6 +28,9 @@ final class DateAfter extends AbstractValidator
         ?string $errorMsg = null,
     ) {
         parent::__construct($errorMsg);
+        if ($this->parseDate($date) === null) {
+            throw new Annotation("DateAfter requires a valid target date: {$date}");
+        }
     }
 
     public static function ruleName(): string
@@ -36,8 +40,7 @@ final class DateAfter extends AbstractValidator
 
     public function validate(ValidateRequest $request): bool
     {
-        $v = $request->value();
-        $current = $this->parseDate($v);
+        $current = $this->parseDate($request->value());
         $target = $this->parseDate($this->date);
         return $current !== null && $target !== null && $current > $target;
     }

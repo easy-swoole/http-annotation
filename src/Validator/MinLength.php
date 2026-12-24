@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace EasySwoole\HttpAnnotation\Validator;
 
+use EasySwoole\HttpAnnotation\Exception\Annotation;
 use EasySwoole\HttpAnnotation\Validator\AbstractInterface\AbstractValidator;
 
 final class MinLength extends AbstractValidator
@@ -13,6 +14,9 @@ final class MinLength extends AbstractValidator
         ?string $errorMsg = null,
     ) {
         parent::__construct($errorMsg);
+        if ($min < 0) {
+            throw new Annotation('MinLength requires min >= 0');
+        }
     }
 
     public static function ruleName(): string

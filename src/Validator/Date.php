@@ -4,11 +4,13 @@ declare(strict_types=1);
 
 namespace EasySwoole\HttpAnnotation\Validator;
 
+use DateTimeImmutable;
+use EasySwoole\HttpAnnotation\Exception\Annotation;
 use EasySwoole\HttpAnnotation\Validator\AbstractInterface\AbstractValidator;
 
 final class Date extends AbstractValidator
 {
-    private function timestamp(mixed $value): ?int
+    private function parseDate(mixed $value): ?DateTimeImmutable
     {
         if (!is_string($value) || $value === '') {
             return null;
@@ -18,8 +20,7 @@ final class Date extends AbstractValidator
             || $parts['month'] === false || $parts['day'] === false) {
             return null;
         }
-        $time = strtotime($value);
-        return $time === false ? null : $time;
+        return new DateTimeImmutable($value);
     }
 
     public function __construct(
@@ -27,6 +28,9 @@ final class Date extends AbstractValidator
         ?string $errorMsg = null,
     ) {
         parent::__construct($errorMsg);
+        if ($this->parseDate($date) === null) {
+            throw new Annotation("Date requires a valid target date: {$date}");
+        }
     }
 
     public static function ruleName(): string
@@ -36,9 +40,9 @@ final class Date extends AbstractValidator
 
     public function validate(ValidateRequest $request): bool
     {
-        $v = $request->value();
-        $current = $this->timestamp($v);
-        $target = $this->timestamp($this->date);
-        return $current !== null && $target !== null && date('Y-m-d', $current) === date('Y-m-d', $target);
+        $current = $this->parseDate($request->value());
+        $target = $this->parseDate($this->date);
+        return $current !== null && $target !== null
+            && $current->format('Y-m-d') === $target->format('Y-m-d');
     }
 }

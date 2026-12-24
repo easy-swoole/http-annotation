@@ -5,11 +5,20 @@ declare(strict_types=1);
 namespace EasySwoole\HttpAnnotation\Tests\Validator;
 
 use EasySwoole\Http\Message\UploadFile;
+use EasySwoole\HttpAnnotation\AnnotationChecker;
+use EasySwoole\HttpAnnotation\AnnotationController;
+use EasySwoole\HttpAnnotation\Attributes\{Api, Param};
 use EasySwoole\HttpAnnotation\Binding\FieldValue;
 use EasySwoole\HttpAnnotation\Exception\Annotation;
 use EasySwoole\HttpAnnotation\Validator as V;
 use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
+
+final class InvalidRegexController extends AnnotationController
+{
+    #[Api]
+    public function search(#[Param(validate: [new V\Regex('^[a-z]+$')])] string $code): void {}
+}
 
 final class BoundaryTest extends TestCase
 {
@@ -30,14 +39,68 @@ final class BoundaryTest extends TestCase
         self::assertTrue((new V\IsUrl(['HTTPS']))->validate($this->request('https://example.org')));
     }
 
+    #[TestWith([V\Regex::class, ['^[a-z]+$']])]
+    #[TestWith([V\Regex::class, ['/[a-z/']])]
+    #[TestWith([V\Min::class, [-INF]])]
+    #[TestWith([V\Max::class, [NAN]])]
+    #[TestWith([V\Between::class, [NAN, 1]])]
+    #[TestWith([V\Between::class, [0, INF]])]
+    #[TestWith([V\Between::class, [10, 5]])]
+    #[TestWith([V\Length::class, [-1]])]
+    #[TestWith([V\MinLength::class, [-1]])]
+    #[TestWith([V\MaxLength::class, [-1]])]
+    #[TestWith([V\BetweenLength::class, [-1, 1]])]
+    #[TestWith([V\BetweenLength::class, [2, 1]])]
+    #[TestWith([V\MbLength::class, [-1]])]
+    #[TestWith([V\MinMbLength::class, [-1]])]
+    #[TestWith([V\MaxMbLength::class, [-1]])]
+    #[TestWith([V\BetweenMbLength::class, [-1, 1]])]
+    #[TestWith([V\BetweenMbLength::class, [2, 1]])]
+    #[TestWith([V\Date::class, ['2026-02-30']])]
+    #[TestWith([V\DateAfter::class, ['invalid']])]
+    #[TestWith([V\DateBefore::class, ['12:00:00']])]
+    public function testInvalidRuleConfigurationFailsAtConstruction(string $class, array $args): void
+    {
+        $this->expectException(Annotation::class);
+        $this->expectExceptionMessage($class::ruleName());
+        new $class(...$args);
+    }
+
+    public function testScanLocatesInvalidPatternBeforeAnyRequest(): void
+    {
+        $this->expectException(Annotation::class);
+        $this->expectExceptionMessage(InvalidRegexController::class . '::search.code');
+        AnnotationChecker::check(__FILE__);
+    }
+
+    public function testEmptyMatchAndInclusiveBoundsAreValid(): void
+    {
+        self::assertTrue((new V\Regex('/^$/'))->validate($this->request('')));
+        self::assertTrue((new V\Regex('/^[a-z]+$/'))->validate($this->request('abc')));
+        self::assertTrue((new V\Between(-10, -1))->validate($this->request('-1')));
+        self::assertTrue((new V\Between(0, 0))->validate($this->request(0)));
+        foreach ([
+            new V\Length(0), new V\MinLength(0), new V\MaxLength(0), new V\BetweenLength(0, 0),
+            new V\MbLength(0), new V\MinMbLength(0), new V\MaxMbLength(0), new V\BetweenMbLength(0, 0),
+        ] as $rule) {
+            self::assertTrue($rule->validate($this->request('')), $rule::ruleName());
+        }
+    }
+
     public function testFiniteNumbersAndExactIntegerComparison(): void
     {
         $rule = new V\Min(PHP_INT_MAX);
         self::assertTrue($rule->validate($this->request((string) PHP_INT_MAX)));
         self::assertFalse($rule->validate($this->request((string) (PHP_INT_MAX - 1))));
-        $rule = new V\Between(0, 10);
-        foreach ([NAN, INF, null, false, true, new \stdClass(), '1e999'] as $value) {
-            self::assertFalse($rule->validate($this->request($value)));
+        $rule = new V\Max(PHP_INT_MAX - 1);
+        self::assertFalse($rule->validate($this->request((string) PHP_INT_MAX)));
+        $rule = new V\Between(PHP_INT_MAX, PHP_INT_MAX);
+        self::assertFalse($rule->validate($this->request((string) (PHP_INT_MAX - 1))));
+        foreach ([new V\Min(0), new V\Max(10), new V\Between(0, 10)] as $rule) {
+            self::assertTrue($rule->validate($this->request('1e1')));
+            foreach ([NAN, INF, null, false, true, new \stdClass(), '1e999'] as $value) {
+                self::assertFalse($rule->validate($this->request($value)));
+            }
         }
     }
 
@@ -90,6 +153,39 @@ final class BoundaryTest extends TestCase
         self::assertFalse((new V\TimestampBefore('now +30sec'))->validate($this->request('1e3')));
         $this->expectException(Annotation::class);
         new V\TimestampAfter('now bad-value');
+    }
+
+    public function testDateUsesLocalCalendarDaysAndTimeComparisonsUseInstants(): void
+    {
+        $original = date_default_timezone_get();
+        $local = '2026-12-24T01:30:00+08:00';
+        $utc = '2026-12-23T17:30:00Z';
+        try {
+            foreach (['UTC', 'Asia/Shanghai'] as $zone) {
+                date_default_timezone_set($zone);
+                self::assertTrue((new V\Date('2026-12-24'))->validate($this->request($local)));
+                self::assertFalse((new V\Date($local))->validate($this->request($utc)));
+                self::assertFalse((new V\DateAfter($utc))->validate($this->request($local)));
+                self::assertFalse((new V\DateBefore($utc))->validate($this->request($local)));
+            }
+        } finally {
+            date_default_timezone_set($original);
+        }
+    }
+
+    public function testUnzonedThresholdUsesTheTimeZoneAtValidation(): void
+    {
+        $original = date_default_timezone_get();
+        try {
+            date_default_timezone_set('UTC');
+            $rule = new V\DateAfter('2026-12-24 00:00:00');
+            $input = $this->request('2026-12-23T17:30:00Z');
+            self::assertFalse($rule->validate($input));
+            date_default_timezone_set('Asia/Shanghai');
+            self::assertTrue($rule->validate($input));
+        } finally {
+            date_default_timezone_set($original);
+        }
     }
 
     public function testInvalidDateNotRolledForward(): void

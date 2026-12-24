@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace EasySwoole\HttpAnnotation\Validator;
 
+use EasySwoole\HttpAnnotation\Exception\Annotation;
 use EasySwoole\HttpAnnotation\Validator\AbstractInterface\AbstractValidator;
 
 final class Max extends AbstractValidator
@@ -13,6 +14,9 @@ final class Max extends AbstractValidator
         ?string $errorMsg = null,
     ) {
         parent::__construct($errorMsg);
+        if (!is_finite($max)) {
+            throw new Annotation('Max requires a finite maximum');
+        }
     }
 
     public static function ruleName(): string
@@ -23,13 +27,9 @@ final class Max extends AbstractValidator
     public function validate(ValidateRequest $request): bool
     {
         $v = $request->value();
-        foreach ([$v, $this->max] as $number) {
-            if (is_string($number)) {
-                $number = filter_var($number, FILTER_VALIDATE_FLOAT);
-            }
-            if (!is_int($number) && !(is_float($number) && is_finite($number))) {
-                return false;
-            }
+        $number = is_string($v) ? filter_var($v, FILTER_VALIDATE_FLOAT) : $v;
+        if (!is_int($number) && !(is_float($number) && is_finite($number))) {
+            return false;
         }
         // 保留原整数参与比较，避免浮点舍入。
         return $v <= $this->max;
