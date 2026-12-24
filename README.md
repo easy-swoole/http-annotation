@@ -2,9 +2,9 @@
 
 用 PHP 原生注解声明 HTTP 接口。组件按方法签名读取参数、转换类型并校验，还能用同一份声明生成可在线调试的接口文档。
 
-**运行环境**　PHP 8.2+、Swoole 6.2+、Composer。教程使用 `5.x-dev` 开发版，依赖 EasySwoole HTTP 4.x。
+**运行环境**　PHP 8.2+、Swoole 6.2+、Composer。注解组件 5.x 依赖 EasySwoole HTTP 4.x。
 
-第一次使用请从[第 1 章安装](docs/guide/install.md)开始，完成第 2 章就能在浏览器里查询订单。已有 EasySwoole 项目请先看[版本要求与接入方式](docs/guide/install.md#existing)。
+第一次使用请从[第 1 章安装](docs/guide/install.md)开始，完成第 2 章就能在浏览器里查询订单。已有 EasySwoole 项目请先看[版本要求与接入方式](docs/guide/install.md#existing)。从 4.x 升级前，请阅读 [5.0.0 的不兼容变更](CHANGELOG.md#breaking)。
 
 <a id="guide"></a>
 ## 入门教程

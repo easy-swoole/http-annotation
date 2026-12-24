@@ -25,7 +25,7 @@
         "ext-simplexml": "*",
         "ext-swoole": ">=6.2.0",
         "easyswoole/http": "4.x",
-        "easyswoole/parsedown": "^1.0",
+        "easyswoole/parsedown": "^1.1.1",
         "psr/http-message": "^1.1",
         "easyswoole/component": "^2.5",
         "ext-tokenizer": "*"

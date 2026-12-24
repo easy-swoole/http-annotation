@@ -1,6 +1,6 @@
 # RFC-0001 · HTTP Annotation 5.x
 
-**Revision 65 · Draft · 首版已实现，尚未发布**　[快速上手](README.md) · [设计与执行流程](design.md) · [完整调用示例](docs/rfc/examples.md)
+**Revision 65 · 已实现 · [5.0.0 发布基线](CHANGELOG.md)**　[快速上手](README.md) · [设计与执行流程](design.md) · [完整调用示例](docs/rfc/examples.md)
 
 5.x 用 PHP 方法签名声明请求结构，用字段注解选择来源和约束。控制器决定鉴权、业务处理和响应，组件负责把声明的输入转换成可直接调用的方法参数。
 
@@ -177,7 +177,7 @@ final class UpdateProfile extends AbstractDto
 <a id="scope"></a>
 ## 8. 版本与范围
 
-运行基线为 PHP 8.2+、Swoole 6.2+ 和 EasySwoole HTTP 4.x，依赖见 [composer.json](composer.json)。本版允许不兼容变更。对照版本为 HTTP Annotation 4.x（`ddf8b94`）与 HTTP 4.0.1（`c622d59`）。
+运行基线为 PHP 8.2+、Swoole 6.2+ 和 EasySwoole HTTP 4.x，依赖见 [composer.json](composer.json)。从 4.x 升级时需调整接口声明，详见[不兼容变更](CHANGELOG.md#breaking)。对照版本为 HTTP Annotation 4.x（`ddf8b94`）与 HTTP 4.0.1（`c622d59`）。
 
 - **暂缓** 顶层 JSON 列表、递归多维列表类型、同键多文件、无值枚举、自动日期与自定义对象转换、PHPDoc 泛型、自动响应 DTO、示例一键调试、OpenAPI 导出及文档插件。
 - **明确排除** 4.x 兼容开关、DTO 对象池、额外的模式标记、按请求头猜来源、`SkipIfMissing` 以及复杂 XML 协议的自动映射。需要自定义解析时可读取 `RAW_POST`。

@@ -1,7 +1,8 @@
 'use strict';
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
-const {execFileSync} = require('node:child_process');
+const {execFileSync, spawn} = require('node:child_process');
+const {once} = require('node:events');
 const {mkdtempSync, rmSync, writeFileSync} = require('node:fs');
 const {tmpdir} = require('node:os');
 const {join} = require('node:path');
@@ -12,8 +13,6 @@ async function checkPage() {
     const find = selector => document.querySelector(selector);
     const all = selector => Array.from(document.querySelectorAll(selector));
     const checks = {};
-    // Keep Chrome's virtual clock from skipping past pending Blob reads.
-    const tick = setInterval(() => {}, 5);
     function visit(hash) {
         history.replaceState(null, '', hash);
         window.dispatchEvent(new HashChangeEvent('hashchange'));
@@ -279,11 +278,66 @@ async function checkPage() {
         && !find('[aria-label="请求原文"]').hidden && !find('[aria-label="JSON · order_type"]').offsetWidth;
     switcher.click();
     checks.fieldsAgain = find('[aria-label="请求原文"]').hidden && find('[aria-label="JSON · order_type"]').offsetWidth > 0;
-    clearInterval(tick);
-    document.body.textContent = JSON.stringify(checks);
+    return checks;
 }
 
-test('desktop Chrome renders the standalone document and switches actions', t => {
+// Chrome's debugging pipe carries NUL-delimited JSON on descriptors 3 and 4.
+async function* messages(stream) {
+    let buffer = '';
+    for await (const chunk of stream.setEncoding('utf8')) {
+        const frames = (buffer + chunk).split('\0');
+        buffer = frames.pop();
+        for (const frame of frames) yield JSON.parse(frame);
+    }
+}
+
+async function runChecks(chrome, dir, file) {
+    const browser = spawn(chrome, [
+        '--headless', '--disable-background-networking', '--no-first-run', '--window-size=960,800',
+        '--user-data-dir=' + dir, '--remote-debugging-pipe',
+    ], {stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'], timeout: 30000});
+    await once(browser, 'spawn');
+    const closed = once(browser, 'close');
+    const replies = messages(browser.stdio[4]);
+    try {
+        let id = 0;
+        let sessionId;
+        // Commands are sequential. Chrome can also send page events between replies.
+        async function receive(method, matches) {
+            while (true) {
+                const {value, done} = await replies.next();
+                if (done) throw new Error('Chrome closed while waiting for ' + method);
+                if (matches(value)) return value;
+            }
+        }
+        async function send(method, params = {}) {
+            const command = {id: ++id, sessionId, method, params};
+            browser.stdio[3].write(JSON.stringify(command) + '\0');
+            const reply = await receive(method, message => message.id === command.id);
+            if (reply.error) throw new Error(method + ': ' + reply.error.message);
+            return reply.result;
+        }
+
+        const {targetId} = await send('Target.createTarget', {url: 'about:blank'});
+        ({sessionId} = await send('Target.attachToTarget', {targetId, flatten: true}));
+        await send('Page.enable');
+        await send('Page.navigate', {url: pathToFileURL(file).href});
+        await receive('page load', event => event.method === 'Page.loadEventFired' && event.sessionId === sessionId);
+
+        // Await the actual Blob reads and click handlers instead of advancing a virtual clock.
+        const {result, exceptionDetails} = await send('Runtime.evaluate', {
+            expression: '(' + checkPage + ')()', awaitPromise: true, returnByValue: true,
+        });
+        if (exceptionDetails) throw new Error(exceptionDetails.exception?.description ?? exceptionDetails.text);
+        return result.value;
+    } finally {
+        browser.kill();
+        await replies.return();
+        await closed;
+    }
+}
+
+test('desktop Chrome renders the standalone document and switches actions', async t => {
     const chrome = process.env.CHROME_BIN || (process.platform === 'darwin'
         ? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' : 'google-chrome');
     const dir = mkdtempSync(join(tmpdir(), 'annotation-doc-'));
@@ -299,13 +353,7 @@ test('desktop Chrome renders the standalone document and switches actions', t =>
         echo $doc->scan2Html();
     `], {cwd: join(__dirname, '../..'), encoding: 'utf8'});
     const file = join(dir, 'index.html');
-    writeFileSync(file, html.replace('</body>', '<script>(' + checkPage +
-        ')().catch(e => { document.body.textContent = e.stack; });</script></body>'));
-    const dom = execFileSync(chrome, [
-        '--headless', '--disable-background-networking', '--no-first-run', '--window-size=960,800',
-        '--user-data-dir=' + dir, '--virtual-time-budget=2000', '--dump-dom', pathToFileURL(file).href,
-    ], {encoding: 'utf8', timeout: 30000, stdio: ['ignore', 'pipe', 'pipe']});
-    const result = dom.match(/<body>(.*?)<\/body>/s)[1].trim();
-    assert.ok(result.startsWith('{'), result.slice(0, 500));
-    for (const [name, passed] of Object.entries(JSON.parse(result))) assert.ok(passed, name);
+    writeFileSync(file, html);
+    const checks = await runChecks(chrome, dir, file);
+    for (const [name, passed] of Object.entries(checks)) assert.ok(passed, name);
 });
