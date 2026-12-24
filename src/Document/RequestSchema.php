@@ -1,0 +1,147 @@
+<?php
+
+declare(strict_types=1);
+
+namespace EasySwoole\HttpAnnotation\Document;
+
+use EasySwoole\HttpAnnotation\Attributes\ParamDoc;
+use EasySwoole\HttpAnnotation\Attributes\Xml\XmlAttribute;
+use EasySwoole\HttpAnnotation\Attributes\Xml\XmlItem;
+use EasySwoole\HttpAnnotation\Attributes\Xml\XmlText;
+use EasySwoole\HttpAnnotation\Enum\ParamFrom;
+use EasySwoole\HttpAnnotation\Exception\Annotation;
+use EasySwoole\HttpAnnotation\Schema\ActionDefinition;
+use EasySwoole\HttpAnnotation\Schema\ControllerSchema;
+use EasySwoole\HttpAnnotation\Schema\DtoSchema;
+use EasySwoole\HttpAnnotation\Schema\FieldDefinition;
+use EasySwoole\HttpAnnotation\Schema\FieldScanner;
+use ReflectionClass;
+use ReflectionMethod;
+use ReflectionParameter;
+use Throwable;
+
+final class RequestSchema
+{
+    public function __construct(private readonly RuleDescription $rules = new RuleDescription()) {}
+
+    public function build(ControllerSchema $controller, ActionDefinition $action): array
+    {
+        $body = array_flip(array_column($action->bodySources, 'name'));
+        $bodyMode = match (true) {
+            isset($body['FILE']) => 'multipart',
+            isset($body['POST']) => 'form',
+            isset($body['JSON']) => isset($body['RAW_POST']) ? 'json-raw' : 'json',
+            isset($body['XML']) => 'xml',
+            isset($body['RAW_POST']) => 'raw',
+            default => 'none',
+        };
+        $fields = [];
+        foreach ([...$action->onRequests, $action->method] as $method) {
+            $ref = $method->dtoClass === null
+                ? new ReflectionMethod($controller->class, $method->name)
+                : new ReflectionClass($method->dtoClass);
+            array_push($fields, ...$this->fields($method->fields, $method->name, $ref));
+        }
+        return compact('bodyMode', 'fields');
+    }
+
+    private function children(?string $class, array $sources, string $method): array
+    {
+        if (!$class) {
+            return [];
+        }
+        return $this->fields(DtoSchema::get($class), $method, new ReflectionClass($class), $sources);
+    }
+
+    private function fields(
+        array $fields,
+        string $method,
+        ReflectionClass|ReflectionMethod $ref,
+        ?array $parentSources = null,
+    ): array {
+        $entries = [];
+        foreach ($fields as $name => $field) {
+            $sources = $parentSources ?? $field->sources;
+            if ($sources[0]->isInjected()) {
+                continue;
+            }
+            try {
+                $target = $ref instanceof ReflectionClass ? $ref->getProperty($name) : new ReflectionParameter([$ref->class, $ref->name], $name);
+                $doc = FieldScanner::attribute($target, ParamDoc::class);
+                $group = $this->rules->describe($field->group, $fields, $parentSources);
+                [$required, $autoCreate] = $this->presence($field, $group);
+                $enum = $field->enumClass === null ? [] : ['enum' => FieldFormat::enumCases($field->enumClass)];
+                $items = $field->isList ? [
+                    'type' => $field->itemClass ? 'object' : ($field->scalarType ? strtolower($field->scalarType->name) : null),
+                    ...$enum,
+                    ...$this->rules->describe($field->itemGroup, []),
+                    'fields' => $this->children($field->itemClass, $sources, $method),
+                ] : null;
+                $entries[] = [
+                    'method' => $method, 'key' => $field->key, 'sources' => array_column($sources, 'name'),
+                    'description' => FieldFormat::description($doc?->description)['description'],
+                    'examples' => $doc ? FieldFormat::normalizeExamples($doc->examples) : [],
+                    'deprecated' => $doc?->deprecated ?? false,
+                    'type' => match (true) {
+                        $field->dtoClass !== null => 'object',
+                        $field->isList => 'array',
+                        $field->enumClass !== null => strtolower($field->scalarType->name),
+                        default => $field->type,
+                    },
+                    ...($field->isList ? [] : $enum),
+                    'nullable' => $field->nullable, 'hasDefault' => $field->hasDefault,
+                    'default' => $enum ? $field->enumValues($field->defaultValue) : $field->defaultValue,
+                    'preHandler' => $field->preHandler !== null,
+                    'treatAsMissing' => array_map(FieldFormat::matchValue(...), $field->treatAsMissing),
+                    'treatAsNull' => array_map(FieldFormat::matchValue(...), $field->treatAsNull),
+                    'required' => $required, 'autoCreate' => $autoCreate,
+                    'xml' => !in_array(ParamFrom::XML, $sources, true) ? null : match (true) {
+                        $field->xml instanceof XmlAttribute => ['kind' => 'attribute'],
+                        $field->xml instanceof XmlText => ['kind' => 'text'],
+                        $field->xml instanceof XmlItem => ['kind' => 'item', 'name' => $field->xml->name],
+                        default => null,
+                    },
+                    ...$group,
+                    'fields' => $this->children($field->dtoClass, $sources, $method),
+                    'items' => $items,
+                ];
+            } catch (Throwable $e) {
+                throw new Annotation("$method.$name: " . $e->getMessage(), previous: $e);
+            }
+        }
+        return $entries;
+    }
+
+    private function presence(FieldDefinition $field, array $group): array
+    {
+        $rules = array_column($group['rules'], 'name');
+        $skip = array_column($group['skipRules'], 'name');
+        $auto = $field->shouldAutoCreate(true);
+        if ($field->sources === [ParamFrom::RAW_POST]) {
+            return [$rules ? 'constrained' : 'optional', false];
+        }
+        if (in_array('Required', $rules, true) || (!$field->nullable && !$field->hasDefault && !$auto)
+            || ($auto && in_array('NotEmpty', $rules, true))) {
+            return ['required', false];
+        }
+        if (!$rules) {
+            $checkItems = $field->isList && !empty($field->defaultValue) && !empty($field->itemGroup?->rules);
+            return [$checkItems ? 'constrained' : 'optional', $auto];
+        }
+        if ($field->defaultValue === null && array_intersect(['Optional', 'SkipIfEmpty'], $skip)) {
+            return ['optional', $auto];
+        }
+        return [$this->conditional($group) ? 'conditional' : 'constrained', $auto];
+    }
+
+    private function conditional(array $group): bool
+    {
+        foreach ($group['rules'] as $rule) {
+            if (in_array($rule['name'], ['Required', 'RequiredIf', 'RequiredWith', 'RequiredWithout'], true)
+                || (isset($rule['then']) && ($this->conditional($rule['then']) || $this->conditional($rule['else'])))) {
+                return true;
+            }
+        }
+        return false;
+    }
+}

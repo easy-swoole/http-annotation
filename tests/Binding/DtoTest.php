@@ -1,0 +1,208 @@
+<?php
+
+declare(strict_types=1);
+
+namespace EasySwoole\HttpAnnotation\Tests\Binding;
+
+use EasySwoole\HttpAnnotation\Attributes\{ListItems, Param};
+use EasySwoole\HttpAnnotation\Bean\AbstractDto;
+use EasySwoole\HttpAnnotation\Enum\{ParamFrom, ParamType};
+use EasySwoole\HttpAnnotation\Exception\ParamValidateFail;
+use EasySwoole\HttpAnnotation\Validator\{IsObject, Min, Optional, Required, WhenFieldIn};
+use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\TestCase;
+
+enum State: int
+{
+    case Off = 0;
+    case On = 1;
+}
+
+final class Detail extends AbstractDto
+{
+    #[Param(key: 'user_id')]
+    public int $id = 7;
+
+    public int $initialized = 0;
+
+    protected function initialize(): void
+    {
+        ++$this->initialized;
+    }
+}
+
+final class Update extends AbstractDto
+{
+    #[Param(key: 'display_name', preHandler: 'trim', treatAsMissing: [null], treatAsNull: [''])]
+    public ?string $name = 'initial';
+
+    #[Param(preHandler: 'trim', treatAsMissing: [null, ''], validate: [new Optional(), new \EasySwoole\HttpAnnotation\Validator\MinLength(1)])]
+    public ?string $password;
+
+    #[Param]
+    public State $state = State::Off;
+
+    #[Param(validate: [new WhenFieldIn('state', [1], then: [new Required(), new Min(1)])])]
+    public ?int $amount;
+
+    #[Param]
+    public Detail $auto;
+
+    #[Param(validate: [new Optional(), new IsObject()])]
+    public ?Detail $detail;
+
+    #[Param]
+    #[ListItems(Detail::class)]
+    public array $rows = [];
+
+    #[Param]
+    #[ListItems(State::class, validate: [new Required()])]
+    public array $states = [];
+
+    #[Param]
+    #[ListItems(ParamType::INT, validate: [new Min(1)])]
+    public array $numbers = [];
+
+    #[Param(from: ParamFrom::CONTEXT)]
+    public bool $provided = false;
+}
+
+final class BatchValues extends AbstractDto
+{
+    #[Param]
+    #[ListItems]
+    public array $raw = [];
+
+    #[Param]
+    #[ListItems(validate: [new IsObject()])]
+    public array $objects = [];
+
+    #[Param]
+    #[ListItems(ParamType::INT)]
+    public array $ids = ['1', '2'];
+
+    #[Param]
+    #[ListItems(State::class, validate: [new Optional()])]
+    public array $flags = [];
+}
+
+final class DtoTest extends TestCase
+{
+    public function testListsReuseConvertedValuesAndPreserveInputShapeForValidation(): void
+    {
+        $dto = BatchValues::validate([
+            'raw' => [(object) ['a' => (object) ['b' => 1]], null],
+            'objects' => [(object) [], (object) ['0' => 'ok']],
+            'flags' => [0, '1'],
+        ]);
+        self::assertSame([['a' => ['b' => 1]], null], $dto->raw);
+        self::assertSame([[], ['ok']], $dto->objects);
+        self::assertSame([State::Off, State::On], $dto->flags);
+        self::assertSame([1, 2], $dto->ids);
+        $dto->ids[0] = 9;
+        self::assertSame([1, 2], BatchValues::validate([])->ids);
+        self::assertSame([3, 4], BatchValues::validate(['ids' => ['3', '4']])->ids);
+    }
+
+    public function testElementChecksRetainIndexAndRunAfterSkip(): void
+    {
+        foreach ([
+            ['ids', [1, null], 'field.null'],
+            ['flags', [State::On, null], 'field.null'],
+            ['objects', [(object) [], []], 'rule.IsObject'],
+        ] as [$name, $items, $key]) {
+            try {
+                BatchValues::validate([$name => $items]);
+                self::fail('Expected element failure');
+            } catch (ParamValidateFail $e) {
+                self::assertSame($name . '[1]', $e->getFieldPath());
+                self::assertSame($key, $e->getMessageKey());
+            }
+        }
+    }
+
+    public function testMixedUpdatesAndPerLevelSubmission(): void
+    {
+        $dto = Update::validate(['name' => '  ', 'password' => ' ', 'detail' => [],
+            'states' => ['1', State::Off], 'rows' => [[], ['id' => '4']], 'provided' => 'true']);
+        self::assertSame([State::On, State::Off], $dto->states);
+        self::assertTrue($dto->hasProvided('name'));
+        self::assertFalse($dto->hasProvided('password'));
+        self::assertFalse($dto->hasProvided('auto'));
+        self::assertSame(1, $dto->auto->initialized);
+        self::assertSame([], $dto->detail->toArray(AbstractDto::FILTER_PROVIDED));
+        self::assertSame(['name' => null, 'detail' => ['id' => 7], 'rows' => [['id' => 7], ['id' => 4]],
+            'states' => [1, 0], 'provided' => true], $dto->toArray(AbstractDto::FILTER_PROVIDED));
+        self::assertSame(['provided' => true], $dto->toArray(3, only: ['provided', 'name', 'detail'], except: ['detail']));
+        self::assertSame($dto->toArray(), json_decode(json_encode($dto), true));
+        $next = Update::validate(['name' => null]);
+        self::assertNotSame($dto->auto, $next->auto);
+        self::assertSame('initial', $next->name);
+        self::assertSame([], $next->toArray(1));
+        self::assertSame([], $next->toArray(only: []));
+    }
+
+    public function testRestoreUsesPropertiesWithoutHttpPolicies(): void
+    {
+        $row = new Detail(['id' => '2']);
+        $dto = new Update(['display_name' => 'ignored', 'name' => '  ', 'state' => '1',
+            'amount' => -1, 'detail' => ['user_id' => 9], 'rows' => [$row], 'numbers' => ['0']]);
+        self::assertSame('  ', $dto->name);
+        self::assertSame($row, $dto->rows[0]);
+        self::assertSame(7, $dto->detail->id);
+        self::assertSame([0], $dto->numbers);
+        self::assertSame(State::On, $dto->state);
+        self::assertSame(-1, $dto->amount);
+    }
+
+    public static function invalidData(): iterable
+    {
+        yield [['state' => '1'], 'amount', 'rule.Required'];
+        yield [['state' => 1, 'amount' => 0], 'amount', 'rule.Min'];
+        yield [['state' => 1, 'numbers' => ['x']], 'numbers[0]', 'type.int'];
+        yield [['states' => [0, 2]], 'states[1]', 'type.enum'];
+        yield [['states' => [null]], 'states[0]', 'rule.Required'];
+        yield [['numbers' => [0]], 'numbers[0]', 'rule.Min'];
+        yield [['rows' => [[], ['id' => 'bad']]], 'rows[1].id', 'type.int'];
+        yield [['rows' => [null]], 'rows[0]', 'type.object'];
+        yield [['detail' => [7]], 'detail', 'type.object'];
+        yield [['password' => []], 'password', 'input.preHandler'];
+        yield [['provided' => 'yes'], 'provided', 'type.bool'];
+        yield [['auto' => null], 'auto', 'field.null'];
+    }
+
+    #[DataProvider('invalidData')]
+    public function testFailureLocation(array $data, string $path, string $key): void
+    {
+        try {
+            Update::validate($data, ['rule.Min' => '{field} >= {min}']);
+            self::fail();
+        } catch (ParamValidateFail $e) {
+            self::assertSame('validate', $e->getMethodName());
+            self::assertNull($e->getSource());
+            self::assertSame($path, $e->getFieldPath());
+            self::assertSame($key, $e->getMessageKey());
+            self::assertSame(str_starts_with($key, 'rule.') ? substr($key, 5) : null, $e->getRuleName());
+            if ($key === 'rule.Min') {
+                self::assertSame("$path >= 1", $e->getMessage());
+            }
+            if ($key === 'input.preHandler') {
+                self::assertInstanceOf(\TypeError::class, $e->getPrevious());
+            }
+        }
+    }
+
+    public function testRestoreError(): void
+    {
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessage(Update::class . '.states[0] (type.enum)');
+        new Update(['states' => [9]]);
+    }
+
+    public function testRestoreDoesNotRewriteChildException(): void
+    {
+        $this->expectException(\InvalidArgumentException::class);
+        $this->expectExceptionMessage(Detail::class . '.id (type.int)');
+        new Update(['rows' => [['id' => 'bad']]]);
+    }
+}

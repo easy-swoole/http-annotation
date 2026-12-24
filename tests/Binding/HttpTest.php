@@ -1,0 +1,316 @@
+<?php
+
+declare(strict_types=1);
+
+namespace EasySwoole\HttpAnnotation\Tests\Binding;
+
+use EasySwoole\Http\Message\{Stream, UploadFile};
+use EasySwoole\Http\{Request, Response};
+use EasySwoole\HttpAnnotation\AnnotationController;
+use EasySwoole\HttpAnnotation\Attributes\{Api, ListItems, OnRequest, Param, PreCall};
+use EasySwoole\HttpAnnotation\Attributes\Property\Context;
+use EasySwoole\HttpAnnotation\Attributes\Xml\{XmlItem, XmlAttribute, XmlText};
+use EasySwoole\HttpAnnotation\Bean\AbstractDto;
+use EasySwoole\HttpAnnotation\Enum\{HttpMethod as M, ParamFrom as F, ParamType};
+use EasySwoole\HttpAnnotation\Exception\{ParamValidateFail, RequestMethodNotAllow};
+use EasySwoole\HttpAnnotation\Schema\ControllerSchema;
+use EasySwoole\HttpAnnotation\Validator\{Required, IsObject, IsList};
+use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\TestCase;
+
+final class Item extends AbstractDto
+{
+    #[Param(key: 'id', validate: [new Required()])]
+    #[XmlAttribute]
+    public int $productId;
+
+    #[Param]
+    public int $quantity = 1;
+}
+
+final class Amount extends AbstractDto
+{
+    #[Param]
+    #[XmlText]
+    public string $value = '0';
+
+    #[Param]
+    #[XmlAttribute]
+    public string $currency = 'CNY';
+}
+
+final class Order extends AbstractDto
+{
+    #[Param]
+    #[ListItems(Item::class)]
+    #[XmlItem('product')]
+    public array $products = [];
+
+    #[Param]
+    public Amount $amount;
+
+    #[Param(validate: [new IsObject()])]
+    public array $config;
+}
+
+abstract class Guard extends AnnotationController
+{
+    public array $events = [];
+    public ?\Throwable $error = null;
+    public mixed $result = null;
+
+    #[OnRequest(10)]
+    protected function login(#[Param(F::HEADER)] string $token): bool
+    {
+        throw new \LogicException('overridden');
+    }
+
+    #[OnRequest(-1)]
+    protected function tenant(): bool
+    {
+        $this->events[] = 'tenant';
+        return true;
+    }
+
+    protected function onRequest(?string $action): ?bool
+    {
+        $this->events[] = 'native';
+        return true;
+    }
+
+    protected function afterAction(?string $actionName): void
+    {
+        $this->events[] = 'after';
+    }
+
+    protected function onException(\Throwable $throwable): void
+    {
+        $this->error = $throwable;
+    }
+}
+
+#[PreCall([Endpoints::class, 'before'])]
+final class Endpoints extends Guard
+{
+    #[Context('test-tenant')]
+    protected ?int $tenantId;
+
+    public static function before(string $action, Request $request, Response $response): bool
+    {
+        return !$request->hasHeader('abort');
+    }
+
+    public static function quota(Request $request, Response $response): bool
+    {
+        return !$request->hasHeader('quota');
+    }
+
+    #[OnRequest]
+    protected function login(#[Param(F::HEADER)] string $token): bool
+    {
+        $this->events[] = $token;
+        return $token === 'ok';
+    }
+
+    #[Api(M::POST, F::JSON)]
+    #[PreCall([Endpoints::class, 'quota'])]
+    public function save(Order $body): void
+    {
+        $this->result = $body;
+    }
+
+    #[Api(M::POST, F::XML, ignoreOnRequest: ['LOGIN', 'login'])]
+    public function xmlOrder(Order $body): void
+    {
+        $this->result = $body;
+    }
+
+    #[Api(M::POST, F::JSON, ignoreOnRequest: ['login'])]
+    public function edit(
+        #[Param(from: F::ROUTE)] int $id,
+        #[Param([F::GET, F::JSON], 'a.b')] ?string $title,
+        #[Param] Item $item,
+        #[Param(validate: [new IsList()])] array $tags,
+        #[Param(F::RAW_POST)] string $raw,
+        #[Param(F::CONTEXT, 'test-tenant')] ?int $tenant,
+        #[Param] #[ListItems(ParamType::BOOL)] array $enabled = [],
+    ): void {
+        $this->result = [$this->tenantId, $id, $title, $item->productId, $tags, $raw, $tenant, $enabled];
+    }
+
+    #[Api(M::POST, ignoreOnRequest: ['login'])]
+    public function upload(#[Param(F::FILE)] ?UploadFile $file): void
+    {
+        $this->result = $file;
+    }
+
+    #[Api(M::POST, ignoreOnRequest: ['login'])]
+    public function fallback(#[Param([F::GET, F::JSON], 'x.y', validate: [new Required()])] int $x): void
+    {
+        $this->result = $x;
+    }
+}
+
+final class HttpTest extends TestCase
+{
+    private function dispatch(string $action, string $body = '', ?Request $request = null): Endpoints
+    {
+        $request ??= (new Request())->withMethod('POST');
+        $request = clone $request;
+        $request->withBody(new Stream($body));
+        $controller = new Endpoints($request, new Response(), $action);
+        \Swoole\Coroutine\run(static function () use ($controller): void {
+            \EasySwoole\Component\Context\ContextManager::getInstance()->set('test-tenant', 4);
+            $controller->__hook();
+        });
+        return $controller;
+    }
+
+    public function testLifecycleAndShortCircuit(): void
+    {
+        $request = (new Request())->withMethod('POST')->withHeader('TOKEN', ['no', 'ok']);
+        $c = $this->dispatch('save', '{', $request);
+        self::assertNull($c->error);
+        self::assertSame(['tenant', 'no', 'after'], $c->events);
+        $request->withHeader('token', 'ok')->withHeader('quota', '0');
+        $c = $this->dispatch('save', '{', $request);
+        self::assertSame(['tenant', 'ok', 'native', 'after'], $c->events);
+        self::assertSame('parse.json', $c->error->getMessageKey());
+        $c = $this->dispatch('save', '{"config":{}}', $request);
+        self::assertNull($c->error);
+        self::assertNull($c->result);
+        $request->withoutHeader('quota');
+        $c = $this->dispatch('save', '{"config":{"0":"x"}}', $request);
+        self::assertNull($c->error);
+        self::assertSame(['x'], $c->result->config);
+        self::assertSame(['after'], $this->dispatch('Save')->events);
+        self::assertInstanceOf(RequestMethodNotAllow::class, $this->dispatch('save', '', new Request())->error);
+        $abort = $this->dispatch('save', '', (new Request())->withHeader('abort', '1'));
+        self::assertSame(['after'], $abort->events);
+        self::assertNull($abort->error);
+        $s = ControllerSchema::get(Endpoints::class);
+        self::assertSame($s, ControllerSchema::get(Endpoints::class));
+        self::assertSame($s->actions['save']->onRequests[0], $s->actions['edit']->onRequests[0]);
+    }
+
+    public function testMixedParameters(): void
+    {
+        $req = (new Request())->withMethod('POST')->withQueryParams(['id' => 9, 'a.b' => null]);
+        $req->setRouteParams(['id' => '3']);
+        $body = '{"a.b":"fallback","item":{"id":"8"},"tags":[],"enabled":["TRUE",0]}';
+        $c = $this->dispatch('edit', $body, $req);
+        self::assertNull($c->error);
+        self::assertSame([4, 3, null, 8, [], $body, 4, [true, false]], $c->result);
+    }
+
+    public function testLiteralKeyAndFirstHit(): void
+    {
+        $req = (new Request())->withMethod('POST')->withQueryParams(['x.y' => '2']);
+        self::assertSame(2, $this->dispatch('fallback', '{', $req)->result);
+        $error = $this->dispatch('fallback', '{}')->error;
+        self::assertSame('["x.y"]', $error->getFieldPath());
+        self::assertNull($error->getSource());
+        self::assertStringContainsString('GET|JSON', $error->getMessage());
+        self::assertSame(F::JSON, $this->dispatch('fallback', '{"x.y":null}')->error->getSource());
+    }
+
+    public function testUpload(): void
+    {
+        $req = (new Request())->withMethod('POST');
+        $file = new UploadFile('', 0, UPLOAD_ERR_OK);
+        self::assertSame($file, $this->dispatch('upload', '', $req->withUploadedFiles(['file' => $file]))->result);
+        foreach ([[$file], [], new UploadFile('', 0, UPLOAD_ERR_PARTIAL)] as $bad) {
+            $e = $this->dispatch('upload', '', $req->withUploadedFiles(['file' => $bad]))->error;
+            self::assertSame('input.upload', $e->getMessageKey());
+        }
+        $c = $this->dispatch('upload', '', $req->withUploadedFiles(['file' => new UploadFile('', 0, UPLOAD_ERR_NO_FILE)]));
+        self::assertNull($c->error);
+        self::assertNull($c->result);
+    }
+
+    public function testXml(): void
+    {
+        $c = $this->dispatch('xmlOrder', '<r><products count="5"><product id="3"/></products>'
+            . '<amount currency="EUR">1<![CDATA[9.9]]>0</amount><config><ok>1</ok></config></r>');
+        self::assertNull($c->error);
+        self::assertSame(['tenant', 'native', 'after'], $c->events);
+        self::assertSame(3, $c->result->products[0]->productId);
+        self::assertSame(['value' => '19.90', 'currency' => 'EUR'], $c->result->amount->toArray());
+        self::assertSame(['ok' => '1'], $c->result->config);
+        $c = $this->dispatch('xmlOrder', '<r><products/><config/></r>');
+        self::assertNull($c->error);
+        self::assertTrue($c->result->hasProvided('products'));
+        self::assertFalse($c->result->hasProvided('amount'));
+        self::assertSame('0', $c->result->amount->value);
+        $c = $this->dispatch('xmlOrder', '<r><amount/><config/></r>');
+        self::assertSame('', $c->result->amount->value);
+    }
+
+    public static function xmlErrorModes(): iterable
+    {
+        yield 'default' => [false];
+        yield 'collect' => [true];
+    }
+
+    #[DataProvider('xmlErrorModes')]
+    public function testXmlParserDoesNotChangeModeOrLeaveBufferedErrors(bool $collect): void
+    {
+        $previous = libxml_use_internal_errors($collect);
+        try {
+            libxml_clear_errors();
+            foreach (['<r>', '<order>'] as $body) {
+                $invalid = $this->dispatch('xmlOrder', $body);
+                self::assertSame('parse.xml', $invalid->error->getMessageKey());
+                self::assertSame($collect, libxml_use_internal_errors());
+                self::assertFalse(libxml_get_last_error());
+                self::assertSame([], libxml_get_errors());
+            }
+            $valid = $this->dispatch('xmlOrder', '<r><!-- <!DOCTYPE --><amount><![CDATA[<!DOCTYPE]]></amount><config/></r>');
+            self::assertSame('<!DOCTYPE', $valid->result->amount->value);
+        } finally {
+            libxml_clear_errors();
+            libxml_use_internal_errors($previous);
+        }
+    }
+
+    public function testXmlParserDoesNotClearCallerErrors(): void
+    {
+        $previous = libxml_use_internal_errors(true);
+        try {
+            libxml_clear_errors();
+            (new \DOMDocument())->loadXML('<caller>');
+            $callerError = libxml_get_errors()[0];
+            $invalid = $this->dispatch('xmlOrder', '<order>');
+            self::assertSame('parse.xml', $invalid->error->getMessageKey());
+            self::assertTrue(libxml_use_internal_errors());
+            self::assertEquals($callerError, libxml_get_errors()[0]);
+        } finally {
+            libxml_clear_errors();
+            libxml_use_internal_errors($previous);
+        }
+    }
+
+    public static function xmlErrors(): iterable
+    {
+        foreach (['', '<r>', '<!DOCTYPE r><r/>', '<r xmlns:x="urn:v"/>', '<r>mix<a/></r>'] as $doc) {
+            yield [$doc, 'parse.xml', null];
+        }
+        yield ['<r><config><a/><a/></config></r>', 'input.xml', 'config.a'];
+        yield ['<r><products><bad/></products></r>', 'type.list', 'products'];
+        yield ['<r><products/><products/></r>', 'input.xml', 'products'];
+        yield ['<r><amount>10<a/></amount></r>', 'input.xml', 'amount'];
+        yield ['<r><config/><products><product id="bad"/></products></r>', 'type.int', 'products[0].@id'];
+        yield ['<r><config/><products><product/></products></r>', 'rule.Required', 'products[0].@id'];
+    }
+
+    #[DataProvider('xmlErrors')]
+    public function testXmlError(string $body, string $key, ?string $path): void
+    {
+        $e = $this->dispatch('xmlOrder', $body)->error;
+        self::assertInstanceOf(ParamValidateFail::class, $e);
+        self::assertSame('xmlOrder', $e->getMethodName());
+        self::assertSame(F::XML, $e->getSource());
+        self::assertSame($key, $e->getMessageKey());
+        self::assertSame($path, $e->getFieldPath());
+    }
+}

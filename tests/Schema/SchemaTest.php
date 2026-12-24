@@ -1,0 +1,242 @@
+<?php
+
+declare(strict_types=1);
+
+namespace EasySwoole\HttpAnnotation\Tests\Schema;
+
+use EasySwoole\HttpAnnotation\AnnotationController;
+use EasySwoole\HttpAnnotation\Attributes\{Api, ListItems, OnRequest, Param, PreCall};
+use EasySwoole\HttpAnnotation\Attributes\Xml\{XmlText, XmlItem};
+use EasySwoole\HttpAnnotation\Bean\AbstractDto;
+use EasySwoole\HttpAnnotation\Enum\{HttpMethod as M, ParamFrom as F, ParamType};
+use EasySwoole\HttpAnnotation\Exception\Annotation;
+use EasySwoole\HttpAnnotation\Schema\{ControllerSchema, DtoSchema, FieldScanner};
+use EasySwoole\HttpAnnotation\Validator\{Required, Min, RequiredWith, WhenIn, WhenFieldIn};
+use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\TestCase;
+
+final class DynamicHandler
+{
+    public static function clean(string $value): string { return trim($value); }
+    public static function __callStatic(string $name, array $args): string { return 'dynamic'; }
+}
+
+final class Search extends AbstractDto
+{
+    #[Param(validate: [new Required()])]
+    #[ListItems(ParamType::INT, validate: [new Min(1)])]
+    #[XmlItem('id')]
+    public array $ids = ['1', '2'];
+}
+
+final class HeaderDto extends AbstractDto
+{
+    #[Param(F::HEADER)]
+    public int $id;
+}
+
+final class RecursiveDto extends AbstractDto
+{
+    #[Param]
+    #[ListItems(RecursiveDto::class)]
+    public array $children;
+}
+
+abstract class Secured extends AnnotationController
+{
+    #[OnRequest(1)]
+    protected function guard(): bool { return true; }
+}
+
+abstract class MissingAnnotation extends Secured
+{
+    protected function guard(): bool { return true; }
+}
+
+final class InvalidOverride extends MissingAnnotation
+{
+    #[OnRequest]
+    protected function guard(): bool { return true; }
+}
+
+final class Conflict extends Secured
+{
+    #[OnRequest(1)]
+    protected function second(): bool { return true; }
+
+    #[Api(ignoreOnRequest: ['second'])]
+    public function list(): void {}
+}
+
+final class MissingOrder extends Secured
+{
+    #[OnRequest]
+    protected function second(): bool { return true; }
+}
+
+final class LargeOrders extends AnnotationController
+{
+    #[OnRequest(PHP_INT_MAX)]
+    protected function last(): bool { return true; }
+
+    #[OnRequest(PHP_INT_MAX - 1)]
+    protected function first(): bool { return true; }
+
+    #[Api]
+    public function read(): void {}
+}
+
+final class BadBody extends AnnotationController
+{
+    #[OnRequest]
+    protected function first(#[Param(F::JSON)] int $id): bool { return true; }
+
+    #[Api(M::POST, F::POST)]
+    public function create(#[Param] int $a): void {}
+}
+
+final class GoodBody extends AnnotationController
+{
+    #[OnRequest]
+    protected function first(#[Param(F::RAW_POST)] string $body): bool { return true; }
+
+    #[Api(M::POST, F::JSON)]
+    public function create(#[Param] int $a): void {}
+
+    #[Api(ignoreOnRequest: ['first'])]
+    public function get(Search $request): void {}
+}
+
+final class BadNested extends AnnotationController
+{
+    #[Api]
+    public function read(#[Param] HeaderDto $nested): void {}
+}
+
+final class DuplicateHeader extends AnnotationController
+{
+    #[Api]
+    public function read(#[Param(F::HEADER, 'Id')] int $x, #[Param(F::HEADER)] int $id): void {}
+}
+
+final class BadXml extends AnnotationController
+{
+    #[Api(M::POST, F::XML)]
+    public function read(#[Param] #[XmlText] string $value, #[Param] string $key): void {}
+}
+
+final class InvalidField extends AnnotationController
+{
+    #[Api]
+    public function other(): void {}
+
+    #[Api]
+    public function read(#[Param(validate: [new WhenIn([1], else: [new RequiredWith(['missing'])])])] int $id): void {}
+}
+
+final class BadDefault extends AnnotationController
+{
+    #[Api]
+    public function read(#[Param] #[ListItems(ParamType::INT)] array $ids = ['1', null]): void {}
+}
+
+final class MixedRoot extends AnnotationController
+{
+    #[Api]
+    public function read(Search $dto, #[Param] int $x): void {}
+}
+
+final class BadItem extends AnnotationController
+{
+    #[Api]
+    public function read(
+        #[Param] int $other,
+        #[Param] #[ListItems(validate: [new WhenFieldIn('other', [1], [new Required()])])] array $ids,
+    ): void {}
+}
+
+final class SchemaTest extends TestCase
+{
+    public static function invalidControllers(): iterable
+    {
+        yield [InvalidOverride::class, 'MissingAnnotation::guard'];
+        yield [Conflict::class, 'order 1'];
+        yield [MissingOrder::class, 'Missing OnRequest order for second'];
+        yield [BadBody::class, 'JSON, POST'];
+        yield [BadNested::class, 'nested.id'];
+        yield [DuplicateHeader::class, 'HEADER.id'];
+        yield [BadXml::class, 'XmlText'];
+        yield [InvalidField::class, 'missing'];
+        yield [BadDefault::class, '[1]'];
+        yield [MixedRoot::class, 'dto'];
+        yield [BadItem::class, 'other'];
+    }
+
+    #[DataProvider('invalidControllers')]
+    public function testEntireClassRejected(string $class, string $message): void
+    {
+        self::assertSame(3, HeaderDto::validate(['id' => '3'])->id);
+        $this->expectException(Annotation::class);
+        $this->expectExceptionMessage($message);
+        ControllerSchema::get($class);
+    }
+
+    public function testHookOrderIsOptionalForOneAndUsesExactIntegersForMultiple(): void
+    {
+        $single = ControllerSchema::get(GoodBody::class)->actions['create'];
+        self::assertSame(['first'], array_column($single->onRequests, 'name'));
+        $multiple = ControllerSchema::get(LargeOrders::class)->actions['read'];
+        self::assertSame(['first', 'last'], array_column($multiple->onRequests, 'name'));
+    }
+
+    public function testSourceIsolationAndBodyOrder(): void
+    {
+        $original = DtoSchema::get(Search::class)['ids'];
+        $schema = ControllerSchema::get(GoodBody::class);
+        self::assertSame([F::RAW_POST, F::JSON], $schema->actions['create']->bodySources);
+        self::assertSame([], $schema->actions['get']->bodySources);
+        self::assertNull($schema->findApi('Get'));
+        self::assertNull($schema->findApi(null));
+        $bound = $schema->actions['get']->method->fields['ids'];
+        self::assertSame([F::GET], $bound->sources);
+        self::assertSame([1, 2], $bound->defaultValue);
+        $props = get_object_vars($original);
+        $props['sources'] = [F::GET];
+        self::assertSame($props, get_object_vars($bound));
+        self::assertNull($original->sources);
+        self::assertSame($original, DtoSchema::get(Search::class)['ids']);
+        $this->expectException(Annotation::class);
+        $original->withSources([F::COOKIE]);
+    }
+
+    public function testCycle(): void
+    {
+        $this->expectException(Annotation::class);
+        $this->expectExceptionMessage('RecursiveDto.children');
+        DtoSchema::get(RecursiveDto::class);
+    }
+
+    public static function invalidParameters(): iterable
+    {
+        yield [static fn(#[Param(F::HEADER)] #[ListItems(ParamType::INT)] array $ids) => null];
+        yield [static fn(#[Param] array|int $value) => null];
+        yield [static fn(#[Param] int &$value) => null];
+        yield [static fn(#[Param] int ...$value) => null];
+        yield [static fn(#[Param] \DateTime $value) => null];
+        yield [static fn(#[Param(F::DI, preHandler: 'trim')] string $value) => null];
+        yield [static fn(#[Param([F::GET, F::DI])] string $value) => null];
+        yield [static fn(#[Param([F::GET, F::GET])] string $value) => null];
+        yield [static fn(#[Param(preHandler: DynamicHandler::class . '::clean')] string $value) => null];
+        yield [static fn(#[Param(preHandler: [DynamicHandler::class, 'typo'])] string $value) => null];
+        yield [static fn(#[Param(treatAsMissing: [0], treatAsNull: [0])] ?int $value) => null];
+        yield [static fn(#[Param] array $value = [new \stdClass()]) => null];
+        yield [static fn(#[Param] #[ListItems(Search::class, [new Required()])] array $value) => null];
+    }
+
+    #[DataProvider('invalidParameters')]
+    public function testInvalidField(\Closure $function): void
+    {
+        $this->expectException(Annotation::class);
+        FieldScanner::fromParameter((new \ReflectionFunction($function))->getParameters()[0]);
+    }
+}

@@ -1,0 +1,47 @@
+{
+    "name": "easyswoole/http-annotation",
+    "type": "library",
+    "description": "Attribute-based HTTP controllers and request validation for EasySwoole",
+    "keywords": [
+        "swoole",
+        "framework",
+        "async",
+        "easyswoole"
+    ],
+    "homepage": "https://www.easyswoole.com/",
+    "license": "Apache-2.0",
+    "authors": [
+        {
+            "name": "YF",
+            "email": "291323003@qq.com"
+        }
+    ],
+    "require": {
+        "php": ">=8.2",
+        "ext-dom": "*",
+        "ext-json": "*",
+        "ext-libxml": "*",
+        "ext-mbstring": "*",
+        "ext-simplexml": "*",
+        "ext-swoole": ">=6.2.0",
+        "easyswoole/http": "4.x",
+        "easyswoole/parsedown": "^1.0",
+        "psr/http-message": "^1.1",
+        "easyswoole/component": "^2.5",
+        "ext-tokenizer": "*"
+    },
+    "require-dev": {
+        "phpunit/phpunit": "^11.5 || ^12.5 || ^13.4",
+        "easyswoole/swoole-ide-helper": "^1.0"
+    },
+    "autoload": {
+        "psr-4": {
+            "EasySwoole\\HttpAnnotation\\": "src/"
+        }
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "EasySwoole\\HttpAnnotation\\Tests\\": "tests/"
+        }
+    }
+}
