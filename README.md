@@ -9,7 +9,7 @@ composer install
 vendor/bin/phpunit
 ```
 
-在线调试的请求构造测试使用 Node.js 20+ 内置测试工具，运行 `node --test tests/Document/request.test.js`。PHP 组件运行时无需 Node.js。
+在线调试的请求构造测试使用 Node.js 20+ 内置测试工具，运行 `node --test tests/Document/request.test.js`。安装桌面 Chrome 后可运行 `node --test tests/Document/*.test.js` 一起检查生成页面。浏览器路径可通过 `CHROME_BIN` 指定。PHP 组件运行时无需 Node.js 或 Chrome。
 
 [订单接口](tests/Integration/HttpController/Order.php)、[请求 DTO](tests/Integration/Dto/OrderChange.php) 与 [路由](tests/Integration/HttpController/Router.php) 可直接配合 [DispatcherTest](tests/Integration/DispatcherTest.php) 阅读。
 
@@ -90,11 +90,47 @@ $document->getConfig()->setProjectName('订单服务');
 file_put_contents(__DIR__ . '/orders.html', $document->scan2Html());
 ```
 
-`scan()` 返回可直接 JSON 编码的文档对象。仅具体类自身标有 `#[ApiGroup]` 时收录接口。路径映射只影响展示和在线调试，路由仍由应用注册。调试页会按用户操作发出真实请求。
+`scan()` 返回可直接 JSON 编码的文档对象。仅具体类自身标有 `#[ApiGroup]` 时收录接口。同一完整分组下的 action 名必须唯一，文档扫描冲突时会指出分组名和两个控制器方法。路径映射只影响展示和在线调试，路由仍由应用注册。调试页会按用户操作发出真实请求。
 
 `Document` 默认移除 `App\HttpController` 前缀。项目使用其他根命名空间时，通过第二个构造参数 `controllerNameSpace` 指定。前缀不匹配时默认路径保留完整命名空间，`pathMap` 指定的路径优先。
 
+桌面文档侧栏按分组展示 HTTP 方法和 action 名，悬停可查看完整路径及控制器方法，也可以直接搜索路径。切换接口保留其他分组的折叠状态。
+
+请求和响应字段按表格展示，嵌套字段保留 `items[].quantity` 这样的完整路径。示例按列宽单行截断，悬停可预览原文，点击或按 Enter 可打开详情并复制，按 Esc 关闭。
+
+响应结构和报文示例的标题分别标注各自声明的 HTTP 状态。业务失败也返回 HTTP 200 时，可在 `ApiExample` 的 `title` 中写明“余额不足”等业务结果。未声明状态码的报文只标注“仅请求”“仅响应”或“请求与响应”。
+
+项目、分组和单个接口均可独立提供说明。普通字符串按纯文本展示，`Markdown` 接收文件路径。只给某个接口加说明时，在对应方法上设置 `description` 即可。
+
+| 适用范围 | 写法 |
+| --- | --- |
+| 全部接口 | `$document->getConfig()->setDescription(new Markdown(__DIR__ . '/docs/project.md'))`，在生成前设置 |
+| 当前控制器 | `#[ApiGroup('业务.订单', description: new Markdown(__DIR__ . '/docs/orders.md'))]` |
+| 当前接口 | `#[Api(description: new Markdown(__DIR__ . '/docs/create.md'))]` |
+
+`Markdown` 的完整类名为 `EasySwoole\HttpAnnotation\Bean\Description\Markdown`。请求参数按执行顺序展示生效的 `#[OnRequest]` 参数和 action 参数。`#[Api(ignoreOnRequest: ['checkLogin'])]` 只移除该前置方法的参数，其余前置方法的参数继续显示。参见[账户示例](tests/Document/Fixtures/Accounts.php)。
+
+### 立即尝试
+
+点击接口标题旁的“立即尝试”。请求方法由接口固定，地址可以分两层设置。
+
+- **项目地址**　生成前可用 `$document->getConfig()->setHost('https://api.example.com/v1')` 设置。通过 HTTP(S) 访问文档时默认使用当前站点。弹窗里修改的项目地址在当前页面的接口间复用，刷新后恢复初始配置。
+- **请求地址**　默认拼接项目地址和接口路径，也可直接填写完整 URL 覆写当前接口。点击“还原地址”重新拼接。直接打开本地 HTML 且未配置服务地址时，以上两种方式任选一种。
+
+请使用带 `http://` 或 `https://` 的完整地址。切换协议、主机或端口时，页面会清空附加请求头、取消勾选 `HEADER` 字段并关闭自动跳转。同站点只改路径或查询串时保留这些设置。
+
+- **字段**　长说明、枚举和规则可展开。GET、POST、JSON 支持多行粘贴，可拖动调整输入框高度。编辑会自动勾选，示例和默认值不会自动提交。
+- **请求头**　可勾选 `ParamFrom::HEADER` 字段，也可在“附加请求头”每行填写一条，例如 `Authorization: Bearer demo`。折叠时仍显示填写数量。重复名称、浏览器管理的 Cookie 或与正文自动生成的 Content-Type 冲突时会提示并阻止发送。
+- **发送**　只有点击底部的“发送请求”才会发出请求。超时默认 30 秒，可设为 1–300 秒。关闭窗口或按 Esc 会中止浏览器请求，已经到达服务端的操作可能继续执行。同一接口重开保留输入，切换接口只保留项目地址。
+- **重定向**　默认停在首次跳转并提示。需要调试完整登录流程时，可勾选“自动跟随重定向”查看最终地址和响应。跨站跳转可能转发自定义请求头，请确认目标可信后再开启。
+
+收到响应头即可查看 HTTP 状态、耗时和可读响应头，正文接收超时仍保留这些信息。普通文本直接展示，JSON 对象和数组可切换格式化与原文。超过 256 KiB 的文本先预览前 16 KiB，可查看完整原文或下载。附件和二进制响应提供下载链接。下载复用已接收的正文，关闭窗口或再次发送会释放链接。
+
+同源时可在“响应头”下展开“当前页面可读的 Cookie”。中间跳转的状态、`Set-Cookie` 及 `HttpOnly` Cookie 请在浏览器开发者工具的“网络”面板查看。跨域请求需服务端允许文档来源、凭据及所用请求头。跨域读取文件名或自定义响应头时，服务端需要通过 `Access-Control-Expose-Headers` 显式公开 `Content-Disposition` 等响应头。
+
 在线调试时，同一来源请选择填写整个对象或单独填写子字段。查询串和表单遇到 `null`、空列表或空对象时会提示位置并停止发送，避免误把清空操作变成缺键。JSON 可直接表达这些值。查询串和表单文本分别按展开后的键名查重，允许文件和文本同名。需要保留重复的 URL 编码表单键时使用原文模式。
+
+### 字段说明
 
 响应字段的 `nullable` 取自 PHP 属性类型。无类型属性和内联字段返回 `null`，表示可空性未知。显式指定文档输出类型也不会把未知标成不可空。
 

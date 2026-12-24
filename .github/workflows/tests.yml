@@ -21,4 +21,4 @@ jobs:
       - run: composer install --prefer-dist --no-interaction --no-progress
       - run: vendor/bin/phpunit
       - if: matrix.php == '8.4'
-        run: node --test tests/Document/request.test.js
+        run: node --test tests/Document/*.test.js

@@ -58,6 +58,10 @@ final class Orders extends AnnotationController
     #[ApiExample('成功', request: new JsonRequestExample(['order_type' => 1], headers: ['content-TYPE' => 'vendor/type']),
         response: new ResponseExample('</script><b>sample</b>', headers: ['Set-Cookie' => ['a=1', 'b=2']]))]
     #[ApiExample('无正文', response: new ResponseExample(statusCode: 204))]
+    #[ApiExample('缺少收货地址', response: new ResponseExample(statusCode: 422))]
+    #[ApiExample('服务暂不可用', response: new ResponseExample(statusCode: 503))]
+    #[ApiExample('跳转到支付页', response: new ResponseExample(statusCode: 302))]
+    #[ApiExample('业务失败', response: new ResponseExample('fail', statusCode: 200))]
     public function create(
         #[Param(ParamFrom::CONTEXT, 'secret')] int $internal,
         #[Param(key: 'order_type')] int $type,

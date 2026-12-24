@@ -41,6 +41,7 @@ final class Document
         $requests = new RequestSchema(new RuleDescription($this->config->getRuleDescriptions()));
         $responses = new ResponseSchema();
         $groups = [];
+        $owners = [];
         foreach (ControllerScanner::classes($this->directory) as $class) {
             $reflection = ReflectionCache::getClassReflection($class);
             $group = FieldScanner::attribute($reflection, ApiGroup::class);
@@ -54,6 +55,11 @@ final class Document
                 $info = FieldFormat::description($group->description);
                 foreach ($controller->actions as $name => $action) {
                     $location = "$class::$name";
+                    if (isset($owners[$group->groupName][$name])) {
+                        $first = $owners[$group->groupName][$name];
+                        throw new Annotation("ApiGroup '{$group->groupName}' 中的同名接口与 $first 冲突");
+                    }
+                    $owners[$group->groupName][$name] = $location;
                     $method = $reflection->getMethod($name);
                     $api = $action->api;
                     $description = FieldFormat::description($api->description);
@@ -134,6 +140,7 @@ final class Document
     {
         $doc = $this->scan();
         $markdown = [];
+        $exampleParams = [];
         $parser = new \EasySwoole\ParserDown\ParserDown();
         $parser->setSafeMode(true);
         $render = static function (array|object|null $node) use (&$markdown, $parser): void {
@@ -151,18 +158,30 @@ final class Document
                 foreach ($api->responses as $response) {
                     $render($response);
                 }
-                foreach ($api->examples as $example) {
+                foreach ($api->examples as $i => $example) {
                     $render($example);
                     $render($example['request']);
                     $render($example['response']);
+                    // Format before the browser can round large IDs or drop a trailing .0.
+                    foreach (['route', 'query'] as $part) {
+                        $values = $example['request'][$part] ?? [];
+                        if ($values) {
+                            $exampleParams["{$group->controller}::{$api->action}"][$i][$part] = json_encode(
+                                $values,
+                                JSON_PRETTY_PRINT | JSON_PRESERVE_ZERO_FRACTION | JSON_UNESCAPED_UNICODE
+                                | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR,
+                            );
+                        }
+                    }
                 }
             }
         }
         return strtr(file_get_contents(__DIR__ . '/doc.tpl'), [
             '{{title}}' => htmlspecialchars($doc->projectName ?? 'API 文档', ENT_QUOTES, 'UTF-8'),
             '{{styles}}' => file_get_contents(__DIR__ . '/assets/doc.css'),
-            '{{script}}' => file_get_contents(__DIR__ . '/assets/doc.js'),
-            '{{data}}' => json_encode(compact('doc', 'markdown'), JSON_UNESCAPED_UNICODE | JSON_HEX_TAG
+            '{{script}}' => file_get_contents(__DIR__ . '/assets/try-response.js') . "\n"
+                . file_get_contents(__DIR__ . '/assets/doc.js'),
+            '{{data}}' => json_encode(compact('doc', 'markdown', 'exampleParams'), JSON_UNESCAPED_UNICODE | JSON_HEX_TAG
                 | JSON_PRESERVE_ZERO_FRACTION | JSON_THROW_ON_ERROR),
         ]);
     }

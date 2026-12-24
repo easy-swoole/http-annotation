@@ -281,6 +281,7 @@ public function merchantInfo(): void
 - **编码。** 只有数组才调用示例类的数组编码逻辑。表单沿用 `http_build_query` 的行为，`null` 和空数组字段会被省略。需要保留原始顺序、重复键、空白或签名覆盖的字节时用原文。没有数组编码能力时直接报告错误。
 - **媒体类型。** 示例中已有 `Content-Type` 头时保留原值，名称忽略大小写。否则依次使用显式 `contentType`、类默认值。均未指定就不添加。覆盖媒体类型不改变数组编码方式。`ApiResponse::headers` 中的说明不参与该选择。
 - **展示。** 示例采用[失败边界](../../RFC.md#boundary)的边界，允许错误报文和协议搭配。只展示声明的内容，不执行请求、不模拟响应，也不把示例自动填入[请求文档](#request)的调试表单。
+- **状态标识。** 响应结构与折叠的报文标题各自按声明的 HTTP 状态码标注 2xx 成功、3xx 重定向、4xx 和 5xx 失败。其他状态码仅显示原值。未给状态码的报文按内容标注“仅请求”“仅响应”或“请求与响应”。业务结果由情景标题或说明表达，页面不解析正文判断业务成败。
 
 ### 登录与支付通知
 
@@ -627,9 +628,11 @@ echo $document->scan2Html();
 
 [DocumentDto](../../src/Document/Bean/DocumentDto.php) · [GroupDto](../../src/Document/Bean/GroupDto.php) · [ApiDto](../../src/Document/Bean/ApiDto.php)
 
-每个入选的具体控制器对应一组，`controller` 为完整类名，`action` 为声明原名，`method` 为 HTTP 方法字符串（如 `'GET'`）。分组和接口均按列表保存，同名分组、同名方法或相同路径不会互相覆盖。没有入选控制器时 `groups` 为空列表。每次生成独立结果，不持有扫描定义、回调或可变的 `Config`。
+每个入选的具体控制器对应一组，`controller` 为完整类名，`action` 为声明原名，`method` 为 HTTP 方法字符串（如 `'GET'`）。不同控制器可以共用完整分组名，同一分组下的 action 原名必须唯一，区分大小写。即使 HTTP 方法或路径不同，重名仍会使 `scan()` 和 `scan2Html()` 抛出 `Annotation`，指出完整分组名和冲突双方的 `具体控制器类名::方法名`。此检查仅限本次文档扫描。没有入选控制器时 `groups` 为空列表。每次生成独立结果，不持有扫描定义、回调或可变的 `Config`。
 
-**分组导航。** `scan()` 保留平铺列表和完整 `groupName`。仅在生成 HTML 导航时按 `.` 分层。例如 `Admin` 可有自己的接口，同时包含 `Admin.PayChannel.Wechat` 和 `Admin.PayChannel.Alipay` 两个后代。相同分组下按控制器和 action 区分接口，不能用名称或路径覆盖其他项。
+**分组导航。** `scan()` 保留平铺列表和完整 `groupName`。仅在生成 HTML 导航时按 `.` 分层。例如 `Admin` 可有自己的接口，同时包含 `Admin.PayChannel.Wechat` 和 `Admin.PayChannel.Alipay` 两个后代。同一分组下的不同 action 共用导航目录。不同完整分组可以有同名 action。
+
+页面面向桌面开发，最小布局宽度为 960px。侧栏固定宽度 280px，搜索框保持可见，目录独立滚动。菜单单行展示 HTTP 方法与 action 名，过长时省略。完整路径可搜索，在详情标题和菜单悬停提示中可见。切换接口时定位当前菜单，保留无关分组的折叠状态。
 
 **项目配置。** `Config::setProjectName(string $name)`、`setHost(string $host)` 和 `setDescription(string|Text|Markdown $description)` 分别设置项目名、调试服务地址和公共说明。未配置时对应属性为 `null`。项目说明与分组、接口说明沿用[注解约定](controller.md#attributes)的规则。`host` 只在调试时作为服务地址前缀，与 `path` 之间保留一个斜杠。未设置时按页面同源地址请求。`pathMap` 仍只决定 `path`，不写入服务地址。
 
@@ -711,6 +714,15 @@ $match['text'];  // [OrderStatus::Paid, 1, "1", "OrderStatus::Paid"]
 
 ### 请求字段与在线调试
 
+点击接口标题旁的“立即尝试”打开调试窗口，方法固定。项目地址初始取 `host` 或文档所在的 HTTP(S) 站点，修改后在当前页面的接口间复用。单独编辑请求 URL 只影响当前接口，可还原为项目地址与接口路径的拼接结果。直接打开本地文件且无 `host` 时，需填写项目地址或完整的请求 URL。仅点击“发送请求”才发送。保留同一接口关闭窗口前的输入，切换接口后仅保留项目地址，刷新后全部恢复初始值，不写入浏览器存储。
+
+- **地址与输入。** 最终地址必须是完整的 HTTP(S) URL，禁止将缺少协议的地址当成文档目录的相对路径。GET、POST、JSON 使用可调高度的多行输入框，文本默认一行，JSON 格式默认三行。请求和响应表中说明、枚举与约束合计超过约四行时可展开或收起。调试窗口的标题和底部操作栏固定，中间区域滚动。
+- **请求头。** 除声明的 `HEADER` 字段外可按行补充 `名称: 值`。按第一个冒号分隔，折叠时显示非空行数。两种入口统一按名称忽略大小写查重。拒绝手填 Cookie、Set-Cookie、Host、Content-Length、Origin。正文模式已生成 Content-Type 时不接受重复设置，multipart 的 Content-Type 与 boundary 由浏览器生成。
+- **切换地址。** 修改项目地址、覆写或还原请求地址时，按最终 URL 的 Origin 判断。协议、主机或有效端口变化时清空附加请求头，取消勾选声明的 HEADER 和自动跟随重定向。同源只改路径、查询串或显式写出默认端口时保留输入。
+- **重定向与 Cookie。** 默认使用 `redirect: 'manual'`，遇到 `opaqueredirect` 提示未跟随，不显示虚假的 HTTP 0，不自动重发。主动开启跟随后展示最终地址及响应，跨站跳转可能转发自定义请求头。页面不推测中间状态和 `Set-Cookie`。最终地址与文档同源时可展开当前页面可读的 Cookie，不能据此判断本次响应设置了哪些 Cookie。
+- **响应与超时。** 收到响应头即展示 HTTP 状态、耗时和可读取的响应头，正文接收失败或超时时仍保留。正文接收完成后更新耗时。超时默认 30 秒，可调整为 1–300 秒。关闭、按 Esc 或超时会中止浏览器请求，无法保证服务端停止执行。
+- **预览与下载。** 明确声明 `attachment` 的响应优先下载，其余按媒体类型区分。仅有文件名不会把文本、JSON 或 XML 转成附件。空正文单独提示。普通文本按原文展示，JSON 对象和数组默认格式化并保留数字原文，可切回原文。以接收的 Blob 字节数判断，超过 256 KiB 的文本跳过自动格式化，预览前 16 KiB 内的完整 UTF-8 字符，可按需查看全文或下载。附件和二进制响应提供手动下载链接。各类下载均复用已收到的正文，重试或关闭时释放对象 URL。
+
 `RequestSchema` 按[请求文档](#request)从 `$action->bodySources` 确定 `bodyMode`。前置方法和 action 的字段仍分别展开，以保留各自的约束。示例中的查询串、请求头和正文不覆盖这些配置。
 
 | 请求字段信息 | 结构化内容 |
@@ -721,6 +733,10 @@ $match['text'];  // [OrderStatus::Paid, 1, "1", "OrderStatus::Paid"]
 | 嵌套结构 | 根 DTO 直接展开顶层属性。嵌套对象保留外部键、缺键时的自动创建行为及子字段。列表单列元素类型、元素规则或元素 DTO 的字段，保留列表自身的约束。XML 额外区分属性、文本、直接子元素及可选包装内元素名 |
 
 `scan2Html(): string` 调用 `scan()`，将返回的 `DocumentDto` 交给模板。前端只展示结果和组织调试请求，不自行推断必填或重新解释规则。
+
+项目、分组与接口说明分别渲染，接口的独立 Markdown 说明位于路径标题下。报文示例的 `route` 和 `query` 由 PHP 生成展示文本以保留大整数和 `1.0` 等值，`scan()` 继续返回结构化数据。
+
+请求字段按字段名、类型、来源、必填性、说明与约束、示例分列。生效的前置方法名随来源显示。各响应声明单独列出字段、类型、可空性、说明和示例。嵌套字段保留完整路径，整张表没有字段示例时隐藏示例列。长示例在表格内单行省略，悬停提示和点击打开的详情使用原始展示文本。
 
 在项目说明文件可读时，本例得到“订单管理”下的 `GET /orders` 和 `POST /orders`，调试地址均为 `https://api.example.com/orders`。创建接口读取 Markdown，`items[].quantity` 的下界说明变为“至少为 1”，字段描述和运行时错误消息保持不变。同一配置也可为[规则组](validation.md#groups)的 `MerchantAccount` 提供业务说明。
 
@@ -799,11 +815,31 @@ foreach ($api->request['fields'] as $field) {
 | 扫描[调用示例](examples.md#router)的 `app/HttpController` 目录，核对 `Order`、`Auth`、`Merchant` | `scan()` 和 `scan2Html()` 均收录“订单查询与更新”“管理员鉴权”“商户管理”。`Auth` 包含 `login`、`info`、`update`，`Merchant` 仅包含 `save`，执行全部三项鉴权。仅移除 `Merchant` 的 `#[ApiGroup]` 时不再收录该类，HTTP 分发不变 |
 | [文档生成](#paths)默认路径各行，另测 `Admin\UserProfile::Detail` | 逐项核对大小写、根路径和尾斜杠。`Detail` 生成 `/admin/userProfile/Detail` |
 | 根命名空间为 `App\HttpController`，扫描 `Business\Controller\Payment::create` | 默认生成 `/business/controller/payment/create`。配置 `pathMap` 后使用指定路径 |
-| `Passage::detail` 和 `Passage\Index::detail` 默认路径相同。只映射前者，另带一条未扫描控制器的配置 | 两个接口均保留。前者展示 `/passage/detail/{id}.html`，后者仍为 `/passage/detail`。未使用的条目无影响 |
+| 不同分组的 `Passage::detail` 和 `Passage\Index::detail` 默认路径相同。只映射前者，另带一条未扫描控制器的配置 | 两个接口均保留。前者展示 `/passage/detail/{id}.html`，后者仍为 `/passage/detail`。未使用的条目无影响 |
 | 两个文档实例先后扫描同一个控制器，仅第一个设置 `pathMap`。再交换顺序 | 两者复用同一 `ControllerSchema`，第二个始终输出默认路径。文档生成期间 `Router::initialize` 调用次数为 0，HTTP 分发不变 |
 | [响应文档](#description) `list` 和 `create` 都映射到 `/orders` | `DocumentDto` 和 HTML 各有 GET、POST 两个接口，每项只有一个 `path`，字段与方法各自对应 |
-| 两个具体控制器分组名相同，都有 `detail`，文档路径也相同 | `groups` 保留两个 `GroupDto`，按 `controller` 区分。两份 `apis` 均保留对应的 `ApiDto`，HTML 也保留两项 |
+| 两个控制器同属 `Admin.PayChannel`，各自有 `detail`，其中一个继承自父类 | 文档扫描失败，错误包含 `Admin.PayChannel` 和两个具体类的 `::detail`。改变 HTTP 方法或 `pathMap` 仍冲突，不影响 `AnnotationChecker` 或 HTTP 分发 |
+| 两个控制器同属 `Admin`，分别定义 `detail` 和 `search`，另有 `Admin.User` 下的 `detail` | 同一文档的三个接口均保留，即使映射到同一路径。重复生成结果一致 |
 | `Admin`、`Admin.PayChannel.Wechat`、`Admin.PayChannel.Alipay` 均有接口 | `scan()` 保留三个完整名称。HTML 的 `Admin` 同时展示自己的接口和 `PayChannel` 子目录，后者包含两个分支 |
+| 映射一条超过 100 个字符的路径，折叠其他目录后切换接口，再用路径片段搜索 | 菜单保持单行，悬停与详情展示完整路径，搜索命中对应 action。直接打开接口链接时选中项可见 |
+| [账户示例](../../tests/Document/Fixtures/Accounts.php)依次访问 `update`、`login`、`ping` | 前两级说明保留，只有 `update` 显示专属 Markdown。请求说明和调试区依次包含两项前置参数、仅租户参数、无前置参数。action 自身参数不受豁免影响 |
+| 调试字段先选择 `null` 再切换为 JSON 并输入损坏的值 | 选择 `null` 时禁用文本输入，切回 JSON 后恢复可编辑。解析失败时指出来源和完整字段路径，停止发送 |
+| 本地打开文档，不配置 `host`。点击“立即尝试”，再填写完整地址并发送，服务返回 422 | 打开时不发送，仅有相对路径时提示补全地址。填写后按接口方法发送，显示 422、耗时、可读响应头与原始正文 |
+| 设置项目地址，覆写某个接口的 URL，附加 `Authorization` 并勾选 `HEADER.X-Tenant`，发送后切换接口 | 两个请求头均发送。新接口使用项目地址，未带入先前的请求头或覆写 URL |
+| 输入 `127.0.0.1:9501` 作为项目地址 | 提示需要完整 HTTP(S) 地址，不向文档站点发请求 |
+| 已填写两个附加请求头并勾选 HEADER，先改路径，再切换端口 | 改路径后折叠标题仍显示 2 项。端口变化后清空附加头，取消 HEADER 和自动跳转 |
+| 用 HEADER 或附加头提交 Cookie，或为 JSON 表单重复设置 Content-Type | 两种入口均提示冲突，不发送请求 |
+| 粘贴两行备注和订单列表，滚动到最后一个字段 | 备注保留换行，列表可多行编辑，发送按钮始终可见 |
+| 首次 302 跨站跳转，携带自定义鉴权头 | 默认显示未跟随，目标服务未收到请求 |
+| 开启自动跟随后同源 302 返回纯文本，跳转时设置普通 Cookie 和 HttpOnly Cookie | 展示最终地址、可读响应头和正文。页面只展示能读取的 Cookie，不将它们归因于本次响应 |
+| HTTP 422 返回 `inline; filename="error.json"` 和 `application/problem+json` | 直接展示错误正文 |
+| 下载接口已返回 200 和追踪头，接收正文时超时 | 保留状态与可读响应头，标明正文接收失败，不生成残缺文件链接 |
+| 256 KiB 的 JSON 和超过该大小的中文正文 | 前者正常格式化。后者仅预览前 16 KiB，末尾不拆分字符，查看完整原文和下载不重复请求 |
+| 长字段说明、短字段说明并列 | 仅长说明展示展开入口，可收回，长示例仍通过独立弹窗查看 |
+| JSON 正文含 `9007199254740993` 和 `100.00`，另测带 UTF-8 文件名的 CSV 附件 | 格式化和原文保留数值写法。附件提示文件名和大小，点击下载不重复请求 |
+| 调试请求延迟返回，分别等待超时和按 Esc 关闭 | 超时后提示并可重试，关闭时中止浏览器请求。重新打开同一接口保留输入，切换接口后不沿用 |
+| 请求列表和响应字段各有超出列宽的示例，另有一个没有示例的响应 | 长示例不撑宽表格。点击示例或聚焦后按 Enter 显示完整内容，按 Esc 或点击关闭后返回表格。无示例的响应隐藏示例列 |
+| 请求示例中 `route.id`、`query.ids[0]` 均为 `9007199254740993`，`query.amount` 为 `1.0` | HTML 保留上述数值，`scan()` 中的原始类型保持不变 |
 | [文档生成](#paths)订单文档，另建未设置项目信息的实例 | 前者包含项目名、服务地址和 Markdown 内容，`isMarkdown` 为 `true`。后者三项均为 `null`，`isMarkdown` 为 `false`。两者 `path` 在相同映射下均为 `/orders`，调试分别使用配置地址和页面同源地址 |
 | 对含 JSON 来源、枚举规则、预处理器及嵌套响应的 `scan()` 结果直接使用示例中的 `json_encode` | 编码成功，解码后来源为字符串 `"JSON"`，组与接口数量、根结构、字段和规则说明与 HTML 一致，无回调和运行时对象 |
 | [类型转换](binding.md#conversion)的查询接口、枚举列表及[响应结构](#response)的枚举响应字段 | HTML 与 JSON 都保留底层类型和有序成员。列表在 `items` 上列出全部三项，另列 `InArray` 的两个允许值。默认成员导出为 `0`，列表默认值为 `[0]`。显式覆盖响应类型后不再推断成员 |

@@ -1,0 +1,55 @@
+<?php
+
+declare(strict_types=1);
+
+namespace EasySwoole\HttpAnnotation\Tests\Document\Fixtures;
+
+use EasySwoole\HttpAnnotation\AnnotationController;
+use EasySwoole\HttpAnnotation\Attributes\{Api, ApiExample, ApiGroup, OnRequest, Param, ParamDoc};
+use EasySwoole\HttpAnnotation\Bean\AbstractDto;
+use EasySwoole\HttpAnnotation\Bean\Description\Markdown;
+use EasySwoole\HttpAnnotation\Bean\Example\RequestExample;
+use EasySwoole\HttpAnnotation\Enum\{HttpMethod, ParamFrom};
+
+final class Tenant extends AbstractDto
+{
+    #[Param(ParamFrom::HEADER, 'X-Tenant')]
+    #[ParamDoc('租户编号')]
+    public int $tenantId;
+}
+
+abstract class AccountBase extends AnnotationController
+{
+    #[OnRequest(order: 20)]
+    protected function checkLogin(#[Param(ParamFrom::HEADER, 'X-Token')] string $token): bool
+    {
+        return true;
+    }
+}
+
+#[ApiGroup('后台.账户', description: new Markdown(__DIR__ . '/accounts.md'))]
+final class Accounts extends AccountBase
+{
+    #[OnRequest(order: 10)]
+    protected function checkTenant(Tenant $tenant): bool
+    {
+        return true;
+    }
+
+    #[Api(HttpMethod::POST, ParamFrom::JSON, description: new Markdown(__DIR__ . '/update.md'))]
+    #[ApiExample(request: new RequestExample(
+        route: ['id' => 9007199254740993],
+        query: ['ids' => [9007199254740993], 'amount' => 1.0],
+    ))]
+    public function update(
+        #[Param]
+        #[ParamDoc('名称', examples: ['企业全称' => '商户结算服务中心（华东地区）第一营业部'])]
+        ?string $name,
+    ): void {}
+
+    #[Api(HttpMethod::POST, ParamFrom::JSON, ignoreOnRequest: ['checkLogin'])]
+    public function login(#[Param] string $account): void {}
+
+    #[Api(ignoreOnRequest: ['checkTenant', 'checkLogin'])]
+    public function ping(): void {}
+}

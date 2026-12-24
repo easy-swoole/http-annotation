@@ -5,19 +5,68 @@ const {readFileSync} = require('node:fs');
 const {runInNewContext} = require('node:vm');
 
 // Load the standalone page without a browser or network requests.
-const node = {textContent: '{"doc":{"groups":[]}}', append() {}, replaceChildren() {}};
+const node = {textContent: '{"doc":{"groups":[]}}', value: '', append() {}, replaceChildren() {}, querySelector() {}};
 const page = {
     document: {getElementById: () => node, querySelector: () => node, createElement: () => ({})},
-    window: {}, location: {hash: ''}, Headers, URLSearchParams, FormData, File,
+    window: {}, location: {hash: ''}, URL, Headers, URLSearchParams, FormData, File,
 };
-runInNewContext(readFileSync(__dirname + '/../../src/Document/assets/doc.js', 'utf8'), page);
+for (const file of ['try-response.js', 'doc.js']) {
+    runInNewContext(readFileSync(__dirname + '/../../src/Document/assets/' + file, 'utf8'), page);
+}
+
+test('format JSON without changing numbers, repeated keys or string contents', () => {
+    const raw = String.raw`{"id":9007199254740993,"amount":100.00,"id":[-0,1e+28,{},[ ]],"s":"  : [],\"{}  "}`;
+    assert.equal(page.formatJson(raw), [
+        '{', '  "id": 9007199254740993,', '  "amount": 100.00,', '  "id": [',
+        '    -0,', '    1e+28,', '    {},', '    []', '  ],', String.raw`  "s": "  : [],\"{}  "`, '}',
+    ].join('\n'));
+    for (const text of ['', 'ok', ' {"id":', '<html>123</html>']) assert.equal(page.formatJson(text), null);
+});
+
+test('distinguish file responses from text, including UTF-8 filenames', () => {
+    for (const type of ['text/plain', 'application/problem+json', 'application/xml']) {
+        assert.equal(page.isDownload(new Headers({'Content-Type': type})), false);
+        assert.equal(page.isDownload(new Headers({
+            'Content-Type': type, 'Content-Disposition': 'inline; filename="message.json"',
+        })), false);
+    }
+    for (const type of ['application/pdf', 'application/octet-stream', 'image/png']) {
+        assert.equal(page.isDownload(new Headers({'Content-Type': type})), true);
+    }
+    const disposition = "attachment; filename=orders.csv; filename*=UTF-8''%E8%AE%A2%E5%8D%95.csv";
+    assert.equal(page.isDownload(new Headers({'Content-Type': 'text/csv', 'Content-Disposition': disposition})), true);
+    const url = new URL('https://example.test/report.pdf');
+    assert.equal(page.downloadName(disposition, url), '订单.csv');
+    assert.equal(page.downloadName('attachment; filename="team;a.csv"', url), 'team;a.csv');
+    assert.equal(page.downloadName('', url), 'report.pdf');
+});
+
+test('combine extra headers with declared inputs and keep generated content types', () => {
+    const headers = new Headers({'X-Tenant': '42'});
+    page.addHeaders(headers, 'Authorization: Bearer test:123\r\n\nX-Trace: abc', 'json');
+    assert.equal(headers.get('Authorization'), 'Bearer test:123');
+    assert.equal(headers.get('X-Trace'), 'abc');
+    assert.throws(() => page.addHeaders(headers, 'x-tenant: other'), /重复/);
+    assert.throws(() => page.addHeaders(headers, 'Cookie: x=1'), /浏览器/);
+    assert.throws(() => page.addHeaders(headers, 'Content-Type: text/plain', 'multipart'), /boundary/);
+    assert.throws(() => page.addHeaders(headers, 'invalid header'), /第 1 行/);
+});
 
 function field(from, keys, value) {
     return {from, keys, check: {checked: true}, input: {value: JSON.stringify(value)}, format: {value: 'JSON'}};
 }
 function request(mode, inputs, raw = false, source = '') {
-    return page.prepareRequest('POST', mode, '', '/save', inputs, raw, source, '');
+    return page.prepareRequest('POST', mode, '/save', inputs, raw, source, '');
 }
+
+test('keep the edited address, replace route values and append query fields before the fragment', () => {
+    const route = {from: 'ROUTE', keys: ['id'], check: {checked: true}, input: {value: 'a/b'}, format: {value: ''}};
+    const url = 'https://example.test/api/{id}.html?mode=short#client';
+    const result = page.prepareRequest('GET', 'none', url, [route, field('GET', ['id'], 0)], false);
+    assert.equal(result.url, 'https://example.test/api/a%2Fb.html?mode=short&id=0');
+    assert.equal(result.init.method, 'GET');
+    assert.equal(result.init.credentials, 'include');
+});
 
 test('reject unsafe integers in JSON fields without rewriting text or raw input', () => {
     const id = field('JSON', ['id'], Number.MAX_SAFE_INTEGER);
@@ -33,6 +82,17 @@ test('reject unsafe integers in JSON fields without rewriting text or raw input'
         data.input.value = '[{"id":-9007199254740993}]';
         assert.throws(() => request(mode, [data]), /orders.*安全整数/);
     }
+});
+
+test('report the source and full external path for invalid or unsafe JSON', () => {
+    const data = field('POST', ['settings', 'order.id'], null);
+    for (const value of ['{', '9007199254740993']) {
+        data.input.value = value;
+        assert.throws(() => request('form', [data]), /POST · settings\["order\.id"\] 的 JSON 解析失败/);
+    }
+    data.format.value = 'null';
+    data.from = 'JSON';
+    assert.equal(request('json', [data]).init.body, '{"settings":{"order.id":null}}');
 });
 
 test('render XML keys per source and use the original PHP text for large numbers', t => {
@@ -123,4 +183,26 @@ test('preserve JSON shapes and raw body bytes', () => {
     const raw = 'tag=a&tag=b&amount=0.00';
     assert.equal(request('form', [field('POST', ['ids'], [])], true, raw).init.body, raw);
     assert.throws(() => request('form', [field('GET', ['ids'], [])], true, raw), /ids/);
+});
+
+test('only accept absolute HTTP(S) targets including explicit ports', () => {
+    for (const url of ['127.0.0.1:8000/path', 'example.test/api', '/path', '//example.test', 'file:///tmp', 'http://']) {
+        assert.equal(page.httpUrl(url), null);
+    }
+    assert.equal(page.httpUrl('https://example.test:9000/orders/{id}').origin, 'https://example.test:9000');
+});
+
+test('declared and extra headers share browser restrictions and never overwrite body headers', () => {
+    const header = key => ({from: 'HEADER', keys: [key], check: {checked: true},
+        input: {value: 'test'}, format: {value: ''}});
+    for (const key of ['cookie', 'Host', 'Origin', 'Content-Length', 'Set-Cookie']) {
+        assert.throws(() => request('none', [header(key)]), /浏览器/);
+        assert.throws(() => page.addHeaders(new Headers(), key + ': value'), /浏览器/);
+    }
+    for (const mode of ['json', 'form', 'xml', 'json-raw', 'raw', 'multipart']) {
+        const error = mode === 'multipart' ? /boundary/ : /重复/;
+        assert.throws(() => request(mode, [header('content-TYPE')]), error);
+        assert.throws(() => page.addHeaders(request(mode, []).init.headers, 'content-type: test', mode), error);
+    }
+    assert.equal(request('none', [header('Content-Type')]).init.headers.get('content-type'), 'test');
 });

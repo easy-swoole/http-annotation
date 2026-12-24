@@ -1,9 +1,11 @@
 'use strict';
-const {doc, markdown} = JSON.parse(document.getElementById('data').textContent);
+const {doc, markdown, exampleParams} = JSON.parse(document.getElementById('data').textContent);
 const main = document.querySelector('main');
 const nav = document.querySelector('nav');
 const search = document.getElementById('search');
 const entries = doc.groups.flatMap(group => group.apis.map(api => ({group, api})));
+const defaultHost = doc.host || (location.protocol === 'file:' ? '' : location.origin);
+let projectHost = defaultHost;
 
 function el(tag, text, cls) {
     const node = document.createElement(tag);
@@ -13,7 +15,6 @@ function el(tag, text, cls) {
 }
 const verb = method => el('span', method, 'verb ' + method);
 const muted = text => el('div', text, 'muted');
-const json = value => JSON.stringify(value, null, 2);
 const joinPath = (base, key) => !key || /[.\[\]]/.test(key)
     ? base + '[' + JSON.stringify(key) + ']' : base ? base + '.' + key : key;
 
@@ -28,32 +29,48 @@ function describe(parent, data) {
     parent.append(node);
 }
 
-function navigation(current) {
+let closedBeforeSearch;
+function navigation() {
+    const filter = search.value.trim().toLowerCase();
+    if (filter && !closedBeforeSearch) {
+        closedBeforeSearch = new Set(Array.from(nav.querySelectorAll('details:not([open])'), folder => folder.dataset.group));
+    }
     nav.replaceChildren();
     const groups = new Map();
     entries.forEach(({group, api}, i) => {
         const match = [group.groupName, group.controller, api.action, api.path, api.method, api.description].join(' ');
-        if (!match.toLowerCase().includes(search.value.trim().toLowerCase())) return;
+        if (!match.toLowerCase().includes(filter)) return;
         let parent = nav;
         let path = '';
         for (const name of group.groupName.split('.')) {
             path += '.' + name;
             if (!groups.has(path)) {
                 const folder = el('details');
-                folder.open = true;
+                folder.dataset.group = path;
+                folder.open = !!filter || !closedBeforeSearch?.has(path);
                 folder.append(el('summary', name));
                 parent.append(folder);
                 groups.set(path, folder);
             }
             parent = groups.get(path);
         }
-        const link = el('a', null, current === i ? 'active' : '');
+        const link = el('a');
         link.href = '#' + i;
-        link.title = group.controller + '::' + api.action;
-        link.append(verb(api.method), el('span', api.path));
+        link.title = api.method + ' ' + api.path + '\n' + group.controller + '::' + api.action;
+        link.append(verb(api.method), el('span', api.action));
         parent.append(link);
     });
+    if (!filter) closedBeforeSearch = null;
     if (!groups.size) nav.append(muted('没有匹配的接口'));
+}
+
+function selectAction(i) {
+    nav.querySelector('a.active')?.classList.remove('active');
+    const link = nav.querySelector('a[href="#' + i + '"]');
+    if (!link) return;
+    link.classList.add('active');
+    for (let folder = link.parentNode; folder !== nav; folder = folder.parentNode) folder.open = true;
+    link.scrollIntoView({block: 'nearest'});
 }
 
 function constraints(parent, group) {
@@ -77,9 +94,48 @@ function showEnum(parent, data) {
         parent.append(el('code', item.name + ' = ' + item.text), ' ');
     }
 }
-function fields(panel, list, base = '') {
+
+function sampleButton(field, sample) {
+    const button = el('button', null, 'sample');
+    button.title = sample.text;
+    button.setAttribute('aria-haspopup', 'dialog');
+    if (sample.description) button.append(el('span', sample.description, 'muted'));
+    button.append(el('code', sample.text));
+    button.onclick = () => {
+        const dialog = el('dialog');
+        const title = field + ' · 示例';
+        dialog.setAttribute('aria-label', title);
+        const close = el('button', '关闭');
+        close.onclick = () => dialog.close();
+        dialog.onclose = () => dialog.remove();
+        const header = el('header');
+        header.append(el('strong', title), close);
+        dialog.append(header);
+        if (sample.description) dialog.append(muted(sample.description));
+        dialog.append(el('pre', sample.text));
+        main.append(dialog);
+        dialog.showModal();
+    };
+    return button;
+}
+
+function fieldTable(parent, list, action, base = '') {
+    if (!list.length) return;
+    const table = el('table', null, action ? 'fields request' : 'fields response');
+    const head = el('thead');
+    const row = el('tr');
+    const columns = action ? ['字段', '类型', '来源', '必填性', '说明与约束'] : ['字段', '类型', '可空性', '说明'];
+    for (const title of [...columns, '示例']) row.append(el('th', title));
+    head.append(row);
+    const body = el('tbody');
+    fields(body, list, base, action);
+    table.append(head, body);
+    parent.append(table);
+}
+
+function fields(body, list, base = '', action) {
     for (const field of list) {
-        const row = el('div', null, 'field');
+        const row = el('tr', null, 'field');
         const key = field.key ?? field.name;
         const xmlKey = field.xml?.kind === 'text' ? '#text' : field.xml?.kind === 'attribute' ? '@' + key : key;
         const path = joinPath(base, key);
@@ -89,42 +145,70 @@ function fields(panel, list, base = '') {
             const position = from === 'XML' ? xmlPath : path;
             return from + (position.startsWith('[') ? '' : '.') + position;
         }).join(' → ') : xmlPath;
-        const name = el('div');
-        const info = el('div');
-        const tags = el('div', null, 'row');
-        name.append(el('b', label), muted((field.nullable === true ? '?' : '') + typeName(field)));
+        const name = el('th');
+        name.scope = 'row';
+        name.append(el('b', label));
+        if (field.deprecated) name.append(' ', el('span', '已弃用', 'flag'));
+        const fullType = typeName(field);
+        const type = el('td', (field.sources && field.nullable ? '?' : '') + fullType.split('\\').at(-1), 'type');
+        if (fullType.includes('\\')) type.title = fullType;
+        row.append(name, type);
         if (field.sources) {
-            name.append(muted(mixed ? field.method : field.method + ' · ' + field.sources.join(' → ')));
+            const source = el('td', field.sources.join(' → '), 'source');
+            if (field.method !== action) source.append(muted(field.method));
             const labels = {required:'必填', optional:'可省略', conditional:'条件必填', constrained:'受规则限制'};
-            tags.append(el('span', labels[field.required], 'tag'));
+            const presence = el('td');
+            presence.append(el('span', labels[field.required], 'tag ' + field.required));
+            row.append(source, presence);
+        } else {
+            row.append(el('td', field.nullable === null ? '可空性未知' : field.nullable ? '可空' : '不可空', 'muted'));
         }
-        if (field.deprecated) tags.append(el('span', '已弃用', 'flag'));
-        if (field.nullable === null) tags.append(muted('可空性未知'));
-        if (field.autoCreate) tags.append(muted('缺键时自动创建'));
-        if (field.hasDefault) tags.append(el('code', '默认 ' + field.defaultText));
-        if (field.xml?.kind === 'item') tags.append(el('code', 'XML 子元素 ' + field.xml.name));
-        info.append(tags);
+        const cell = el('td', null, 'info');
+        const info = el('div', null, 'notes');
+        cell.append(info);
         describe(info, field);
+        if (field.autoCreate) info.append(muted('缺键时自动创建'));
+        if (field.hasDefault) info.append(el('code', '默认 ' + field.defaultText), ' ');
+        if (field.xml?.kind === 'item') info.append(el('code', 'XML 子元素 ' + field.xml.name), ' ');
         showEnum(info, field);
         if (field.preHandler) info.append(muted('先预处理，再匹配输入'));
         for (const [policy, title] of [['treatAsMissing','视为缺失'], ['treatAsNull','转为 null']]) {
             const values = Object.values(field[policy] || {});
             if (values.length) info.append(muted(title + ' · ' + values.map(v => v.text).join('，')));
         }
-        const rules = el('ul');
-        constraints(rules, field);
-        info.append(rules);
+        if (field.rules?.length || field.skipRules?.length) {
+            const rules = el('ul');
+            constraints(rules, field);
+            info.append(rules);
+        }
         if (field.items?.rules?.length || field.items?.skipRules?.length) {
             const items = el('ul');
             constraints(items, field.items);
             info.append(muted('每个元素'), items);
         }
-        for (const sample of field.examples) {
-            info.append(muted(sample.description || '示例'), el('code', sample.text));
-        }
-        row.append(name, info);
-        panel.append(row);
-        fields(panel, field.items?.fields || field.fields, path + (field.items ? '[]' : ''));
+        const samples = el('td', null, 'samples');
+        for (const sample of field.examples) samples.append(sampleButton(label, sample));
+        row.append(cell, samples);
+        body.append(row);
+        fields(body, field.items?.fields || field.fields, path + (field.items ? '[]' : ''), action);
+    }
+}
+
+function foldNotes() {
+    const long = Array.from(main.querySelectorAll('.notes:not(.expanded)'))
+        .map(node => [node, node.scrollHeight > node.clientHeight + 1]);
+    for (const [node, clipped] of long) {
+        const toggle = node.nextElementSibling;
+        if (!clipped) toggle?.remove();
+        if (!clipped || toggle) continue;
+        const button = el('button', '展开');
+        button.setAttribute('aria-expanded', 'false');
+        button.onclick = () => {
+            const open = node.classList.toggle('expanded');
+            button.textContent = open ? '收起' : '展开';
+            button.setAttribute('aria-expanded', String(open));
+        };
+        node.after(button);
     }
 }
 
@@ -133,18 +217,43 @@ function showHeaders(parent, headers) {
         for (const line of [value].flat()) parent.append(el('div', key + ': ' + line, 'muted'));
     }
 }
-function examples(api) {
+
+function httpStatus(code) {
+    const status = el('span', 'HTTP ' + code, 'status');
+    if (code >= 200 && code < 300) {
+        status.classList.add('success');
+        status.append(' · 成功');
+    } else if (code >= 300 && code < 400) {
+        status.classList.add('redirect');
+        status.append(' · 重定向');
+    } else if (code >= 400 && code < 600) {
+        status.classList.add('failure');
+        status.append(' · 失败');
+    }
+    return status;
+}
+
+function examples(api, params) {
     if (api.examples.length) main.append(el('h2', '报文示例'));
     for (const [i, sample] of api.examples.entries()) {
-        const box = el('details', null, 'panel');
-        box.append(el('summary', sample.title || '示例 ' + (i + 1)));
+        const box = el('details', null, 'panel example');
+        const summary = el('summary');
+        const code = sample.response?.statusCode;
+        if (code != null) {
+            summary.append(httpStatus(code));
+        } else {
+            const kind = !sample.response ? '仅请求' : sample.request ? '请求与响应' : '仅响应';
+            summary.append(el('span', kind, 'status'));
+        }
+        summary.append(sample.title || '示例 ' + (i + 1));
+        box.append(summary);
         describe(box, sample);
         for (const [type, msg] of [['请求', sample.request], ['响应', sample.response]]) {
             if (!msg) continue;
             box.append(el('h3', type + (msg.statusCode ? ' · HTTP ' + msg.statusCode : '')));
             describe(box, msg);
-            for (const part of ['route', 'query']) {
-                if (msg[part] && Object.keys(msg[part]).length) box.append(el('pre', part + ' ' + json(msg[part])));
+            if (msg === sample.request) {
+                for (const [part, text] of Object.entries(params?.[i] || {})) box.append(el('pre', part + ' ' + text));
             }
             showHeaders(box, msg.headers);
             if (msg.body !== null) box.append(el('pre', msg.body));
@@ -154,7 +263,8 @@ function examples(api) {
 }
 function page() {
     const i = Number(location.hash.slice(1)) || 0;
-    navigation(i);
+    selectAction(i);
+    main.querySelector('.debug[open]')?.close();
     main.replaceChildren();
     describe(main, doc);
     if (!entries[i]) {
@@ -167,42 +277,108 @@ function page() {
     const heading = el('h1');
     heading.append(verb(api.method), api.path);
     if (api.deprecated) heading.append(el('span', '已弃用', 'flag'));
-    main.append(heading);
+    const endpoint = el('div', null, 'endpoint');
+    const trigger = el('button', '立即尝试', 'primary try-open');
+    trigger.setAttribute('aria-haspopup', 'dialog');
+    endpoint.append(heading, trigger);
+    main.append(endpoint);
     describe(main, api);
-    const panel = el('div', null, 'panel');
-    fields(panel, api.request.fields);
-    main.append(el('h2', '请求参数'), panel.childElementCount ? panel : muted('无客户端参数'));
-    debug(api);
+    main.append(el('h2', '请求参数'));
+    if (api.request.fields.length) fieldTable(main, api.request.fields, api.action);
+    else main.append(muted('无客户端参数'));
+    debug(api, trigger);
     if (api.responses.length) main.append(el('h2', '响应'));
     for (const response of api.responses) {
-        const box = el('div', null, 'panel');
-        box.append(el('strong', [response.statusCode, response.contentType, typeName(response)].filter(Boolean).join(' · ')));
+        const box = el('div', null, 'response-block');
+        if (response.statusCode != null) box.append(httpStatus(response.statusCode));
+        box.append(el('strong', [response.contentType, typeName(response)].filter(Boolean).join(' · ')));
         describe(box, response);
         showHeaders(box, response.headers);
         showEnum(box, response);
-        fields(box, response.items?.fields || response.fields, response.items ? '[]' : '');
+        fieldTable(box, response.items?.fields || response.fields, null, response.items ? '[]' : '');
         main.append(box);
     }
-    examples(api);
+    examples(api, exampleParams[group.controller + '::' + api.action]);
+    foldNotes();
     window.scrollTo(0, 0);
 }
-search.oninput = () => navigation(Number(location.hash.slice(1)) || 0);
+search.oninput = () => {
+    navigation();
+    selectAction(Number(location.hash.slice(1)) || 0);
+};
 window.onhashchange = page;
+window.onresize = foldNotes;
 
-function control(parent, title, input) {
-    const row = el('label');
-    row.append(el('span', title), input);
-    parent.append(row);
-    return input;
+function httpUrl(value) {
+    if (!/^https?:\/\//i.test(value)) return null;
+    try { return new URL(value); } catch { return null; }
 }
-function debug(api) {
+
+function debug(api, trigger) {
+    let nextId = 0;
+    function control(parent, title, input, target = input) {
+        const row = el('div', null, 'control');
+        const label = el('label', title);
+        target.id = 'debug-' + nextId++;
+        label.htmlFor = target.id;
+        row.append(label, input);
+        parent.append(row);
+        return input;
+    }
+
     const mode = api.request.bodyMode;
-    const panel = el('details', null, 'debug panel');
-    panel.append(el('summary', '在线调试'));
-    const path = control(panel, '请求路径', el('input'));
-    path.value = api.path;
-    const host = (doc.host || '').replace(/\/+$/, '');
-    panel.append(muted((host || '当前站点') + ' · 勾选要发送的字段，Cookie 由浏览器提供'));
+    const dialog = document.getElementById('try-template').content.firstElementChild.cloneNode(true);
+    dialog.querySelector('h2').textContent = api.action + ' · 立即尝试';
+    dialog.querySelector('.close').onclick = () => dialog.close();
+    const address = dialog.querySelector('.try-address input');
+    address.before(verb(api.method));
+    const project = dialog.querySelector('.try-project input');
+    const extraHeaders = dialog.querySelector('.try-headers textarea');
+    project.value = projectHost;
+    function resetAddress() {
+        projectHost = project.value.trim() || defaultHost;
+        address.value = projectHost.replace(/\/+$/, '') + '/' + api.path.replace(/^\/+/, '');
+        dialog.querySelector('.hint').textContent = projectHost
+            ? '项目地址适用于当前页面的所有接口。下方参数仅发送勾选项，Cookie 由浏览器管理。'
+            : '请填写项目地址，或直接修改本次请求的完整 HTTP 或 HTTPS 地址。';
+    }
+    project.oninput = resetAddress;
+    const inputs = new Map();
+    const follow = dialog.querySelector('.follow');
+    const notice = dialog.querySelector('.origin-notice');
+    const headerSummary = dialog.querySelector('.try-headers summary');
+    extraHeaders.oninput = () => {
+        const count = extraHeaders.value.split('\n').filter(line => line.trim()).length;
+        headerSummary.textContent = count ? '附加请求头（已填写 ' + count + ' 项）' : '附加请求头';
+    };
+    function syncOrigin(url) {
+        if (!url) return;
+        if (origin && origin !== url.origin) {
+            let changed = !!extraHeaders.value || follow.checked;
+            extraHeaders.value = '';
+            extraHeaders.oninput();
+            follow.checked = false;
+            for (const {from, check} of inputs.values()) {
+                if (from === 'HEADER' && check.checked) {
+                    check.checked = false;
+                    changed = true;
+                }
+            }
+            notice.hidden = !changed;
+            notice.textContent = '已切换站点，附加请求头已清空，HEADER 和自动跟随重定向已取消勾选。';
+        }
+        origin = url.origin;
+    }
+    address.onchange = project.onchange = () => syncOrigin(httpUrl(address.value.trim()));
+    dialog.querySelector('.reset-address').onclick = () => {
+        resetAddress();
+        address.onchange();
+    };
+    resetAddress();
+    let origin = httpUrl(address.value)?.origin;
+    main.append(dialog);
+    trigger.onclick = () => dialog.showModal();
+    const panel = dialog.querySelector('.try-fields');
     const switchable = ['form', 'json'].includes(mode);
     const raw = el('input');
     raw.type = 'checkbox';
@@ -213,33 +389,44 @@ function debug(api) {
     const form = el('div');
     const body = el('div');
     const source = el('textarea');
+    source.setAttribute('aria-label', '请求原文');
     source.spellcheck = false;
     source.placeholder = '完整正文，按原文发送';
     panel.append(form);
     if (switchable) control(panel, '改用原文', raw);
     panel.append(body, source);
-    const inputs = new Map();
     function add(field, from, keys) {
         if (['RAW_POST', 'COOKIE', 'XML'].includes(from) || (from === 'JSON' && mode === 'json-raw')) return;
         const id = JSON.stringify([from, from === 'HEADER' ? keys[0].toLowerCase() : keys]);
         if (!inputs.has(id)) {
             const container = ['FILE', 'JSON', 'POST'].includes(from) ? body : form;
-            const key = keys.reduce(joinPath, '');
-            const group = control(container, from + ' · ' + key, el('div', null, 'input'));
+            const title = from + ' · ' + keys.reduce(joinPath, '');
             const check = el('input');
             check.type = 'checkbox';
             check.title = '发送此字段（取消则省略）';
-            const input = el('input');
-            input.type = from === 'FILE' ? 'file' : 'text';
+            check.setAttribute('aria-label', '发送 ' + title);
+            const group = control(container, title, el('div', null, 'input'), check);
+            const multiline = ['POST','GET','JSON'].includes(from);
+            const input = el(multiline ? 'textarea' : 'input');
+            if (!multiline) input.type = from === 'FILE' ? 'file' : 'text';
+            input.setAttribute('aria-label', title);
             input.placeholder = !field.preHandler && (field.items || field.fields.length) ? 'JSON 数组或对象' : '原始输入';
             const format = el('select');
             const variants = from === 'JSON' ? ['文本', 'JSON', 'null'] : ['文本', 'JSON'];
-            if (['POST','GET','JSON'].includes(from)) {
+            if (multiline) {
+                format.setAttribute('aria-label', title + ' 格式');
                 for (const label of variants) format.append(new Option(label, label));
                 if ((field.items || field.fields.length) && !field.preHandler) format.value = 'JSON';
+                input.rows = format.value === 'JSON' ? 3 : 1;
+                input.spellcheck = false;
+                format.onchange = () => {
+                    input.rows = format.value === 'JSON' ? 3 : 1;
+                    check.checked = true;
+                    input.disabled = format.value === 'null';
+                };
                 group.append(format);
             }
-            for (const node of [input, format]) node.oninput = () => check.checked = true;
+            input.oninput = () => check.checked = true;
             group.prepend(check, input);
             inputs.set(id, {from, keys, check, input, format});
         }
@@ -254,27 +441,72 @@ function debug(api) {
         source.hidden = !raw.checked;
     };
     raw.onchange();
-    const submit = el('button', '发送请求', 'primary');
-    const result = el('pre');
-    result.hidden = true;
-    panel.append(submit, result);
-    main.append(panel);
+    const submit = dialog.querySelector('.primary');
+    const timeout = dialog.querySelector('input[type=number]');
+    const result = dialog.querySelector('.try-result');
+    let controller;
+    dialog.onclose = () => {
+        controller?.abort();
+        clearResult(result);
+    };
     submit.onclick = async () => {
+        address.value = address.value.trim();
+        if (!address.reportValidity() || !timeout.reportValidity()) return;
         submit.disabled = true;
+        clearResult(result);
         result.hidden = false;
         result.textContent = '请求中…';
+        controller = new AbortController();
+        const seconds = timeout.valueAsNumber;
+        const timer = setTimeout(() => controller.abort('timeout'), seconds * 1000);
         try {
-            const request = prepareRequest(api.method, mode, host, path.value, inputs.values(), raw.checked, source.value, media.value);
-            const response = await fetch(request.url, request.init);
-            const text = await response.text();
-            result.textContent = 'HTTP ' + response.status + ' ' + response.statusText + '\n' +
-                Array.from(response.headers, pair => pair.join(': ')).join('\n') + '\n\n' + text;
+            const endpoint = httpUrl(address.value);
+            if (!endpoint) throw new Error('请填写完整的 HTTP 或 HTTPS 接口地址');
+            syncOrigin(endpoint);
+            const request = prepareRequest(api.method, mode, address.value, inputs.values(), raw.checked, source.value, media.value);
+            addHeaders(request.init.headers, extraHeaders.value, mode);
+            const url = new URL(request.url);
+            request.init.redirect = follow.checked ? 'follow' : 'manual';
+            const start = performance.now();
+            const response = await fetch(url, {...request.init, signal: controller.signal});
+            await showResult(result, response, url, start, controller.signal);
         } catch (error) {
-            result.textContent = error.message;
+            if (!dialog.open) return;
+            const message = controller.signal.reason === 'timeout' ? '请求超时（' + seconds + ' 秒）'
+                : controller.signal.aborted ? '已取消请求' : error.message;
+            const pending = result.querySelector('.receiving');
+            const failure = el('div', pending ? '接收正文失败，' + message : message, 'request-error');
+            if (pending) pending.replaceWith(failure);
+            else result.replaceChildren(failure);
+            if (error.message === 'Failed to fetch') result.append(muted('请检查接口地址、网络、跨域凭据配置及重定向目标。'));
         } finally {
+            clearTimeout(timer);
+            controller = null;
             submit.disabled = false;
+            if (dialog.open) result.scrollIntoView({block: 'start'});
         }
     };
+}
+
+function addHeaders(headers, text, mode) {
+    for (const [i, line] of text.split('\n').entries()) {
+        if (!line.trim()) continue;
+        const colon = line.indexOf(':');
+        const name = line.slice(0, colon).trim();
+        if (colon < 1 || !name) throw new Error('附加请求头第 ' + (i + 1) + ' 行应为 名称: 值');
+        setHeader(headers, name, line.slice(colon + 1).trim(), mode);
+    }
+}
+
+function setHeader(headers, name, value, mode) {
+    if (/^(cookie|set-cookie|host|content-length|origin)$/i.test(name)) {
+        throw new Error(name + ' 由浏览器管理');
+    }
+    if (mode === 'multipart' && name.toLowerCase() === 'content-type') {
+        throw new Error('文件表单的 Content-Type 和 boundary 由浏览器生成');
+    }
+    if (headers.has(name)) throw new Error('请求头 ' + name + ' 已设置，请勿重复填写');
+    headers.set(name, value);
 }
 
 function append(target, seen, key, value) {
@@ -302,8 +534,12 @@ function setField(current, keys, value) {
     if (Object.hasOwn(current, key)) throw new Error(conflict);
     current[key] = value;
 }
-function prepareRequest(method, mode, host, path, inputs, raw, source, media) {
+function prepareRequest(method, mode, path, inputs, raw, source, media) {
     const headers = new Headers();
+    if (mode !== 'none' && mode !== 'multipart') {
+        headers.set('Content-Type', {'json':'application/json', 'json-raw':'application/json', form:'application/x-www-form-urlencoded',
+            xml:'application/xml', raw:media}[mode]);
+    }
     const query = new URLSearchParams();
     const route = new Map();
     const form = mode === 'multipart' ? new FormData() : new URLSearchParams();
@@ -319,14 +555,18 @@ function prepareRequest(method, mode, host, path, inputs, raw, source, media) {
         let value = input.value;
         if (format.value === 'null') value = null;
         if (format.value === 'JSON') {
-            value = JSON.parse(value, (_, item) => {
-                if (typeof item === 'number' && Math.abs(item) > Number.MAX_SAFE_INTEGER) {
-                    throw new Error(key + ' 超出安全整数范围，请使用文本或原文模式提交');
-                }
-                return item;
-            });
+            try {
+                value = JSON.parse(value, (_, item) => {
+                    if (typeof item === 'number' && Math.abs(item) > Number.MAX_SAFE_INTEGER) {
+                        throw new Error('超出安全整数范围，请使用文本或原文模式提交');
+                    }
+                    return item;
+                });
+            } catch (error) {
+                throw new Error(from + ' · ' + keys.reduce(joinPath, '') + ' 的 JSON 解析失败，' + error.message);
+            }
         }
-        if (from === 'HEADER') headers.set(key, value);
+        if (from === 'HEADER') setHeader(headers, key, value, mode);
         if (from === 'ROUTE') route.set(key, value);
         if (Object.hasOwn(data, from)) setField(data[from], keys, value);
         if (from === 'POST' || from === 'GET') {
@@ -334,20 +574,16 @@ function prepareRequest(method, mode, host, path, inputs, raw, source, media) {
             append(from === 'POST' ? form : query, textKeys[from], name, value);
         }
     }
-    path = path.replace(/\{([^{}]+)\}/g, (_, key) => {
+    path = path.split('#', 1)[0].replace(/\{([^{}]+)\}/g, (_, key) => {
         if (!route.has(key) || route.get(key) === '') throw new Error('请填写路径参数 ' + key);
         return encodeURIComponent(route.get(key));
     });
-    const url = host + '/' + path.replace(/^\/+/, '') + (query.size ? (path.includes('?') ? '&' : '?') + query : '');
+    const url = path + (query.size ? (path.includes('?') ? '&' : '?') + query : '');
     const init = {method, headers, credentials: 'include'};
-    if (mode === 'multipart') headers.delete('Content-Type');
-    else if (mode !== 'none') {
-        headers.set('Content-Type', {'json':'application/json', 'json-raw':'application/json', form:'application/x-www-form-urlencoded',
-            xml:'application/xml', raw:media}[mode]);
-    }
     if (raw) init.body = source;
     else if (mode === 'json') init.body = JSON.stringify(data.JSON);
     else if (mode === 'form' || mode === 'multipart') init.body = form;
     return {url, init};
 }
+navigation();
 page();

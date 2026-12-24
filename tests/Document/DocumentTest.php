@@ -5,7 +5,9 @@ declare(strict_types=1);
 namespace EasySwoole\HttpAnnotation\Tests\Document;
 
 use EasySwoole\HttpAnnotation\AnnotationChecker;
-use EasySwoole\HttpAnnotation\Attributes\{ApiResponse, ResponseField};
+use EasySwoole\HttpAnnotation\AnnotationController;
+use EasySwoole\HttpAnnotation\Attributes\{Api, ApiGroup, ApiResponse, ResponseField};
+use EasySwoole\HttpAnnotation\Bean\Description\Markdown;
 use EasySwoole\HttpAnnotation\Bean\Example\{FormResponseExample, JsonResponseExample, XmlResponseExample};
 use EasySwoole\HttpAnnotation\Document\{Document, ResponseSchema};
 use EasySwoole\HttpAnnotation\Enum\ResponseType;
@@ -13,6 +15,25 @@ use EasySwoole\HttpAnnotation\Exception\Annotation;
 use EasySwoole\HttpAnnotation\Tests\Document\Fixtures\Orders;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
+
+#[ApiGroup('Admin')]
+class AdminLookup extends AnnotationController
+{
+    #[Api]
+    public function detail(): void {}
+}
+
+final class UngroupedLookup extends AdminLookup {}
+
+#[ApiGroup('Admin')]
+final class AdminSearch extends AnnotationController
+{
+    #[Api]
+    public function search(): void {}
+}
+
+#[ApiGroup('Admin.User')]
+final class UserLookup extends AdminLookup {}
 
 final class ResponseTypes
 {
@@ -30,16 +51,70 @@ final class DocumentTest extends TestCase
 {
     private function document(): Document
     {
-        return new Document(__DIR__ . '/Fixtures', __NAMESPACE__ . '\Fixtures');
+        return new Document(__DIR__ . '/Fixtures/Orders.php', __NAMESPACE__ . '\Fixtures');
+    }
+
+    public function testActionNamesAreUniqueOnlyWithinTheFullDeclaredGroup(): void
+    {
+        $doc = new Document(__FILE__);
+        $doc->getConfig()->setPathMap([
+            AdminLookup::class => ['detail' => '/same'],
+            AdminSearch::class => ['search' => '/same'],
+            UserLookup::class => ['detail' => '/same'],
+        ]);
+        $groups = $doc->scan()->groups;
+        self::assertSame([AdminLookup::class, AdminSearch::class, UserLookup::class], array_column($groups, 'controller'));
+        self::assertSame(['Admin', 'Admin', 'Admin.User'], array_column($groups, 'groupName'));
+        $apis = array_merge(...array_column($groups, 'apis'));
+        self::assertSame(['detail', 'search', 'detail'], array_column($apis, 'action'));
+        self::assertSame(['/same', '/same', '/same'], array_column($apis, 'path'));
+        self::assertEquals($groups, $doc->scan()->groups);
     }
 
     public function testUnmatchedRootKeepsFullNamespaceAndHonorsPathMap(): void
     {
-        $doc = new Document(__DIR__ . '/Fixtures', 'App\HttpController');
+        $doc = new Document(__DIR__ . '/Fixtures/Orders.php', 'App\HttpController');
         $doc->getConfig()->setPathMap([Orders::class => ['create' => '/orders/{id}']]);
         [$index, $create] = $doc->scan()->groups[0]->apis;
         self::assertSame('/easySwoole/httpAnnotation/tests/document/fixtures/orders/', $index->path);
         self::assertSame('/orders/{id}', $create->path);
+    }
+
+    public function testDocumentIncludesOnlyEffectiveOnRequestInputsInExecutionOrder(): void
+    {
+        $group = (new Document(__DIR__ . '/Fixtures/Accounts.php'))->scan()->groups[0];
+        $apis = array_column($group->apis, null, 'action');
+        $update = $apis['update']->request['fields'];
+        self::assertSame(['checkTenant', 'checkLogin', 'update'], array_column($update, 'method'));
+        self::assertSame(['X-Tenant', 'X-Token', 'name'], array_column($update, 'key'));
+        self::assertSame('租户编号', $update[0]['description']);
+        $login = $apis['login']->request['fields'];
+        self::assertSame(['checkTenant', 'login'], array_column($login, 'method'));
+        self::assertSame(['X-Tenant', 'account'], array_column($login, 'key'));
+        self::assertSame([], $apis['ping']->request['fields']);
+    }
+
+    public function testHtmlRendersIndependentMarkdownAndPreservesExampleNumbers(): void
+    {
+        $doc = new Document(__DIR__ . '/Fixtures/Accounts.php');
+        $doc->getConfig()->setDescription(new Markdown(__DIR__ . '/Fixtures/intro.md'));
+        $project = $doc->scan();
+        $group = $project->groups[0];
+        $apis = array_column($group->apis, null, 'action');
+        $request = $apis['update']->examples[0]['request'];
+        self::assertSame(['id' => 9007199254740993], $request['route']);
+        self::assertSame(['ids' => [9007199254740993], 'amount' => 1.0], $request['query']);
+        self::assertNull($apis['login']->description);
+        self::assertSame(1, preg_match('~id="data">(.*?)</script>~s', $doc->scan2Html(), $match));
+        $data = json_decode($match[1], true, flags: JSON_THROW_ON_ERROR);
+        foreach ([[$project, '订单'], [$group, '账户管理'], [$apis['update'], '修改名称']] as [$node, $heading]) {
+            self::assertTrue($node->isMarkdown);
+            self::assertStringContainsString("<strong>$heading</strong>", $data['markdown'][$node->description]);
+        }
+        $params = $data['exampleParams'][$group->controller . '::update'][0];
+        self::assertStringContainsString('9007199254740993', $params['route']);
+        self::assertStringContainsString('9007199254740993', $params['query']);
+        self::assertStringContainsString('"amount": 1.0', $params['query']);
     }
 
     public function testScanAndIsolation(): void
