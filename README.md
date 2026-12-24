@@ -1,6 +1,6 @@
 # EasySwoole HTTP Annotation 5.x
 
-基于 PHP 8.2+、Swoole 6.2+ 与 EasySwoole HTTP 4.x。设计约定及完整验收场景见 [RFC-0001 Revision 58](RFC.md)。
+基于 PHP 8.2+、Swoole 6.2+ 与 EasySwoole HTTP 4.x。可从[架构与执行流程](design.md)了解一次请求如何处理，设计约定及完整验收场景见 [RFC-0001 Revision 58](RFC.md)。
 
 ## 本地验证
 
