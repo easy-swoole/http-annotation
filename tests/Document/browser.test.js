@@ -14,12 +14,32 @@ async function checkPage() {
     const checks = {};
     // Keep Chrome's virtual clock from skipping past pending Blob reads.
     const tick = setInterval(() => {}, 5);
+    function visit(hash) {
+        history.replaceState(null, '', hash);
+        window.dispatchEvent(new HashChangeEvent('hashchange'));
+    }
     function open(action) {
         const link = all('nav a').find(a => a.lastChild.textContent === action);
-        history.replaceState(null, '', link.hash);
-        window.dispatchEvent(new HashChangeEvent('hashchange'));
+        visit(link.hash);
         return link;
     }
+    checks.home = find('nav a.active').hash === '#project' && find('main strong').textContent === '商户服务'
+        && !find('.try-open') && !find('.fields');
+    const [groupLink, actionLink] = all('main a').map(link => link.hash);
+    checks.links = decodeURIComponent(groupLink) === '#group/后台.账户'
+        && decodeURIComponent(actionLink) === '#api/后台.账户/update';
+    const admin = all('nav details').find(folder => folder.firstChild.textContent === '后台');
+    checks.parentFirst = decodeURIComponent(admin.children[1].hash) === '#group/后台'
+        && decodeURIComponent(admin.children[2].hash) === '#api/后台/overview' && admin.children[3].matches('details')
+        && all('nav details').find(folder => folder.firstChild.textContent === '业务').children[1].matches('details');
+    visit(groupLink);
+    checks.group = find('nav a.active').hash === groupLink && find('main strong').textContent === '账户管理'
+        && !find('main').textContent.includes('后台公共说明') && !find('.try-open');
+    visit('#0');
+    checks.unknown = find('h1').textContent === '页面不存在' && !find('nav a.active') && !find('.try-open');
+    visit(actionLink);
+    checks.detail = find('nav a.active').hash === actionLink && find('main a').hash === groupLink;
+    visit('#project');
     const orders = all('nav details').find(group => group.firstChild.textContent === '订单');
     orders.open = false;
     const update = open('update');
@@ -28,11 +48,15 @@ async function checkPage() {
     const search = find('#search');
     search.value = 'reconciliation';
     search.dispatchEvent(new Event('input'));
-    checks.search = all('nav a').length === 1 && find('nav .active').lastChild.textContent === 'update';
+    checks.search = update.hash === location.hash && all('nav a').length === 1 && find('nav .active').lastChild.textContent === 'update';
+    const detail = find('.endpoint');
+    search.value = '项目说明';
+    search.dispatchEvent(new Event('input'));
+    checks.filter = all('nav a').length === 1 && find('nav a').hash === '#project' && detail.isConnected;
     search.value = '';
     search.dispatchEvent(new Event('input'));
     checks.restored = !all('nav details').find(group => group.firstChild.textContent === '订单').open;
-    checks.markdown = all('main strong').map(n => n.textContent).join() === '订单,账户管理,修改名称';
+    checks.markdown = all('main strong').map(n => n.textContent).join() === '修改名称';
     const params = all('.example pre');
     checks.examples = params.length === 2 && params.every(p => p.textContent.includes('9007199254740993'));
     checks.requestOnly = find('.example summary .status').textContent === '仅请求';
@@ -205,7 +229,7 @@ test('desktop Chrome renders the standalone document and switches actions', t =>
         use EasySwoole\HttpAnnotation\Document\Document;
         use EasySwoole\HttpAnnotation\Tests\Document\Fixtures\Accounts;
         $doc = new Document('tests/Document/Fixtures', 'EasySwoole\HttpAnnotation\Tests\Document\Fixtures');
-        $doc->getConfig()->setDescription(new Markdown('tests/Document/Fixtures/intro.md'));
+        $doc->getConfig()->setDescription(new Markdown('tests/Document/Fixtures/project.md'));
         $doc->getConfig()->setPathMap([Accounts::class => ['update' => '/reconciliation/' . str_repeat('x', 100)]]);
         echo $doc->scan2Html();
     `], {cwd: join(__dirname, '../..'), encoding: 'utf8'});

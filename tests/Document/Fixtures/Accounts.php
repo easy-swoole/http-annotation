@@ -53,3 +53,11 @@ final class Accounts extends AccountBase
     #[Api(ignoreOnRequest: ['checkTenant', 'checkLogin'])]
     public function ping(): void {}
 }
+
+// The child controller above is discovered before its parent directory.
+#[ApiGroup('后台', description: '后台公共说明')]
+final class Dashboard extends AnnotationController
+{
+    #[Api]
+    public function overview(): void {}
+}

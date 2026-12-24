@@ -90,7 +90,7 @@ $document->getConfig()->setProjectName('订单服务');
 file_put_contents(__DIR__ . '/orders.html', $document->scan2Html());
 ```
 
-`scan()` 返回可直接 JSON 编码的文档对象。仅具体类自身标有 `#[ApiGroup]` 时收录接口。同一完整分组下的 action 名必须唯一，文档扫描冲突时会指出分组名和两个控制器方法。路径映射只影响展示和在线调试，路由仍由应用注册。调试页会按用户操作发出真实请求。
+`scan()` 返回可直接 JSON 编码的文档对象。只收录自身标有 `#[ApiGroup]` 且有生效接口的具体控制器。同一次扫描中，完整分组名必须唯一，区分大小写。冲突时会指出分组名和两个控制器类名。可以同时使用 `Admin.Order` 和 `Admin.Order.Refund`，两组都能定义 `detail`。路径映射只影响展示和在线调试，路由仍由应用注册。调试页会按用户操作发出真实请求。
 
 `Document` 默认移除 `App\HttpController` 前缀。项目使用其他根命名空间时，通过第二个构造参数 `controllerNameSpace` 指定。前缀不匹配时默认路径保留完整命名空间，`pathMap` 指定的路径优先。
 
@@ -104,11 +104,22 @@ file_put_contents(__DIR__ . '/orders.html', $document->scan2Html());
 
 | 适用范围 | 写法 |
 | --- | --- |
-| 全部接口 | `$document->getConfig()->setDescription(new Markdown(__DIR__ . '/docs/project.md'))`，在生成前设置 |
-| 当前控制器 | `#[ApiGroup('业务.订单', description: new Markdown(__DIR__ . '/docs/orders.md'))]` |
+| 项目说明 | `$document->getConfig()->setDescription(new Markdown(__DIR__ . '/docs/project.md'))`，在生成前设置 |
+| 分组说明 | `#[ApiGroup('业务.订单', description: new Markdown(__DIR__ . '/docs/orders.md'))]` |
 | 当前接口 | `#[Api(description: new Markdown(__DIR__ . '/docs/create.md'))]` |
 
 `Markdown` 的完整类名为 `EasySwoole\HttpAnnotation\Bean\Description\Markdown`。请求参数按执行顺序展示生效的 `#[OnRequest]` 参数和 action 参数。`#[Api(ignoreOnRequest: ['checkLogin'])]` 只移除该前置方法的参数，其余前置方法的参数继续显示。参见[账户示例](tests/Document/Fixtures/Accounts.php)。
+
+项目说明是独立首页，未设置时默认打开首个接口。分组说明固定在所属目录的第一项，也可点击接口详情顶部的分组名查看。仅作目录的上级节点没有说明页。接口说明直接显示在请求路径下。
+
+可以直接复制侧栏链接，也可以在 Markdown 中引用其他页面。例如上面的订单分组中有 `create` 方法时，可按以下顺序引导读者。
+
+```markdown
+1. 阅读[项目说明](#project)和[订单说明](#group/业务.订单)。
+2. 调用[创建订单](#api/业务.订单/create)。
+```
+
+链接使用完整分组名和方法名，调整扫描顺序或请求路径不会改变链接。旧的数字链接需要重新复制。
 
 ### 立即尝试
 

@@ -3,7 +3,22 @@ const {doc, markdown, exampleParams} = JSON.parse(document.getElementById('data'
 const main = document.querySelector('main');
 const nav = document.querySelector('nav');
 const search = document.getElementById('search');
-const entries = doc.groups.flatMap(group => group.apis.map(api => ({group, api})));
+const groupHash = group => '#group/' + encodeURIComponent(group.groupName);
+const pages = new Map();
+let home = '';
+if (doc.description?.trim()) {
+    home = '#project';
+    pages.set(home, {title: '项目说明'});
+}
+for (const group of doc.groups) {
+    if (group.description?.trim()) pages.set(groupHash(group), {group, title: '分组说明'});
+    for (const api of group.apis) {
+        const hash = '#api/' + encodeURIComponent(group.groupName) + '/' + encodeURIComponent(api.action);
+        pages.set(hash, {group, api});
+        home ||= hash;
+    }
+}
+
 const defaultHost = doc.host || (location.protocol === 'file:' ? '' : location.origin);
 let projectHost = defaultHost;
 
@@ -37,12 +52,12 @@ function navigation() {
     }
     nav.replaceChildren();
     const groups = new Map();
-    entries.forEach(({group, api}, i) => {
-        const match = [group.groupName, group.controller, api.action, api.path, api.method, api.description].join(' ');
-        if (!match.toLowerCase().includes(filter)) return;
+    for (const [hash, {group, api, title}] of pages) {
+        const match = [group?.groupName, group?.controller, title, api?.action, api?.path, api?.method, api?.description];
+        if (filter && !match.join(' ').toLowerCase().includes(filter)) continue;
         let parent = nav;
         let path = '';
-        for (const name of group.groupName.split('.')) {
+        for (const name of group?.groupName.split('.') ?? []) {
             path += '.' + name;
             if (!groups.has(path)) {
                 const folder = el('details');
@@ -55,18 +70,28 @@ function navigation() {
             parent = groups.get(path);
         }
         const link = el('a');
-        link.href = '#' + i;
-        link.title = api.method + ' ' + api.path + '\n' + group.controller + '::' + api.action;
-        link.append(verb(api.method), el('span', api.action));
-        parent.append(link);
-    });
+        link.href = hash;
+        if (api) {
+            link.title = api.method + ' ' + api.path + '\n' + group.controller + '::' + api.action;
+            link.append(verb(api.method), el('span', api.action));
+            parent.insertBefore(link, parent.querySelector(':scope > details'));
+        } else {
+            link.className = 'guide';
+            link.textContent = title;
+            // Child groups may have been scanned before their parent.
+            if (group) parent.firstElementChild.after(link);
+            else nav.append(link);
+        }
+    }
     if (!filter) closedBeforeSearch = null;
-    if (!groups.size) nav.append(muted('没有匹配的接口'));
+    if (!nav.firstChild && filter) nav.append(muted('没有匹配的页面'));
 }
 
-function selectAction(i) {
+function selectPage() {
     nav.querySelector('a.active')?.classList.remove('active');
-    const link = nav.querySelector('a[href="#' + i + '"]');
+    const hash = location.hash || home;
+    if (!pages.has(hash)) return;
+    const link = nav.querySelector('a[href="' + hash + '"]');
     if (!link) return;
     link.classList.add('active');
     for (let folder = link.parentNode; folder !== nav; folder = folder.parentNode) folder.open = true;
@@ -262,18 +287,37 @@ function examples(api, params) {
     }
 }
 function page() {
-    const i = Number(location.hash.slice(1)) || 0;
-    selectAction(i);
+    selectPage();
     main.querySelector('.debug[open]')?.close();
     main.replaceChildren();
-    describe(main, doc);
-    if (!entries[i]) {
-        main.append(el('h1', '暂无接口'));
+    const entry = pages.get(location.hash || home);
+    if (!entry) {
+        main.append(el('h1', location.hash ? '页面不存在' : '暂无接口'));
         return;
     }
-    const {api, group} = entries[i];
-    main.append(muted(group.groupName + '  /  ' + group.controller + '::' + api.action));
-    describe(main, group);
+    if (entry.api) renderApi(entry.group, entry.api);
+    else renderDescription(entry.group, entry.title);
+    window.scrollTo(0, 0);
+}
+
+function renderDescription(group, title) {
+    main.append(muted(group?.groupName ?? doc.projectName), el('h1', title));
+    describe(main, group ?? doc);
+}
+
+function renderApi(group, api) {
+    const path = muted('');
+    const hash = groupHash(group);
+    if (pages.has(hash)) {
+        const link = el('a', group.groupName);
+        link.href = hash;
+        link.title = '查看分组说明';
+        path.append(link);
+    } else {
+        path.append(group.groupName);
+    }
+    path.append(' / ' + group.controller + '::' + api.action);
+    main.append(path);
     const heading = el('h1');
     heading.append(verb(api.method), api.path);
     if (api.deprecated) heading.append(el('span', '已弃用', 'flag'));
@@ -300,11 +344,10 @@ function page() {
     }
     examples(api, exampleParams[group.controller + '::' + api.action]);
     foldNotes();
-    window.scrollTo(0, 0);
 }
 search.oninput = () => {
     navigation();
-    selectAction(Number(location.hash.slice(1)) || 0);
+    selectPage();
 };
 window.onhashchange = page;
 window.onresize = foldNotes;

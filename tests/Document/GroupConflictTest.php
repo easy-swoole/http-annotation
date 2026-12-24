@@ -26,25 +26,25 @@ final class ChannelLookup extends LookupBase {}
 final class ChannelEditor extends AnnotationController
 {
     #[Api(HttpMethod::POST)]
-    public function detail(): void {}
+    public function edit(): void {}
 }
 
 final class GroupConflictTest extends TestCase
 {
     #[TestWith(['scan'])]
     #[TestWith(['scan2Html'])]
-    public function testConflictIdentifiesBothConcreteActions(string $entry): void
+    public function testConflictIdentifiesBothConcreteControllersEvenForDifferentActions(string $entry): void
     {
         AnnotationChecker::check(__FILE__);
         $doc = new Document(__FILE__);
-        $doc->getConfig()->setPathMap([ChannelEditor::class => ['detail' => '/edit']]);
+        $doc->getConfig()->setPathMap([ChannelEditor::class => ['edit' => '/edit']]);
         try {
             $doc->$entry();
-            self::fail('Expected duplicate action in the same group');
+            self::fail('Expected duplicate group');
         } catch (Annotation $error) {
             self::assertStringContainsString('Admin.PayChannel', $error->getMessage());
-            self::assertStringContainsString(ChannelLookup::class . '::detail', $error->getMessage());
-            self::assertStringContainsString(ChannelEditor::class . '::detail', $error->getMessage());
+            self::assertStringContainsString(ChannelLookup::class, $error->getMessage());
+            self::assertStringContainsString(ChannelEditor::class, $error->getMessage());
         }
     }
 }

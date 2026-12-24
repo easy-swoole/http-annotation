@@ -41,7 +41,6 @@ final class Document
         $requests = new RequestSchema(new RuleDescription($this->config->getRuleDescriptions()));
         $responses = new ResponseSchema();
         $groups = [];
-        $owners = [];
         foreach (ControllerScanner::classes($this->directory) as $class) {
             $reflection = ReflectionCache::getClassReflection($class);
             $group = FieldScanner::attribute($reflection, ApiGroup::class);
@@ -49,17 +48,20 @@ final class Document
                 continue;
             }
             $controller = ControllerSchema::get($class);
+            if (!$controller->actions) {
+                continue;
+            }
+            $groupName = $group->groupName;
+            if (isset($groups[$groupName])) {
+                throw new Annotation("ApiGroup '{$groupName}' 重复声明：{$groups[$groupName]->controller} 与 {$class}");
+            }
+
             $apis = [];
             $location = "$class ApiGroup";
             try {
                 $info = FieldFormat::description($group->description);
                 foreach ($controller->actions as $name => $action) {
                     $location = "$class::$name";
-                    if (isset($owners[$group->groupName][$name])) {
-                        $first = $owners[$group->groupName][$name];
-                        throw new Annotation("ApiGroup '{$group->groupName}' 中的同名接口与 $first 冲突");
-                    }
-                    $owners[$group->groupName][$name] = $location;
                     $method = $reflection->getMethod($name);
                     $api = $action->api;
                     $description = FieldFormat::description($api->description);
@@ -80,16 +82,14 @@ final class Document
                         $request, $schemas, $examples,
                     );
                 }
-                if ($apis) {
-                    $groups[] = new GroupDto($class, $group->groupName, $info['description'], $info['isMarkdown'], $apis);
-                }
+                $groups[$groupName] = new GroupDto($class, $groupName, $info['description'], $info['isMarkdown'], $apis);
             } catch (Throwable $error) {
                 throw new Annotation($location . ': ' . $error->getMessage(), previous: $error);
             }
         }
         $info = FieldFormat::description($this->config->getDescription());
         return new DocumentDto($this->config->getProjectName(), $this->config->getHost(),
-            $info['description'], $info['isMarkdown'], $groups);
+            $info['description'], $info['isMarkdown'], array_values($groups));
     }
 
     private function buildRequestPath(string $class, string $action): string

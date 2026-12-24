@@ -9,8 +9,8 @@
 <body>
 <aside>
 <header><span class="mark">{ }</span><strong>{{title}}</strong></header>
-<input id="search" type="search" placeholder="搜索接口、路径或分组" aria-label="搜索接口">
-<nav aria-label="接口导航"></nav>
+<input id="search" type="search" placeholder="搜索接口、路径、分组或说明" aria-label="搜索文档">
+<nav aria-label="文档导航"></nav>
 </aside>
 <main></main>
 <template id="try-template">

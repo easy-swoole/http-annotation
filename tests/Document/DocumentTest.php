@@ -26,6 +26,9 @@ class AdminLookup extends AnnotationController
 final class UngroupedLookup extends AdminLookup {}
 
 #[ApiGroup('Admin')]
+final class EmptyAdmin extends AnnotationController {}
+
+#[ApiGroup('admin')]
 final class AdminSearch extends AnnotationController
 {
     #[Api]
@@ -54,7 +57,7 @@ final class DocumentTest extends TestCase
         return new Document(__DIR__ . '/Fixtures/Orders.php', __NAMESPACE__ . '\Fixtures');
     }
 
-    public function testActionNamesAreUniqueOnlyWithinTheFullDeclaredGroup(): void
+    public function testGroupsAreCaseSensitiveAndAllowSharedPrefixesAndEmptyControllers(): void
     {
         $doc = new Document(__FILE__);
         $doc->getConfig()->setPathMap([
@@ -64,7 +67,7 @@ final class DocumentTest extends TestCase
         ]);
         $groups = $doc->scan()->groups;
         self::assertSame([AdminLookup::class, AdminSearch::class, UserLookup::class], array_column($groups, 'controller'));
-        self::assertSame(['Admin', 'Admin', 'Admin.User'], array_column($groups, 'groupName'));
+        self::assertSame(['Admin', 'admin', 'Admin.User'], array_column($groups, 'groupName'));
         $apis = array_merge(...array_column($groups, 'apis'));
         self::assertSame(['detail', 'search', 'detail'], array_column($apis, 'action'));
         self::assertSame(['/same', '/same', '/same'], array_column($apis, 'path'));

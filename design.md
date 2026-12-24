@@ -376,10 +376,11 @@ XML 文档树属于当前 `RequestInput`，libxml 的错误缓冲区则可能由
 ```mermaid
 flowchart TD
     C["具体控制器与 ApiGroup"] --> A["已解析的 action 定义"]
-    A --> Q["请求字段与规则"]
-    A --> R["响应结构"]
-    A --> E["报文示例"]
-    A --> P["路径映射"]
+    A --> G["跳过空控制器，检查完整分组名"]
+    G --> Q["请求字段与规则"]
+    G --> R["响应结构"]
+    G --> E["报文示例"]
+    G --> P["路径映射"]
     Q & R & E & P --> D["DocumentDto"]
     D -->|scan| T["供其他工具读取"]
     D -->|scan2Html| H["独立 HTML 与在线调试"]
@@ -393,6 +394,12 @@ flowchart TD
 | 具体报文 | 可重复的 [ApiExample](src/Attributes/ApiExample.php) | 同一个接口可分别展示成功与失败，示例可单独给出请求或响应 |
 
 [FieldFormat](src/Document/FieldFormat.php) 在 PHP 侧生成默认值与枚举的展示文本，结构化值仍保留原类型。[文档页](src/Document/assets/doc.js) 按来源展示 XML 属性和文本路径。调试时只对按 JSON 格式解析的字段检查安全整数范围，原文正文直接发送。详见[文档调试约定](docs/rfc/document.md#request)。
+
+### 分组与页面如何组织
+
+[Document::scan()](src/Document/Document.php) 按具体控制器读取分组，跳过没有生效 action 的控制器。局部 `$groups` 以完整分组名为键，在解析该组说明和接口文档前检查冲突。已收录的 `GroupDto::controller` 可直接定位另一方。返回前用 `array_values()` 恢复列表，文档 DTO 不存菜单树，运行时不维护分组注册表。
+
+[doc.js](src/Document/assets/doc.js) 加载时用一个 `Map` 索引项目说明、分组说明和接口详情。链接取自页面类型、完整分组名和方法名，详见[导航约定](docs/rfc/document.md#navigation)。`navigation()` 只构造和过滤侧栏，按点号创建目录。分组说明插在目录标题后，直属接口排在子目录前。`page()` 根据 Hash 选择页面，说明页共用 `renderDescription()`，只有 `renderApi()` 创建调试窗口。切换页面会关闭正在使用的调试窗口，搜索不会重新渲染正文。
 
 ### 路由和文档路径为什么要分开
 
@@ -435,12 +442,12 @@ $html = $doc->scan2Html();
 
 规则自带的 `errorMsg` 优先，其次查找当前控制器的 `validationMessages()` 和内置模板。`preHandler` 的普通异常会保留在 `getPrevious()`，对外使用 `input.preHandler` 消息键。Swoole 的协程取消、超时和退出异常原样传播。
 
-在已安装依赖的仓库根目录执行以下命令。第一条只走订单接口，第二条覆盖 PHP 测试，第三条验证浏览器调试请求的构造。
+在已安装依赖的仓库根目录执行以下命令。第一条只走订单接口，第二条覆盖 PHP 测试，第三条验证请求构造并用 Chrome 检查文档导航和交互。
 
 ```sh
 vendor/bin/phpunit tests/Integration/DispatcherTest.php
 vendor/bin/phpunit
-node --test tests/Document/request.test.js
+node --test tests/Document/*.test.js
 ```
 
 新增或修改行为时，可以从 [RFC 验收索引](RFC.md#index) 定位约定，再沿本文对应阶段检查运行时实现、文档输出与测试。

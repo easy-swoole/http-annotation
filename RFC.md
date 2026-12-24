@@ -1,10 +1,10 @@
 # RFC-0001 · HTTP Annotation 5.x
 
-**Revision 62 · Draft · 首版已实现，尚未发布**　[快速上手](README.md) · [设计与执行流程](design.md) · [完整调用示例](docs/rfc/examples.md)
+**Revision 63 · Draft · 首版已实现，尚未发布**　[快速上手](README.md) · [设计与执行流程](design.md) · [完整调用示例](docs/rfc/examples.md)
 
 5.x 用 PHP 方法签名声明请求结构，用字段注解选择来源和约束。控制器决定鉴权、业务处理和响应，组件负责把声明的输入转换成可直接调用的方法参数。
 
-本版更新[接口文档与在线调试](docs/rfc/document.md#请求字段与在线调试)，明确请求头与重定向的处理、大报文预览和文件下载行为。详细规则、示例与验收用例按下表查阅。
+本版明确[文档分组与导航](docs/rfc/document.md#navigation)的完整分组名唯一性、独立说明页和稳定链接。详细规则、示例与验收用例按下表查阅。
 
 <a id="index"></a>
 ## 按业务问题查阅

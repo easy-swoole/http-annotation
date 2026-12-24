@@ -628,11 +628,27 @@ echo $document->scan2Html();
 
 [DocumentDto](../../src/Document/Bean/DocumentDto.php) · [GroupDto](../../src/Document/Bean/GroupDto.php) · [ApiDto](../../src/Document/Bean/ApiDto.php)
 
-每个入选的具体控制器对应一组，`controller` 为完整类名，`action` 为声明原名，`method` 为 HTTP 方法字符串（如 `'GET'`）。不同控制器可以共用完整分组名，同一分组下的 action 原名必须唯一，区分大小写。即使 HTTP 方法或路径不同，重名仍会使 `scan()` 和 `scan2Html()` 抛出 `Annotation`，指出完整分组名和冲突双方的 `具体控制器类名::方法名`。此检查仅限本次文档扫描。没有入选控制器时 `groups` 为空列表。每次生成独立结果，不持有扫描定义、回调或可变的 `Config`。
+<a id="navigation"></a>
 
-**分组导航。** `scan()` 保留平铺列表和完整 `groupName`。仅在生成 HTML 导航时按 `.` 分层。例如 `Admin` 可有自己的接口，同时包含 `Admin.PayChannel.Wechat` 和 `Admin.PayChannel.Alipay` 两个后代。同一分组下的不同 action 共用导航目录。不同完整分组可以有同名 action。
+### 分组与导航
 
-页面面向桌面开发，最小布局宽度为 960px。侧栏固定宽度 280px，搜索框保持可见，目录独立滚动。菜单单行展示 HTTP 方法与 action 名，过长时省略。完整路径可搜索，在详情标题和菜单悬停提示中可见。切换接口时定位当前菜单，保留无关分组的折叠状态。
+每个入选的具体控制器对应一个 `GroupDto`，`controller` 为完整类名，`action` 为声明原名，`method` 为 HTTP 方法字符串（如 `'GET'`）。`scan()` 保留平铺列表，未收录接口时 `groups` 为空列表。每次生成独立结果，不持有扫描定义、回调或可变的 `Config`。
+
+**分组唯一性。** 同一次扫描中，只有自身声明 `#[ApiGroup]` 且有生效 action 的具体控制器占用完整分组名。按声明原名区分大小写，不要求与类名或命名空间一致。同名时 `scan()` 和 `scan2Html()` 均抛出 `Annotation`，指出完整分组名和双方具体类名，即使 action、HTTP 方法或路径不同。不同完整分组可有同名 action。检查不影响 `AnnotationChecker`、HTTP 分发或其他扫描。
+
+**目录与说明。** HTML 按 `.` 分层。`Admin` 可有自己的接口和说明，并包含 `Admin.PayChannel.Wechat` 等后代。仅作为路径前缀的目录没有说明页。各层说明互不继承、合并或重复展示。每个目录依次展示分组说明、直属接口和子目录，不依赖父子控制器的扫描先后。目录名只负责折叠，项目名只作标题。
+
+| 页面 | 入口与内容 | 链接示例 |
+| --- | --- | --- |
+| 项目说明 | 有内容时在侧栏顶部独立展示，作为默认首页 | `#project` |
+| 分组说明 | 有内容时固定为所属目录第一项，先于接口与子目录。接口页顶部的分组名也可点击 | `#group/Admin.Order` |
+| 接口详情 | 保留请求路径下的接口说明、参数、响应、报文示例和立即尝试 | `#api/Admin.Order/create` |
+
+未指定链接时，优先展示项目说明，否则展示扫描顺序中的首个接口，两者都没有则显示“暂无接口”。说明页不显示接口参数和调试入口。无效链接（含旧数字下标）提示页面不存在，不自动打开其他接口。
+
+**文档内链接。** 按完整分组名和 action 名分别进行 URL 编码，保留分隔符 `/`。生成顺序和 `pathMap` 不影响链接，重命名分组或方法会改变链接。Markdown 可直接写 `[订单说明](#group/Admin.Order)` 或 `[创建订单](#api/Admin.Order/create)`。不自动为 Markdown 标题生成锚点或目录。
+
+页面面向桌面开发，最小布局宽度为 960px。侧栏固定宽度 280px，搜索框保持可见，目录独立滚动。菜单单行展示 HTTP 方法与 action 名，过长时省略。完整路径可搜索，在详情标题和菜单悬停提示中可见。搜索只筛选菜单，当前正文保持不变。切换页面时定位当前菜单，保留无关分组的折叠状态。
 
 **项目配置。** `Config::setProjectName(string $name)`、`setHost(string $host)` 和 `setDescription(string|Text|Markdown $description)` 分别设置项目名、调试服务地址和公共说明。未配置时对应属性为 `null`。项目说明与分组、接口说明沿用[注解约定](controller.md#attributes)的规则。`host` 只在调试时作为服务地址前缀，与 `path` 之间保留一个斜杠。未设置时按页面同源地址请求。`pathMap` 仍只决定 `path`，不写入服务地址。
 
@@ -818,11 +834,13 @@ foreach ($api->request['fields'] as $field) {
 | 不同分组的 `Passage::detail` 和 `Passage\Index::detail` 默认路径相同。只映射前者，另带一条未扫描控制器的配置 | 两个接口均保留。前者展示 `/passage/detail/{id}.html`，后者仍为 `/passage/detail`。未使用的条目无影响 |
 | 两个文档实例先后扫描同一个控制器，仅第一个设置 `pathMap`。再交换顺序 | 两者复用同一 `ControllerSchema`，第二个始终输出默认路径。文档生成期间 `Router::initialize` 调用次数为 0，HTTP 分发不变 |
 | [响应文档](#description) `list` 和 `create` 都映射到 `/orders` | `DocumentDto` 和 HTML 各有 GET、POST 两个接口，每项只有一个 `path`，字段与方法各自对应 |
-| 两个控制器同属 `Admin.PayChannel`，各自有 `detail`，其中一个继承自父类 | 文档扫描失败，错误包含 `Admin.PayChannel` 和两个具体类的 `::detail`。改变 HTTP 方法或 `pathMap` 仍冲突，不影响 `AnnotationChecker` 或 HTTP 分发 |
-| 两个控制器同属 `Admin`，分别定义 `detail` 和 `search`，另有 `Admin.User` 下的 `detail` | 同一文档的三个接口均保留，即使映射到同一路径。重复生成结果一致 |
-| `Admin`、`Admin.PayChannel.Wechat`、`Admin.PayChannel.Alipay` 均有接口 | `scan()` 保留三个完整名称。HTML 的 `Admin` 同时展示自己的接口和 `PayChannel` 子目录，后者包含两个分支 |
+| 两个具体控制器同属 `Admin.PayChannel`，一个继承 `detail`，另一个声明不同方法 | 扫描失败，错误包含完整分组名和两个具体类名。改变 HTTP 方法或 `pathMap` 仍冲突，独立的声明检查和分发不受影响 |
+| 同一分组另有无有效接口的控制器，另测两个不同完整分组都定义 `detail` 且映射到同一路径 | 空控制器不占用名称，两个接口均保留。重复生成结果一致 |
+| 先扫描 `Admin.PayChannel.Wechat`、再扫描 `Admin`，两者都有说明 | `Admin` 的说明和直属接口依次排在子目录前，纯目录 `PayChannel` 没有说明入口。子分组只展示自己的说明 |
+| 有项目说明时直接打开文档，再分别测试无项目说明、没有接口、两者均无 | 首选项目说明，否则打开首个接口。仅有项目说明仍可阅读，两者均无显示“暂无接口” |
+| 通过 Markdown 访问分组与接口，更改扫描顺序和 `pathMap` 后按原链接打开 | 仍定位到同一页面。中文分组名可用，未知链接和旧数字下标均不会打开首个接口 |
 | 映射一条超过 100 个字符的路径，折叠其他目录后切换接口，再用路径片段搜索 | 菜单保持单行，悬停与详情展示完整路径，搜索命中对应 action。直接打开接口链接时选中项可见 |
-| [账户示例](../../tests/Document/Fixtures/Accounts.php)依次访问 `update`、`login`、`ping` | 前两级说明保留，只有 `update` 显示专属 Markdown。请求说明和调试区依次包含两项前置参数、仅租户参数、无前置参数。action 自身参数不受豁免影响 |
+| [账户示例](../../tests/Document/Fixtures/Accounts.php)依次访问 `update`、`login`、`ping` | 项目与分组说明仅在各自页面展示，点击详情页的分组名可查看分组说明。只有 `update` 显示专属 Markdown。请求说明和调试区依次包含两项前置参数、仅租户参数、无前置参数。action 自身参数不受豁免影响 |
 | 调试字段先选择 `null` 再切换为 JSON 并输入损坏的值 | 选择 `null` 时禁用文本输入，切回 JSON 后恢复可编辑。解析失败时指出来源和完整字段路径，停止发送 |
 | 本地打开文档，不配置 `host`。点击“立即尝试”，再填写完整地址并发送，服务返回 422 | 打开时不发送，仅有相对路径时提示补全地址。填写后按接口方法发送，显示 422、耗时、可读响应头与原始正文 |
 | 设置项目地址，覆写某个接口的 URL，附加 `Authorization` 并勾选 `HEADER.X-Tenant`，发送后切换接口 | 两个请求头均发送。新接口使用项目地址，未带入先前的请求头或覆写 URL |
