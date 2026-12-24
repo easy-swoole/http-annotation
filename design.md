@@ -17,6 +17,8 @@
 | 哪些值应当写入数据库 | [AbstractDto](src/Bean/AbstractDto.php) 与调用方 | 当前 DTO 的提交记录、当前属性值和业务白名单 |
 | 接口文档向调用者展示什么 | [Document](src/Document/Document.php) | 一次扫描生成的文档数据 |
 
+HTTP 组件可独立运行，注解控制器依赖 HTTP 提供的生命周期。`Schema` 负责声明检查和类型转换，无需绑定器或消息处理器。共享定义不保存本次请求、绑定结果或消息回调。各验证器独立实现规则，通过 `ValidateRequest` 读取本次校验的值，不反查控制器或请求。
+
 <a id="request"></a>
 ## 1. 从订单请求到更新字段
 
@@ -70,7 +72,10 @@ flowchart TD
     HTTP["请求到达具体控制器"] --> CS["ControllerSchema::get"]
     Check["AnnotationChecker::check"] --> Scan["ControllerScanner 发现控制器"]
     Doc["Document::scan"] --> Scan
-    Scan --> CS
+    Scan -->|主动检查全部具体控制器| CS
+    Scan -->|文档生成| Group{"声明 ApiGroup？"}
+    Group -->|是| CS
+    Group -->|否| Skip["跳过该控制器"]
     CS --> A["每个 action 的 ActionDefinition"]
     A --> M["前置方法与 action 的 MethodDefinition"]
     M -->|普通形参| F["FieldScanner 解析字段"]
@@ -81,7 +86,7 @@ flowchart TD
     FD -->|嵌套对象或对象列表| DS
 ```
 
-HTTP 已经知道要执行哪个控制器，首次使用时只解析相关声明。离线检查与文档生成需要先找出控制器。[ControllerScanner](src/Schema/ControllerScanner.php) 接收文件或目录，按确定顺序读取 PHP 文件，通过 `PhpToken` 识别类名，结合自动加载和反射核对声明文件，筛选可实例化的注解控制器。单个文件可以定义多个类。
+HTTP 已经选定具体控制器，首次使用时扫描该类的全部运行时声明。即使请求只访问 `detail`，同类 `update` 的声明错误也会阻止本次分发。离线检查与文档生成需要先找出控制器。[ControllerScanner](src/Schema/ControllerScanner.php) 接收文件或目录，按确定顺序读取 PHP 文件，通过 `PhpToken` 识别类名，结合自动加载和反射核对声明文件，筛选可实例化的注解控制器。单个文件可以定义多个类。
 
 | 定义 | 扫描时决定的事项 | 运行时的使用者 |
 | --- | --- | --- |
@@ -219,7 +224,9 @@ flowchart TD
 | `validationValue()` | 底层整数 `1`，可与规则参数严格比较 | 按需转成 `['id' => '7']`，父层规则可读取 |
 | `deliveredValue` | 枚举 case | 子 DTO 实例，子字段按自身声明转换 |
 
-普通标量通常可以复用同一个值。对象和数组按需生成校验视图，`containerType()` 从准备值判断容器形态，使 JSON 的 `{}` 和 `[]` 转成相同 PHP 空数组后仍能区分。枚举列表给规则提供底层值列表，交给业务的是枚举实例列表。DTO 列表则按下标逐个绑定子对象，错误路径保留出错项的位置。
+普通形参按位置交付，不额外创建根 DTO 或顶层提交集合。其中的 DTO 字段仍按各自实例登记提交状态。
+
+普通标量通常可以复用同一个值。对象和数组按需生成校验视图，`containerType()` 从准备值判断容器形态，使 JSON 的 `{}` 和 `[]` 转成相同 PHP 空数组后仍能区分。枚举列表给规则提供底层值列表，交给业务的是枚举实例列表。交付普通列表时复用已有数组。标量与枚举列表返回准备值，无元素类型的列表返回校验值。只有 DTO 列表在交付时按下标逐个绑定子对象并组装新列表，错误路径保留出错项的位置。
 
 ### 预处理、跳过和交付是三个决定
 
@@ -364,7 +371,7 @@ XML 文档树属于当前 `RequestInput`，libxml 的错误缓冲区则可能由
 <a id="document"></a>
 ## 8. 文档如何复用运行时声明
 
-[Document::scan()](src/Document/Document.php) 从指定目录发现带 `#[ApiGroup]` 的具体控制器。文档使用与实际分发相同的 action 定义，因此继承的鉴权参数、接口豁免和默认来源都可以反映到请求说明中。生成文档时不调用鉴权、预处理、校验或业务方法。
+[Document::scan()](src/Document/Document.php) 从指定目录发现带 `#[ApiGroup]` 的具体控制器。文档只读实际分发使用的 action 定义，因此继承的鉴权参数、接口豁免和默认来源都可以反映到请求说明中。生成文档时不调用鉴权、预处理、校验或业务方法。
 
 ```mermaid
 flowchart TD
@@ -384,6 +391,8 @@ flowchart TD
 | 规则说明 | [RuleDescription](src/Document/RuleDescription.php) 与可配置模板 | 解释约束。失败时给调用方的消息由 [ValidationMessage](src/Binding/ValidationMessage.php) 负责 |
 | 响应结构 | [ApiResponse](src/Attributes/ApiResponse.php)、[ResponseField](src/Attributes/ResponseField.php) 与 [ResponseSchema](src/Document/ResponseSchema.php) | 描述状态、头、正文及列表项。控制器自行决定实际报文结构 |
 | 具体报文 | 可重复的 [ApiExample](src/Attributes/ApiExample.php) | 同一个接口可分别展示成功与失败，示例可单独给出请求或响应 |
+
+[FieldFormat](src/Document/FieldFormat.php) 在 PHP 侧生成默认值与枚举的展示文本，结构化值仍保留原类型。[文档页](src/Document/assets/doc.js) 按来源展示 XML 属性和文本路径。调试时只对按 JSON 格式解析的字段检查安全整数范围，原文正文直接发送。详见[文档调试约定](docs/rfc/document.md#request)。
 
 ### 路由和文档路径为什么要分开
 

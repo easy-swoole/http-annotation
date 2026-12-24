@@ -1,10 +1,10 @@
 # RFC-0001 · HTTP Annotation 5.x
 
-**Revision 59 · Draft · 首版已实现，尚未发布**　[快速上手](README.md) · [设计与执行流程](design.md) · [完整调用示例](docs/rfc/examples.md)
+**Revision 61 · Draft · 首版已实现，尚未发布**　[快速上手](README.md) · [设计与执行流程](design.md) · [完整调用示例](docs/rfc/examples.md)
 
 5.x 用 PHP 方法签名声明请求结构，用字段注解选择来源和约束。控制器决定鉴权、业务处理和响应，组件负责把声明的输入转换成可直接调用的方法参数。
 
-本次只整理文档，沿用 Revision 58 的行为。正文给出核心契约，下表链接到同一份 RFC 的详细规则、输入输出对照与验收用例。
+本版明确 `Decimal` 的浮点数精度、`IsFile` 的扩展名大小写和 `DateDiffWithField` 的正数上限，并补充[错误消息与文档说明的占位符约定](docs/rfc/binding.md#placeholders)。详细规则、示例与验收用例按下表查阅。
 
 <a id="index"></a>
 ## 按业务问题查阅
@@ -15,7 +15,7 @@
 | 路由和查询串同名时取谁，如何接收 XML、上传与回调 | [请求来源与报文映射](docs/rfc/sources.md) | [分发集成](tests/Integration/DispatcherTest.php) |
 | 数据库恢复、队列校验、局部更新如何复用 DTO | [DTO 构造、提交与导出](docs/rfc/dto.md) | [DTO](tests/Binding/DtoTest.php) |
 | 空值、默认值、对象、列表和枚举怎样交付 | [字段绑定、类型与异常](docs/rfc/binding.md) | [绑定顺序](tests/Binding/BindingOrderTest.php) |
-| 哪条规则命中，分支跳过是否影响外层 | [验证器、条件分支与扩展](docs/rfc/validation.md) | [规则样例](tests/Validator/RuleTest.php) |
+| 哪条规则命中，分支跳过是否影响外层 | [验证器、条件分支与扩展](docs/rfc/validation.md) | [规则样例](tests/Validator/RuleTest.php) · [边界](tests/Validator/BoundaryTest.php) · [模板](tests/Validator/TemplateTest.php) |
 | 如何声明不同响应、生成文档和在线调试 | [接口文档、响应与示例](docs/rfc/document.md) | [文档生成](tests/Document/DocumentTest.php) |
 | 扫描在哪里失败，哪些状态可以跨请求共享 | [声明检查、缓存与隔离](docs/rfc/scanning.md) | [缓存](tests/Schema/CacheTest.php) · [协程隔离](tests/Binding/RequestIsolationTest.php) |
 | 如何接入分发器，串联登录、订单和服务调用 | [从路由到业务调用](docs/rfc/examples.md) | [订单控制器](tests/Integration/HttpController/Order.php) |
@@ -26,6 +26,8 @@
 只有具体控制器上最终生效的公开、非静态 `#[Api]` 业务方法可以作为 action。按方法原名精确查找，未注册时直接进入 `actionNotFound()`。子类重写 action 后以新声明为准，省略 `#[Api]` 即取消对外暴露。
 
 ### 方法签名决定输入层级
+
+只绑定显式声明的参数和 DTO 字段。5.x 不提供 `Api::requestParam`，不自动收集整包数组，也不将前置方法的公共参数合并到 action。需要完整请求体时可显式读取 `RAW_POST`。
 
 `#[Api]` 与 `#[OnRequest]` 各自独立选择签名。下面假设 `SettingsDto` 只有一个 `enabled` 字段，默认来源为 JSON。
 

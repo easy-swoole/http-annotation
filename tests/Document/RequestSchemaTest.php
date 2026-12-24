@@ -6,10 +6,10 @@ namespace EasySwoole\HttpAnnotation\Tests\Document;
 
 use EasySwoole\Http\Request;
 use EasySwoole\HttpAnnotation\AnnotationController;
-use EasySwoole\HttpAnnotation\Attributes\{Api, ListItems, Param};
+use EasySwoole\HttpAnnotation\Attributes\{Api, ApiResponse, ListItems, Param};
 use EasySwoole\HttpAnnotation\Bean\AbstractDto;
 use EasySwoole\HttpAnnotation\Binding\{ArgumentBinder, RequestInput, ValidationMessage};
-use EasySwoole\HttpAnnotation\Document\{RequestSchema, RuleDescription};
+use EasySwoole\HttpAnnotation\Document\{RequestSchema, ResponseSchema, RuleDescription};
 use EasySwoole\HttpAnnotation\Enum\{ParamFrom, ParamType};
 use EasySwoole\HttpAnnotation\Exception\ParamValidateFail;
 use EasySwoole\HttpAnnotation\Schema\{ControllerSchema, DtoSchema};
@@ -48,6 +48,23 @@ final class ListApi extends AnnotationController
     ): void {}
 }
 
+enum OrderId: int
+{
+    case Sample = 9007199254740993;
+}
+
+final class OrderDefaults extends AnnotationController
+{
+    #[Api]
+    public function read(
+        #[Param] int $page,
+        #[Param] OrderId $id = OrderId::Sample,
+        #[Param] #[ListItems(OrderId::class)] array $ids = [OrderId::Sample],
+        #[Param] float $amount = 0.0,
+        #[Param] ?string $note = null,
+    ): void {}
+}
+
 final class VersionInput extends AbstractDto
 {
     #[Param(validate: [new Equal(compare: 1)])]
@@ -65,6 +82,20 @@ final class VersionApi extends AnnotationController
 
 final class RequestSchemaTest extends TestCase
 {
+    public function testDefaultAndEnumTextPreservePhpValuesForTheBrowser(): void
+    {
+        $schema = ControllerSchema::get(OrderDefaults::class);
+        $fields = (new RequestSchema())->build($schema, $schema->actions['read'])['fields'];
+        self::assertSame([null, '9007199254740993', '[9007199254740993]', '0.0', 'null'],
+            array_column($fields, 'defaultText'));
+        self::assertSame(9007199254740993, $fields[1]['default']);
+        self::assertSame([9007199254740993], $fields[2]['default']);
+        $cases = [['name' => 'Sample', 'value' => 9007199254740993, 'text' => '9007199254740993']];
+        self::assertSame($cases, $fields[1]['enum']);
+        self::assertSame($cases, $fields[2]['items']['enum']);
+        self::assertSame($cases, (new ResponseSchema())->build(new ApiResponse(OrderId::class))['enum']);
+    }
+
     public function testOnlyBuiltInComparisonsInferLooseMode(): void
     {
         $custom = new class extends AbstractValidator {

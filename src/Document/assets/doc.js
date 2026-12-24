@@ -74,28 +74,34 @@ function typeName(data) {
 }
 function showEnum(parent, data) {
     for (const item of data.items?.enum || data.enum || []) {
-        parent.append(el('code', item.name + ' = ' + JSON.stringify(item.value)), ' ');
+        parent.append(el('code', item.name + ' = ' + item.text), ' ');
     }
 }
 function fields(panel, list, base = '') {
     for (const field of list) {
         const row = el('div', null, 'field');
-        const key = field.xml?.kind === 'text' ? '#text' :
-            (field.xml?.kind === 'attribute' ? '@' : '') + (field.key ?? field.name);
+        const key = field.key ?? field.name;
+        const xmlKey = field.xml?.kind === 'text' ? '#text' : field.xml?.kind === 'attribute' ? '@' + key : key;
         const path = joinPath(base, key);
+        const xmlPath = xmlKey === key ? path : joinPath(base, xmlKey);
+        const mixed = xmlPath !== path && field.sources.length > 1;
+        const label = mixed ? field.sources.map(from => {
+            const position = from === 'XML' ? xmlPath : path;
+            return from + (position.startsWith('[') ? '' : '.') + position;
+        }).join(' → ') : xmlPath;
         const name = el('div');
         const info = el('div');
         const tags = el('div', null, 'row');
-        name.append(el('b', path), muted((field.nullable === true ? '?' : '') + typeName(field)));
+        name.append(el('b', label), muted((field.nullable === true ? '?' : '') + typeName(field)));
         if (field.sources) {
-            name.append(muted(field.method + ' · ' + field.sources.join(' → ')));
+            name.append(muted(mixed ? field.method : field.method + ' · ' + field.sources.join(' → ')));
             const labels = {required:'必填', optional:'可省略', conditional:'条件必填', constrained:'受规则限制'};
             tags.append(el('span', labels[field.required], 'tag'));
         }
         if (field.deprecated) tags.append(el('span', '已弃用', 'flag'));
         if (field.nullable === null) tags.append(muted('可空性未知'));
         if (field.autoCreate) tags.append(muted('缺键时自动创建'));
-        if (field.hasDefault) tags.append(el('code', '默认 ' + JSON.stringify(field.default)));
+        if (field.hasDefault) tags.append(el('code', '默认 ' + field.defaultText));
         if (field.xml?.kind === 'item') tags.append(el('code', 'XML 子元素 ' + field.xml.name));
         info.append(tags);
         describe(info, field);
@@ -310,7 +316,16 @@ function prepareRequest(method, mode, host, path, inputs, raw, source, media) {
             if (input.files.length) form.append(key, input.files[0]);
             continue;
         }
-        const value = format.value === 'null' ? null : format.value === 'JSON' ? JSON.parse(input.value) : input.value;
+        let value = input.value;
+        if (format.value === 'null') value = null;
+        if (format.value === 'JSON') {
+            value = JSON.parse(value, (_, item) => {
+                if (typeof item === 'number' && Math.abs(item) > Number.MAX_SAFE_INTEGER) {
+                    throw new Error(key + ' 超出安全整数范围，请使用文本或原文模式提交');
+                }
+                return item;
+            });
+        }
         if (from === 'HEADER') headers.set(key, value);
         if (from === 'ROUTE') route.set(key, value);
         if (Object.hasOwn(data, from)) setField(data[from], keys, value);

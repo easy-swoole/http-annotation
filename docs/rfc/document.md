@@ -69,6 +69,8 @@
 
 只发送当前模式的内容。原文模式保留用户输入的文本，包括空串，不解析后重新序列化，不追加字段或补成 `{}`。需要保留长整数、数字写法、重复表单键、百分号编码或签名覆盖的空白时使用原文模式。字段模式按实际传输格式提供输入。JSON 可以分别提交缺键、`null`、空串和 `[]`。查询串、表单和文件控件不提供原生 `null` 或空列表选项。`ids=` 表示空串，`ids[]=` 表示含一个空串的列表。
 
+字段模式选择 JSON 格式时，调试页会检查解析结果，包括对象与列表中的数字。整数超出 JavaScript 安全范围（±9007199254740991）时提示字段并停止发送。查询串和表单可直接输入文本。JSON 正文需要保留数字类型和原始写法时使用原文模式，文本模式提交的是字符串。
+
 字段模式下，GET、POST 表单和 multipart 的文本字段无法表达 `null`、空列表或空对象。即使这些值出现在内部，也应提示具体位置并停止发送。仅勾选的字段参与检查。同一来源的父对象和子字段不能同时填写，JSON 字段模式也遵循此约定。不同来源可以使用同名键。直接填写表单或 JSON 原文时不检查原文结构，查询串仍独立处理。
 
 查询串和表单文本分别按展开后的完整键名查重，限本次发送。两个输入都生成 `settings[name]` 时提示重复并停止发送。文件不占用文本键名。调试页不模拟 PHP 对点号、空格等字符的改名行为。
@@ -77,7 +79,7 @@
 
 **调试按原始输入发送。** 未配置处理器时可提供枚举成员选项，选中后按来源填写底层值。有 `preHandler` 时仍展示交付类型、枚举成员及规则，允许按原始格式填写，例如[字段预处理](binding.md#handler)的 `"SUCCESS"` 或 `"1,2"`。调试器不执行处理器，不根据枚举或规则改写输入，也不限制只能提交合法值。各来源仍遵守上表的发送方式。
 
-多来源字段只标记一次必填性。[前置方法示例](controller.md#hooks) `FormAdminBase` 的 `admin_session` 是一个必填字段，依次查找 `COOKIE → POST → GET`。任何一处提供有效会话即可满足要求，前提是更高优先级的来源均缺键。Cookie 为空串时直接校验该空串。调试时可以填写候选的表单或查询串字段。若浏览器同时发送了同名 Cookie，它仍然优先，调试器不替换或清除它。
+多来源字段只标记一次必填性。若 XML 属性或文本的读取位置与其他来源不同，字段标题按优先级分别列出完整路径，如 `XML.@id → GET.id`。各来源使用相同键时只展示一次路径，另列来源顺序。[前置方法示例](controller.md#hooks) `FormAdminBase` 的 `admin_session` 是一个必填字段，依次查找 `COOKIE → POST → GET`。任何一处提供有效会话即可满足要求，前提是更高优先级的来源均缺键。Cookie 为空串时直接校验该空串。调试时可以填写候选的表单或查询串字段。若浏览器同时发送了同名 Cookie，它仍然优先，调试器不替换或清除它。
 
 HTTP Router 决定 URL 是否匹配，字段必填只描述进入控制器后的绑定要求。在线调试仅替换简单占位符，按路径段编码输入值，保留其余路径和后缀。同名 GET 字段单独生成查询串。即使 `ROUTE` 字段有默认值，模板中缺少必填路径值时也要提示填写并停止发送。`0` 和 `"0"` 均为有效路径值。
 
@@ -135,7 +137,7 @@ HTTP Router 决定 URL 是否匹配，字段必填只描述进入控制器后的
 
 字段示例沿用 `normalizeExamples()` 和 `text()`。公开的规则比较值、`treatAsMissing` 和 `treatAsNull` 使用 `matchValue()`。`params` 保留结构化值，模板插入对应的展示文本。HTML 直接使用生成的文本，避免前端把 `0.0` 显示为 `0`。
 
-文档模板与运行时消息可以复用占位符替换逻辑，各自选择文案。验证器保持[规则组](validation.md#groups)的接口。生成结果不写回扫描缓存，文档层不另建请求定义缓存。验收见[文档与调试验收](#cases)。
+文档说明和验证失败消息各自维护模板，关联字段的[占位符含义](binding.md#placeholders)按用途区分。[模板完整性测试](../../tests/Validator/TemplateTest.php) 检查每个内置规则都有文档说明，能独立报错的验证器还有失败消息，并核对占位符。跳过条件和分支无需独立失败消息。生成结果不写回扫描缓存，文档层不另建请求定义缓存。验收见[文档与调试验收](#cases)。
 
 <a id="response"></a>
 ## 响应结构与媒体类型
@@ -684,9 +686,11 @@ file_put_contents(__DIR__ . '/orders.html', $document->scan2Html());
 
 `Document` 只在生成当前文档时读取报文。在示例的 `headers` 中查找 `Content-Type` 时忽略大小写。仅当该头缺失且 `getContentType()` 返回非 `null` 时才补入。使用 `getBody()` 取得正文。HTML 把正文作为文本展示，保留换行并转义 HTML 特殊字符，不将示例中的 HTML 当成页面标记执行。
 
-### 字段示例的统一输出
+### 字段示例、默认值与枚举的展示
 
 `RequestSchema` 和 `ResponseSchema` 共用 `Document\FieldFormat`。字段的 `examples` 为有序列表，每项只含 `description`、`value` 和 `text`。没有字段文档时说明为 `null`、示例为 `[]`、弃用标记为 `false`。有声明时直接传入 `$doc->examples`，不能用 `?? []` 丢失显式 `null`。
+
+请求字段的 `default` 和枚举成员的 `value` 保留原始数据类型。页面用 PHP 的 `FieldFormat::text()` 生成的 `defaultText` 和成员 `text` 展示，避免浏览器重新编码时改变长整数或省略 `0.0` 的小数部分。未指定默认值时 `defaultText` 为 `null`，显式默认值为 `null` 时则为字符串 `"null"`。
 
 **匹配配置的展示。** 对可公开的规则比较值和输入匹配值调用一次 `FieldFormat::matchValue()`。`value` 用于结构化数据，`text` 用于模板和页面。递归保留数组的键、顺序和层次。枚举直接读取底层值和成员名，不调用 `jsonSerialize()`，不从导出的 JSON 反推展示文本。仅在生成文档时处理，运行时仍使用原配置比较。
 
@@ -734,7 +738,7 @@ $match['text'];  // [OrderStatus::Paid, 1, "1", "OrderStatus::Paid"]
       {
         "method": "list", "key": "page", "sources": ["GET"],
         "description": null, "examples": [], "deprecated": false,
-        "type": "int", "nullable": false, "hasDefault": false, "default": null,
+        "type": "int", "nullable": false, "hasDefault": false, "default": null, "defaultText": null,
         "preHandler": false, "treatAsMissing": [], "treatAsNull": [],
         "required": "required", "autoCreate": false, "xml": null,
         "skipRules": [],
@@ -755,7 +759,7 @@ $match['text'];  // [OrderStatus::Paid, 1, "1", "OrderStatus::Paid"]
 
 - `bodyMode` 对应[请求文档](#request)的正文发送方式。`none`、`form`、`multipart`、`json`、`json-raw`、`xml`、`raw` 依次表示无正文、表单、含文件字段、JSON、JSON 与原文共用、XML、仅原文。
 - `request.fields` 按方法执行顺序和字段顺序展开。`method` 是所属 PHP 方法名，`key` 是外部键，`sources` 为按[来源优先级](sources.md#priority)解析后的有序候选，包含从当前方法继承的来源。嵌套对象使用 `fields`，列表的 `items` 保存元素 `type`、`skipRules`、`rules` 与 `fields`，没有元素类型时 `type` 为 `null`。`xml` 有标记时记录 `kind`（`attribute`、`text`、`item`），包装列表另有 `name`。同一输入允许多组方法约束，调试界面仍只提交一次。
-- 显式声明或推断出的枚举（含根响应）使用底层 `type`，附带 `enum` 成员列表，按 `cases()` 的声明顺序输出 `name` 和 `value`。请求和响应列表将两者写在 `items` 中。请求与响应复用 `FieldFormat::enumCases`，普通字段省略 `enum`。请求枚举默认值按 `FieldDefinition::enumValues` 导出。成员表示类型允许的全集，接口的 `InArray` 等限制另列在规则中，调试按[请求文档](#request)发送实际填写的原始值。
+- 显式声明或推断出的枚举（含根响应）使用底层 `type`，附带 `enum` 成员列表，按 `cases()` 的声明顺序输出 `name`、`value` 和 `text`。请求和响应列表将 `type` 与 `enum` 写在 `items` 中。请求与响应复用 `FieldFormat::enumCases`，普通字段省略 `enum`。请求枚举默认值按 `FieldDefinition::enumValues` 导出。成员表示类型允许的全集，接口的 `InArray` 等限制另列在规则中，调试按[请求文档](#request)发送实际填写的原始值。
 - `required` 取 `required`、`optional`、`conditional` 或 `constrained`，分别对应必填、可省略、条件必填、受规则限制。自动创建单列。规则项保留 `name`、`description` 和可公开的 `params`，分支的 `then`、`else` 各含 `skipRules`、`rules`。按[请求文档](#request)隐藏服务端条件，不导出不可见字段名或内部比较值。
 - 响应字段按 `name`、`type`、`nullable`、`description`、`examples`、`deprecated`、`fields` 和 `items` 读取。根和字段的列表外层均为 `type: array`、`fields: []`。非列表的 `items` 为 `null`。字段示例和整份报文示例仍各自读取 `examples`。
 
@@ -765,7 +769,7 @@ $match['text'];  // [OrderStatus::Paid, 1, "1", "OrderStatus::Paid"]
 | --- | --- |
 | 普通数组，省略 `items` | `null`，无需调用 `resolveItems` |
 | `ResponseType::INT` | `{"type":"int","fields":[]}`，其他三种标量同理，取 `ResponseType` 的 `value` |
-| `PayChannel::class` | `{"type":"string","fields":[],"enum":[{"name":"Alipay","value":"alipay"},{"name":"Wechat","value":"wechat"}]}` |
+| `PayChannel::class` | `{"type":"string","fields":[],"enum":[{"name":"Alipay","value":"alipay","text":"\"alipay\""},{"name":"Wechat","value":"wechat","text":"\"wechat\""}]}` |
 | `CreateOrderResponse::class` | `type` 为 `object`，`fields` 包含 `id`、`orderNo` 两个响应字段 |
 
 ```php
@@ -792,7 +796,7 @@ foreach ($api->request['fields'] as $field) {
 | 分别扫描控制器根目录、`Api/Admin` 子目录、其中的 `User.php` | 收录范围逐次缩小，三次 `User::info` 都是 `/api/admin/user/info`。单文件不收录相邻文件 |
 | 路径不存在，另测已分组控制器的 `#[Api]` 引用了未知前置方法 | 前者指出路径，后者指出声明位置，均抛 `Annotation`，不返回部分结果 |
 | 两个已分组子类中，`Admin` 继承 `Base::info`，另一个重写 `info` 并省略 `#[Api]` | 前者生成 `/admin/info`，后者不收录该方法。另测只有父类声明 `#[ApiGroup]` 时，子类不自动入选 |
-| 扫描[调用示例](examples.md#router)的 `app/HttpController` 目录，核对 `Order`、`DemoAdmin`、`Merchant` | `scan()` 和 `scan2Html()` 均收录“订单查询与更新”“后台管理”“商户管理”。`DemoAdmin` 包含继承的 `login`、`info`、`update`，`Merchant` 另有 `save`。仅移除 `Merchant` 的 `#[ApiGroup]` 时不再收录该类，HTTP 分发不变 |
+| 扫描[调用示例](examples.md#router)的 `app/HttpController` 目录，核对 `Order`、`Auth`、`Merchant` | `scan()` 和 `scan2Html()` 均收录“订单查询与更新”“管理员鉴权”“商户管理”。`Auth` 包含 `login`、`info`、`update`，`Merchant` 仅包含 `save`，执行全部三项鉴权。仅移除 `Merchant` 的 `#[ApiGroup]` 时不再收录该类，HTTP 分发不变 |
 | [文档生成](#paths)默认路径各行，另测 `Admin\UserProfile::Detail` | 逐项核对大小写、根路径和尾斜杠。`Detail` 生成 `/admin/userProfile/Detail` |
 | 根命名空间为 `App\HttpController`，扫描 `Business\Controller\Payment::create` | 默认生成 `/business/controller/payment/create`。配置 `pathMap` 后使用指定路径 |
 | `Passage::detail` 和 `Passage\Index::detail` 默认路径相同。只映射前者，另带一条未扫描控制器的配置 | 两个接口均保留。前者展示 `/passage/detail/{id}.html`，后者仍为 `/passage/detail`。未使用的条目无影响 |
@@ -814,6 +818,8 @@ foreach ($api->request['fields'] as $field) {
 | [多来源示例](sources.md#mixed)的 `FileController::create`、`update` 和 `UploadRequest`，另将 `create` 的 `IsFile` 换成 `Optional` 后重测 | `create` 和根 DTO 的 `file` 均标为必填，`update` 的 `cover` 可选。换成 `Optional` 后 `file` 仍必填，缺文件时跳过规则，在交付阶段报 `field.missing` |
 | 表单 action 的前置方法声明可选 `FILE`，分别保留和豁免该方法，均不选文件 | 保留时只有字段模式，仍发送 multipart。豁免后仅有 `POST`，可切换为表单原文。纯查询接口不发正文 |
 | `POST` 单独使用或配合 `RAW_POST`，先填写表单，再切换原文并输入 `amount=100.00&name=Hello%20World&tag=a&tag=b` | 只发一份 URL 编码正文，文本与输入完全相同。保留重复键和 `%20`，不二次编码、不拼接表单。验签读取的原文一致，解析后的字段以 HTTP 组件为准 |
+| 整数枚举值和默认值为 `9007199254740993`，另有枚举列表默认值 | `scan()` 保留整数，页面上的成员、单值和列表默认值均完整显示 `9007199254740993` |
+| 字段选择 JSON 格式填写 `9007199254740993` 或 `[{"id":-9007199254740993}]` | 提示超出安全整数范围并停止发送。`9007199254740991` 正常发送。正文原文 `{"id":9007199254740993}` 按原样发送 |
 | 调试查询串、表单及 multipart 文本字段，勾选 `ids` 后填 `[1,null,2]`、`[]` 或 `{}` | 分别提示 `ids[1]` 或 `ids` 无法表达，均不发送。合法的 `0`、`false`、空串照常发送。JSON 正文可保留上述结构 |
 | 同一来源同时填写 `settings` 和 `settings.name` | 无论顺序如何均停止发送，提示只选一种填写方式。不同来源的同名键不冲突 |
 | multipart 中先选择文件，再填写同名文本和查询字段 | 三者可共存。再加入展开后与文本键重复的字段，发送前提示重复。下次发送重新查重 |
@@ -839,6 +845,7 @@ foreach ($api->request['fields'] as $field) {
 | [绑定错误](binding.md#errors) `PaymentRequest` 先改写 `Min` 的 `errorMsg`，再将文档模板覆盖为不含占位符的“金额不得低于下限” | 前者只改变失败消息，后者只改变规则说明。两次生成的 `Min` 规则的 `params` 均为 `{"min":1}`，字段描述、上界和消息键均不变 |
 | [规则组](validation.md#groups)两种 `mode=0` 的条件必填、`RateLimitRequest` 的分支内跳过 | 文档区分实际设置与补入默认值。`mode=1` 且值为 `1001` 时仅跳过分支内的 `Max(500)`，外层 `Max(1000)` 仍展示且运行时失败 |
 | 同级引用 | `range` 仍展示 `min-price`。[外部键](sources.md#keys)的 `GET.id` 和 `HEADER.id` 同层存在时，分别引用两者的比较规则应展示对应的来源和键。两处实际读取键仍为 `id` |
+| 同一字段按 `[XML, GET]` 读取 `XmlAttribute` 标注的 `id`，另测 `[GET, XML]` 读取 `XmlText` 标注的 `amount` | 字段标题分别为 `XML.@id → GET.id`、`GET.amount → XML.#text`。仅 XML 时显示 `@id`、`#text`。查询串始终使用普通键 |
 | [来源验收](sources.md#cases) `merchant` 的同名属性和子元素分别作为同级条件目标。另在[XML 字段映射](sources.md#xml) `XmlAmount` 的 `currency` 上用 `RequiredWith(['value'])` 引用文本字段 | 两个 `id` 分别展示 `XML.@id`、`XML.id`。`value` 展示为 `#text`，完整位置为 `amount.#text`。规则仍按 PHP 名定位 |
 | 服务端条件和自定义规则 | `RequiredIf` 引用 `CONTEXT` 时不输出内部键或匹配值。`MerchantAccountInput` 只展示 `account`。使用[自定义规则说明模板](#templates)时，`MerchantAccount` 的 `params` 为 `{"prefix":"M"}`，不含 `errorMsg`。跳过条件保持独立 |
 | 自定义规则有 `strict = false` 或实现 `__isset()`，同组另有 `InArray([0], strict: false)` | 仅 `InArray` 追加“宽松比较”。不探测自定义规则的 `strict`，不触发其 `__isset()` |

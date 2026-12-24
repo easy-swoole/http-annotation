@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace EasySwoole\HttpAnnotation\Validator;
 
 use DateTimeImmutable;
+use EasySwoole\HttpAnnotation\Exception\Annotation;
 use EasySwoole\HttpAnnotation\Validator\AbstractInterface\AbstractValidator;
 
 final class DateDiffWithField extends AbstractValidator
@@ -28,6 +29,9 @@ final class DateDiffWithField extends AbstractValidator
         ?string $errorMsg = null,
     ) {
         parent::__construct($errorMsg);
+        if ($seconds <= 0) {
+            throw new Annotation('DateDiffWithField requires positive seconds');
+        }
     }
 
     public static function ruleName(): string

@@ -142,6 +142,30 @@ class BadDefault extends AnnotationController
 
 final class InheritedBadDefault extends BadDefault {}
 
+final class MissingParam extends AnnotationController
+{
+    #[Api]
+    public function import(#[ListItems] array $rows): void {}
+}
+
+final class ReferenceArgument extends AnnotationController
+{
+    #[Api]
+    public function edit(#[Param] int &$id): void {}
+}
+
+final class VariadicArgument extends AnnotationController
+{
+    #[OnRequest(paramFrom: F::GET)]
+    protected function guard(#[Param] int ...$ids): bool { return true; }
+}
+
+final class InvalidListSource extends AnnotationController
+{
+    #[Api(paramFrom: F::COOKIE)]
+    public function read(Search $request): void {}
+}
+
 final class MixedRoot extends AnnotationController
 {
     #[Api]
@@ -170,6 +194,9 @@ final class SchemaTest extends TestCase
         yield [BadXml::class, 'XmlText'];
         yield [InvalidField::class, 'missing'];
         yield [BadDefault::class, '[1]'];
+        yield [MissingParam::class, 'MissingParam::import.rows: ListItems requires Param'];
+        yield [ReferenceArgument::class, 'ReferenceArgument::edit.id: Reference parameter'];
+        yield [VariadicArgument::class, 'VariadicArgument::guard.ids: Variadic parameter'];
         yield [MixedRoot::class, 'dto'];
         yield [BadItem::class, 'other'];
     }
@@ -181,6 +208,18 @@ final class SchemaTest extends TestCase
         $this->expectException(Annotation::class);
         $this->expectExceptionMessage($message);
         ControllerSchema::get($class);
+    }
+
+    public function testInheritedSourceErrorIdentifiesMethodAndFieldWithoutChangingDto(): void
+    {
+        try {
+            ControllerSchema::get(InvalidListSource::class);
+            self::fail('Expected invalid inherited list source');
+        } catch (Annotation $error) {
+            self::assertSame(InvalidListSource::class . '::read.ids: Invalid list source COOKIE', $error->getMessage());
+            self::assertInstanceOf(Annotation::class, $error->getPrevious());
+            self::assertNull(DtoSchema::get(Search::class)['ids']->sources);
+        }
     }
 
     public function testScanErrorKeepsDistinctOwnersAndOriginalCause(): void

@@ -9,12 +9,15 @@ use EasySwoole\Http\Message\UploadFile;
 
 final class IsFile extends AbstractValidator
 {
+    public readonly array $allowExt;
+
     public function __construct(
         public readonly ?int $maxSize = null,
-        public readonly array $allowExt = [],
+        array $allowExt = [],
         ?string $errorMsg = null,
     ) {
         parent::__construct($errorMsg);
+        $this->allowExt = array_map('strtolower', $allowExt);
     }
 
     public static function ruleName(): string

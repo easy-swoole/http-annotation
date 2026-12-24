@@ -269,9 +269,13 @@ final class ControllerSchema
                 continue;
             }
             if ($defaults === null) {
-                throw new Annotation("Missing source for $location parameter $name");
+                throw new Annotation("$location.$name: Missing source");
             }
-            $fields[$name] = $field->withSources($defaults);
+            try {
+                $fields[$name] = $field->withSources($defaults);
+            } catch (Annotation $e) {
+                throw new Annotation("$location.$name: " . $e->getMessage(), previous: $e);
+            }
         }
         return $fields;
     }

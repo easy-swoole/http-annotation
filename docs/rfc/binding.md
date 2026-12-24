@@ -755,7 +755,16 @@ XML 绑定错误沿用当前方法名和实际来源 `ParamFrom::XML`。先检�
 
 业务数组校验的 `$messages` 是本次调用的消息键到模板的映射（`array<string, string>`）。优先级依次为规则显式 `errorMsg`、`$messages` 中该键的模板、`ValidationMessage::MAP`。根字段、嵌套 DTO、列表元素及分支共用本次配置，未覆盖的键逐项使用默认模板。不同调用互不影响，消息表不写入 DTO 或扫描缓存。失败直接向调用方抛出异常，不调用控制器的 `validationMessages()` 或 `onException()`，不显示 HTTP 来源或候选列表。
 
-业务模板与默认模板的 `{field}` 使用 `getFieldPath()` 返回的字段路径，规则模板可使用声明的必要配置，如 `{min}` 和 `{max}`。HTTP 默认诊断保留[外部键](sources.md#keys)的方法和来源信息。`Func` 等自定义规则没有专用模板时，使用通用规则失败消息，仍保留实际规则键。
+<a id="placeholders"></a>
+**错误消息与文档说明的占位符。** 以 `amount` 上的 `GreaterThanField('minAmount')` 为例，关联字段的外部键为 `min_amount`。错误消息可写 `{field} 必须大于 {other}`，文档说明可写 `必须大于 {field}`。
+
+| 占位符 | 验证失败消息 | [规则说明模板](document.md#templates) |
+| --- | --- | --- |
+| `{field}` | 当前失败字段路径，如 `items[0].amount`。HTTP 默认消息另标明来源 | 关联字段的外部位置，如 `min_amount` |
+| `{other}` | 规则配置的单个关联字段 PHP 名，如 `minAmount` | 不使用 |
+| `{fields}` | 规则配置的多个关联字段 PHP 名，按 JSON 数组展示 | 多个关联字段的外部位置，用顿号分隔 |
+
+规则模板还可引用 `{min}`、`{max}` 等配置。`Func` 等自定义规则没有专用模板时，使用通用规则失败消息，仍保留实际规则键。
 
 只格式化所选模板实际引用的规则参数。字符串原样插入，数字、布尔值、`null` 和数组按 JSON 展示，保留 `0` 与 `0.0` 的区别。参数无法编码时，整条消息改用 `{field} 校验失败`，沿用默认消息的方法和来源标记。仍抛出 `ParamValidateFail`，保留字段路径、规则名和消息键。没有更早的异常时，`getPrevious()` 返回编码产生的 `JsonException`。显式 `errorMsg` 不参与格式化。
 

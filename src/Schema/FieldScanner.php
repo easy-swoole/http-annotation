@@ -28,7 +28,8 @@ final class FieldScanner
     public static function fromParameter(ReflectionParameter $parameter): FieldDefinition
     {
         if ($parameter->isVariadic() || $parameter->isPassedByReference()) {
-            throw new Annotation("Invalid parameter $parameter->name");
+            $kind = $parameter->isVariadic() ? 'Variadic' : 'Reference';
+            throw new Annotation(self::location($parameter) . ": $kind parameter is not supported");
         }
         return self::build($parameter);
     }
@@ -37,7 +38,7 @@ final class FieldScanner
     {
         if (!$property->isPublic() || $property->isStatic() || $property->isReadOnly()
             || (PHP_VERSION_ID >= 80400 && ($property->isPrivateSet() || $property->isProtectedSet() || $property->getHooks()))) {
-            throw new Annotation("Expected a writable public property $property->class::$property->name");
+            throw new Annotation(self::location($property) . ': Expected a writable public property');
         }
         return self::build($property);
     }
@@ -49,7 +50,8 @@ final class FieldScanner
         }
         foreach ([ListItems::class, XmlAttribute::class, XmlItem::class, XmlText::class] as $extra) {
             if ($field->getAttributes($extra)) {
-                throw new Annotation("$extra requires Param on $field->name");
+                $name = substr($extra, strrpos($extra, '\\') + 1);
+                throw new Annotation(self::location($field) . ": $name requires Param");
             }
         }
         return false;
@@ -64,13 +66,18 @@ final class FieldScanner
         return $matches ? $matches[0]->newInstance() : null;
     }
 
-    private static function build(ReflectionParameter|ReflectionProperty $field): FieldDefinition
+    private static function location(ReflectionParameter|ReflectionProperty $field): string
     {
-        $name = $field->getName();
         $owner = $field->getDeclaringClass()?->getName();
         if ($field instanceof ReflectionParameter) {
             $owner .= '::' . $field->getDeclaringFunction()->getName();
         }
+        return "$owner.$field->name";
+    }
+
+    private static function build(ReflectionParameter|ReflectionProperty $field): FieldDefinition
+    {
+        $name = $field->getName();
         try {
             $param = self::attribute($field, Param::class);
             $list = self::attribute($field, ListItems::class);
@@ -159,7 +166,7 @@ final class FieldScanner
                 sources: $sources, xml: $xml,
             );
         } catch (Throwable $e) {
-            throw new Annotation("$owner.$name: " . $e->getMessage(), previous: $e);
+            throw new Annotation(self::location($field) . ': ' . $e->getMessage(), previous: $e);
         }
     }
 

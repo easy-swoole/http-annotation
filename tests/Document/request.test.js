@@ -19,6 +19,45 @@ function request(mode, inputs, raw = false, source = '') {
     return page.prepareRequest('POST', mode, '', '/save', inputs, raw, source, '');
 }
 
+test('reject unsafe integers in JSON fields without rewriting text or raw input', () => {
+    const id = field('JSON', ['id'], Number.MAX_SAFE_INTEGER);
+    assert.equal(request('json', [id]).init.body, '{"id":9007199254740991}');
+    id.input.value = '9007199254740993';
+    assert.throws(() => request('json', [id]), /id.*安全整数/);
+    const raw = '{"id":9007199254740993}';
+    assert.equal(request('json', [id], true, raw).init.body, raw);
+    id.format.value = '文本';
+    assert.equal(request('json', [id]).init.body, '{"id":"9007199254740993"}');
+    for (const [mode, from] of [['none', 'GET'], ['form', 'POST'], ['multipart', 'POST'], ['json', 'JSON']]) {
+        const data = field(from, ['orders'], []);
+        data.input.value = '[{"id":-9007199254740993}]';
+        assert.throws(() => request(mode, [data]), /orders.*安全整数/);
+    }
+});
+
+test('render XML keys per source and use the original PHP text for large numbers', t => {
+    const labels = [];
+    t.mock.method(page.document, 'createElement', () => ({
+        append() {}, set textContent(value) { labels.push(value); },
+    }));
+    const id = {key: 'id', method: 'detail', sources: ['XML', 'GET'], examples: [], fields: []};
+    const attribute = {...id, xml: {kind: 'attribute'}};
+    const number = JSON.parse('{"value":9007199254740993,"text":"9007199254740993"}');
+    page.fields(node, [
+        {...attribute, enum: [{name: 'Sample', ...number}], hasDefault: true,
+            default: number.value, defaultText: number.text},
+        {...attribute, sources: ['XML']},
+        {...id, key: 'amount', xml: {kind: 'text'}, sources: ['GET', 'XML']},
+        {...id, key: 'order.id'},
+    ], 'orders[]');
+    assert.ok(labels.includes('XML.orders[].@id → GET.orders[].id'));
+    assert.ok(labels.includes('orders[].@id'));
+    assert.ok(labels.includes('GET.orders[].amount → XML.orders[].#text'));
+    assert.ok(labels.includes('orders[]["order.id"]'));
+    assert.ok(labels.includes('默认 9007199254740993'));
+    assert.ok(labels.includes('Sample = 9007199254740993'));
+});
+
 test('reject values that would disappear or leave holes in a form', () => {
     for (const [mode, from] of [['none', 'GET'], ['form', 'POST'], ['multipart', 'POST']]) {
         for (const value of [null, [], {}, [null], [1, null, 2], {child: []}, {child: {}}]) {

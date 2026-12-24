@@ -71,6 +71,7 @@ final class RequestSchema
                 $group = $this->rules->describe($field->group, $fields, $parentSources);
                 [$required, $autoCreate] = $this->presence($field, $group);
                 $enum = $field->enumClass === null ? [] : ['enum' => FieldFormat::enumCases($field->enumClass)];
+                $default = $enum ? $field->enumValues($field->defaultValue) : $field->defaultValue;
                 $items = $field->isList ? [
                     'type' => $field->itemClass ? 'object' : ($field->scalarType ? strtolower($field->scalarType->name) : null),
                     ...$enum,
@@ -90,7 +91,7 @@ final class RequestSchema
                     },
                     ...($field->isList ? [] : $enum),
                     'nullable' => $field->nullable, 'hasDefault' => $field->hasDefault,
-                    'default' => $enum ? $field->enumValues($field->defaultValue) : $field->defaultValue,
+                    'default' => $default, 'defaultText' => $field->hasDefault ? FieldFormat::text($default) : null,
                     'preHandler' => $field->preHandler !== null,
                     'treatAsMissing' => array_map(FieldFormat::matchValue(...), $field->treatAsMissing),
                     'treatAsNull' => array_map(FieldFormat::matchValue(...), $field->treatAsNull),

@@ -28,7 +28,9 @@ final class FieldFormat
     public static function enumCases(string $class): array
     {
         return array_map(
-            static fn(BackedEnum $case) => ['name' => $case->name, 'value' => $case->value],
+            static fn(BackedEnum $case) => [
+                'name' => $case->name, 'value' => $case->value, 'text' => self::text($case->value),
+            ],
             $class::cases(),
         );
     }

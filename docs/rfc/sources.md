@@ -41,7 +41,23 @@ public function import(CreateUserRequest $request): void
 }
 ```
 
-两个接口可以复用同一个 DTO，分别读取 JSON 和表单。默认来源只作用于当前方法，不回写共享的 DTO 字段定义。
+两个接口可以复用同一个 DTO，分别读取 JSON 和表单。默认来源只作用于当前方法，不回写共享的 DTO 字段定义。`ApiGroup` 仅用于文档分组，不设置来源。
+
+多个方法共用读取顺序时，可将来源数组放在控制器或业务基类的常量里。每个 action 或前置方法通过 `paramFrom` 显式选用。下例中 `page` 和 `keyword` 各自先查查询串，再查表单，`channel` 只读请求头。
+
+```php
+class MerchantController extends AnnotationController
+{
+    protected const FORM_SOURCES = [ParamFrom::GET, ParamFrom::POST];
+
+    #[Api(allowMethod: HttpMethod::POST, paramFrom: self::FORM_SOURCES)]
+    public function search(
+        #[Param] int $page = 1,
+        #[Param] ?string $keyword = null,
+        #[Param(from: ParamFrom::HEADER, key: 'x-channel')] ?string $channel = null,
+    ): void {}
+}
+```
 
 <a id="priority"></a>
 ## 优先级与正文组合
@@ -393,7 +409,7 @@ HTTP 退货请求未提交原因或提交 `null`，失败规则为 `Required`，
 
 ### 三个可选的映射注解
 
-响应注解位于 `Attributes\Xml`，仅补充 `Param` 的读取方式，不指定来源。普通子元素无需额外标注。前置方法可以用 `#[OnRequest(paramFrom: ParamFrom::XML)]` 指定顶层来源，嵌套字段仍不允许另设 `from`。
+XML 请求字段注解位于 `Attributes\Xml`，仅补充 `Param` 的读取方式，不指定来源。普通子元素无需额外标注。前置方法可以用 `#[OnRequest(paramFrom: ParamFrom::XML)]` 指定顶层来源，嵌套字段仍不允许另设 `from`。
 
 [XmlAttribute](../../src/Attributes/Xml/XmlAttribute.php) · [XmlText](../../src/Attributes/Xml/XmlText.php) · [XmlItem](../../src/Attributes/Xml/XmlItem.php)
 

@@ -41,7 +41,7 @@ AnnotationChecker::check(EASYSWOOLE_ROOT . '/App/HttpController');
 1. **按具体控制器。** 检查保留名及注解组合，收集最终注册的 action，逐层检查前置方法声明及重写。每个生效前置方法只建立一份 `MethodDefinition`，按[前置方法继承](controller.md#inheritance)排序一次。两种方法都在建立定义时独立解析顶层来源。
 2. **按 action。** 检查 `ignoreOnRequest` 并按原顺序保留未豁免的方法引用。汇总 `bodySources`，按[来源优先级](sources.md#priority)检查 HTTP 方法和正文冲突，通过后生成 `ActionDefinition`。
 
-**扫描异常定位。** 若 `Annotation` 消息以当前控制器完整类名和 `::` 开头，直接传播该异常。父类声明和 DTO 字段错误仍在外层注明当前控制器，并通过 `getPrevious()` 保留原异常。例如本类声明显示 `Order::create.price`，子类继承该方法时显示 `ChildOrder: Order::create.price`。
+**扫描异常定位。** 若 `Annotation` 消息以当前控制器完整类名和 `::` 开头，直接传播该异常。父类声明和 DTO 字段错误仍在外层注明当前控制器，并通过 `getPrevious()` 保留原异常。例如本类声明显示 `Order::create.price`，子类继承该方法时显示 `ChildOrder: Order::create.price`。形参缺少配套的 `Param`、使用引用或变长参数时也须指出具体声明。字段继承方法默认来源后发生冲突，错误定位到使用它的方法和字段，保留原异常。例如 `Search` 的列表字段 `ids` 在 `Orders::read` 继承 `COOKIE` 时，报告 `Orders::read.ids: Invalid list source COOKIE`。
 
 **来源只规范化一次。** `FieldScanner` 对显式 `from`、`ControllerSchema` 对方法 `paramFrom` 分别调用 `ParamFrom::normalize()`。未指定时保留 `null`。`ParamFrom` 只描述来源本身，不访问请求或 DTO。`ControllerSchema` 按当前方法独立解析顶层字段，`$location` 标识具体控制器和方法。
 

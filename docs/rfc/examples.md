@@ -244,62 +244,66 @@ curl -i -X DELETE "$base/orders/42"
 在[路由](#router)的 `Router::initialize` 中追加以下路由。后两节共用[Swoole 服务入口](#server)的服务入口和[请求与预期结果](#requests)的 `base`、`json`。示例只在本地使用固定账号、会话和租户。按类名拆分文件，控制器放入 `App\HttpController`，DTO 放入 `App\Dto`，业务类放入 `App\Service`，按短名导入。
 
 ```php
-$routes->post('/admin/login', '/demoAdmin/login');
-$routes->get('/admin/info', '/demoAdmin/info');
-$routes->post('/admin/update', '/demoAdmin/update');
+$routes->post('/admin/login', '/auth/login');
+$routes->get('/admin/info', '/auth/info');
+$routes->post('/admin/update', '/auth/update');
 $routes->post('/merchant/config', '/merchant/save');
 ```
 
-复用[前置方法示例](controller.md#hooks)的 `HasTenant`、`TenantRequest`、`AdminBase`，[接口豁免](controller.md#exemptions)的 `Auth` 和[插入与更新](dto.md#write)的 `UpdateProfileRequest`。`DemoAdmin` 声明自己的文档分组并补齐业务方法，保留继承的三个 action、前置顺序和豁免列表。
+复用[前置方法示例](controller.md#hooks)的 `HasTenant`、`TenantRequest`、`AdminBase`，[接口豁免](controller.md#exemptions)的 `Auth` 和[插入与更新](dto.md#write)的 `UpdateProfileRequest`。`Auth` 和 `Merchant` 都直接继承 `AdminBase`。鉴权检查由父类提供，登录、资料查询及其豁免只属于 `Auth`。
 
 ```php
 final class AdminUser
 {
     public function __construct(public int $adminId) {}
 }
+```
 
-#[ApiGroup('后台管理')]
-class DemoAdmin extends Auth
+将下列方法补入 `AdminBase`，用于演示租户选择、会话查询、授权和参数异常响应。
+
+```php
+protected function selectTenant(int $id): bool
 {
-    protected function selectTenant(int $id): bool
-    {
-        return $id === 7;
-    }
+    return $id === 7;
+}
 
-    protected function loginForTenant(int $tenantId, string $account, string $password): void
-    {
-        if ($account !== 'demo' || $password !== str_repeat('p', 32)) {
-            $this->writeJson(401);
-            return;
-        }
-        $this->writeJson(200, ['tenantId' => $tenantId, 'session' => str_repeat('s', 32)]);
-    }
+protected function findActiveAdmin(int $tenantId, string $session): ?AdminUser
+{
+    return match ($session) {
+        str_repeat('s', 32) => new AdminUser(8),
+        str_repeat('r', 32) => new AdminUser(9),
+        default => null,
+    };
+}
 
-    protected function findActiveAdmin(int $tenantId, string $session): ?AdminUser
-    {
-        return match ($session) {
-            str_repeat('s', 32) => new AdminUser(8),
-            str_repeat('r', 32) => new AdminUser(9),
-            default => null,
-        };
-    }
+protected function canAccess(AdminUser $user, string $class, string $action): bool
+{
+    return $user->adminId === 8;
+}
 
-    protected function canAccess(AdminUser $user, string $class, string $action): bool
-    {
-        return $user->adminId === 8;
-    }
+protected function allowAction(?string $action, ?AdminUser $user): bool { return true; }
+protected function recordAccess(?string $action, ?int $tenantId, ?int $adminId): void {}
 
-    protected function allowAction(?string $action, ?AdminUser $user): bool { return true; }
-    protected function recordAccess(?string $action, ?int $tenantId, ?int $adminId): void {}
-
-    protected function onException(Throwable $error): void
-    {
-        if ($error instanceof ParamValidateFail) {
-            $this->writeJson(422, null, $error->getFieldPath());
-            return;
-        }
-        throw $error;
+protected function onException(Throwable $error): void
+{
+    if ($error instanceof ParamValidateFail) {
+        $this->writeJson(422, null, $error->getFieldPath());
+        return;
     }
+    throw $error;
+}
+```
+
+将登录处理补入 `Auth`，由其 `login` 方法调用。
+
+```php
+protected function loginForTenant(int $tenantId, string $account, string $password): void
+{
+    if ($account !== 'demo' || $password !== str_repeat('p', 32)) {
+        $this->writeJson(401);
+        return;
+    }
+    $this->writeJson(200, ['tenantId' => $tenantId, 'session' => str_repeat('s', 32)]);
 }
 ```
 
@@ -327,7 +331,7 @@ curl -i -H "$tenant" -b "$admin" -H "$json" -d '{"id":8}' "$base/admin/update"
 
 ```php
 #[ApiGroup('商户管理')]
-final class Merchant extends DemoAdmin
+final class Merchant extends AdminBase
 {
     #[Di('merchantService')]
     protected MerchantService $merchantService;

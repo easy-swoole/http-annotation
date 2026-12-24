@@ -123,16 +123,16 @@ final readonly class FieldDefinition
     {
         foreach ($sources as $source) {
             if (count($sources) > 1 && $source->isExclusive()) {
-                throw new Annotation("Exclusive source $source->name on $this->name");
+                throw new Annotation("Exclusive source $source->name");
             }
             if ($this->isList && !in_array($source, [ParamFrom::GET, ParamFrom::POST, ParamFrom::JSON, ParamFrom::XML], true)) {
-                throw new Annotation("Invalid list source $source->name on $this->name");
+                throw new Annotation("Invalid list source $source->name");
             }
             if ($source === ParamFrom::FILE && $this->type !== UploadFile::class) {
-                throw new Annotation("Expected UploadFile for $this->name");
+                throw new Annotation('Expected UploadFile for FILE');
             }
             if ($this->preHandler !== null && ($source->isInjected() || $source === ParamFrom::FILE || $source === ParamFrom::RAW_POST)) {
-                throw new Annotation("Invalid preHandler for $source->name on $this->name");
+                throw new Annotation("Invalid preHandler for $source->name");
             }
         }
     }
