@@ -1,6 +1,6 @@
 # HTTP Annotation 5.x 设计说明
 
-**5.x 实现导读**　[使用说明](README.md) · [RFC-0001 Revision 58](RFC.md) · [控制器入口](src/AnnotationController.php) · [订单集成测试](tests/Integration/DispatcherTest.php)
+**5.x 实现导读**　[使用说明](README.md) · [RFC-0001](RFC.md) · [控制器入口](src/AnnotationController.php) · [订单集成测试](tests/Integration/DispatcherTest.php)
 
 [一次请求](#request) · [扫描与缓存](#schema) · [控制器与鉴权](#controller) · [参数来源](#source) · [绑定与校验](#binding) · [DTO 与更新](#dto) · [协程隔离](#isolation) · [文档生成](#document) · [排查与验证](#verification)
 
@@ -146,7 +146,7 @@ flowchart LR
 
 豁免按方法名处理，匹配时忽略大小写。先检查整个继承链上的有效方法，再计算每个接口的豁免。豁免不会取消原生 `onRequest()`。后续方法需要使用已验证的用户或租户时，由前置方法把结果保存在当前控制器的实例属性中。各方法的绑定参数彼此独立。
 
-详见 [RFC `7.4](RFC.md#74-分发与中断) 与 [HTTP 绑定测试](tests/Binding/HttpTest.php)。
+详见 [RFC · 分发与中断](docs/rfc/controller.md#dispatch) 与 [HTTP 绑定测试](tests/Binding/HttpTest.php)。
 
 <a id="source"></a>
 ## 4. 参数从哪里来
@@ -185,7 +185,7 @@ flowchart TD
 
 例如 XML 中 `<order id="42"><remark/></order>`，订单号使用 `#[XmlAttribute]`，备注使用普通字符串字段。读取键分别为 `@id` 与 `remark`，结果为 `"42"` 和 `""`。删除 `<remark/>` 后才是备注缺失。
 
-[FieldDefinition::xmlKey()](src/Schema/FieldDefinition.php) 统一 XML 键的计算。若订单号声明 `[XML, GET]`，XML 读 `@id`，查询串仍读 `id`。错误路径和文档跟随来源使用相应的键。嵌套对象继续按子字段映射，列表使用 `XmlItem` 指定项名。复杂 XML 报文可以由业务读取 RAW_POST 自行解析。具体映射见 [RFC `3.5](RFC.md#35-xml-字段映射)。
+[FieldDefinition::xmlKey()](src/Schema/FieldDefinition.php) 统一 XML 键的计算。若订单号声明 `[XML, GET]`，XML 读 `@id`，查询串仍读 `id`。错误路径和文档跟随来源使用相应的键。嵌套对象继续按子字段映射，列表使用 `XmlItem` 指定项名。复杂 XML 报文可以由业务读取 RAW_POST 自行解析。具体映射见 [RFC · XML 字段映射](docs/rfc/sources.md#xml)。
 
 <a id="binding"></a>
 ## 5. 为什么字段要分三轮处理
@@ -263,7 +263,7 @@ flowchart TD
     B -->|子组失败| Fail
 ```
 
-`WhenIn` 检查当前字段，`WhenFieldIn` 通过 [ValidateRequest](src/Validator/ValidateRequest.php) 读取同层 PHP 字段名。假如分支内的 `Optional` 命中，外层排在分支之后的规则仍然执行。外层跳过则整组结束。两种情况都不会撤销提交、跳过类型转换或放宽 PHP 形参要求。具体条件组合见 [RFC `6.5](RFC.md#65-规则组条件校验与同级引用)。
+`WhenIn` 检查当前字段，`WhenFieldIn` 通过 [ValidateRequest](src/Validator/ValidateRequest.php) 读取同层 PHP 字段名。假如分支内的 `Optional` 命中，外层排在分支之后的规则仍然执行。外层跳过则整组结束。两种情况都不会撤销提交、跳过类型转换或放宽 PHP 形参要求。具体条件组合见 [RFC · 规则组与分支](docs/rfc/validation.md#groups)。
 
 <a id="dto"></a>
 ## 6. DTO 如何从请求走到业务层
@@ -321,7 +321,7 @@ $stored = $record->toArray(AbstractDto::FILTER_PROVIDED, only: $columns);
 
 HTTP 或 `validate()` 绑定时，父层规则先看到真实缺失状态。规则放行后，缺失的非可空子 DTO 才以空输入递归绑定，子字段仍可能报必填错误。显式 `null` 不能触发自动创建。可空对象缺失且没有其他默认值时交付 `null`。
 
-自动创建的对象可以访问，父字段仍是未提交。父级 `toArray(FILTER_PROVIDED)` 只过滤本层，入选的子对象会按完整 `toArray()` 导出。局部更新子表时应直接在子 DTO 上选择已提交列，见 [RFC `4.4](RFC.md#44-嵌套对象的局部更新)。
+自动创建的对象可以访问，父字段仍是未提交。父级 `toArray(FILTER_PROVIDED)` 只过滤本层，入选的子对象会按完整 `toArray()` 导出。局部更新子表时应直接在子 DTO 上选择已提交列，见 [RFC · 嵌套对象局部更新](docs/rfc/dto.md#partial)。
 
 <a id="isolation"></a>
 ## 7. 同一 Worker 内哪些对象可以共享
@@ -434,4 +434,4 @@ vendor/bin/phpunit
 node --test tests/Document/request.test.js
 ```
 
-新增或修改行为时，可以从 [RFC 功能与验收场景索引](RFC.md#14-功能与验收场景索引) 定位约定，再沿本文对应阶段检查运行时实现、文档输出与测试。
+新增或修改行为时，可以从 [RFC 验收索引](RFC.md#index) 定位约定，再沿本文对应阶段检查运行时实现、文档输出与测试。
