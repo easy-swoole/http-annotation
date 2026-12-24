@@ -1,6 +1,6 @@
 # EasySwoole HTTP Annotation 5.x
 
-基于 PHP 8.2+、Swoole 6.2+ 与 EasySwoole HTTP 4.x。设计约定及完整验收场景见 [RFC-0001 Revision 57](RFC.md)。
+基于 PHP 8.2+、Swoole 6.2+ 与 EasySwoole HTTP 4.x。设计约定及完整验收场景见 [RFC-0001 Revision 58](RFC.md)。
 
 ## 本地验证
 
@@ -63,6 +63,10 @@ X-Filter: {"token":"A","Token":"B","ids":["1","2"]}
 
 `preHandler` 可以使用函数名、可调用对象或 `[Helper::class, 'normalize']` 这样的公开方法引用。扫描时要求方法真实存在，不接受 `'Helper::normalize'` 字符串或仅靠魔术方法响应的调用。
 
+建议用 `preHandler` 做清洗、解码和类型转换。`validate()` 传入目标枚举成员时也会先调用处理器，再用返回值匹配 `treatAsMissing` 和 `treatAsNull`。例如处理器把成员转成整数 `0` 后，`treatAsMissing: [0]` 会将该字段排除在 `FILTER_PROVIDED` 结果之外。直接 `new DTO($data)` 不调用处理器。
+
+除协程取消、超时及退出等控制异常外，处理器抛出的异常会包装为 `ParamValidateFail`。`getMessageKey()` 返回 `input.preHandler`，只表示失败阶段。建议将数据库和远程服务调用放在业务层。若处理器依赖外部服务，可在 `onException()` 中检查 `getPrevious()` 并记录故障，由业务决定 HTTP 状态码，避免向客户端暴露内部异常信息。
+
 比较规则默认严格匹配，具名参数写作 `new Equal(compare: 1)`、`new Different(compare: null)`。自定义这两条规则的文案时使用 `{compare}`。文档只给显式关闭严格比较的内置规则追加“宽松比较”，自定义规则按业务模板说明。
 
 校验消息中的选项列表保留 `0`、`0.0` 和 `"0"` 的区别。选项无法编码时仍抛出 `ParamValidateFail`，使用通用失败消息，保留字段路径、规则名和消息键。可通过 `getPrevious()` 排查编码错误。
@@ -93,6 +97,8 @@ file_put_contents(__DIR__ . '/orders.html', $document->scan2Html());
 在线调试时，同一来源请选择填写整个对象或单独填写子字段。查询串和表单遇到 `null`、空列表或空对象时会提示位置并停止发送，避免误把清空操作变成缺键。JSON 可直接表达这些值。查询串和表单文本分别按展开后的键名查重，允许文件和文本同名。需要保留重复的 URL 编码表单键时使用原文模式。
 
 响应字段的 `nullable` 取自 PHP 属性类型。无类型属性和内联字段返回 `null`，表示可空性未知。显式指定文档输出类型也不会把未知标成不可空。
+
+XML 属性按 `@id` 定位，节点文本按 `#text` 定位。声明先查 XML 属性再查 GET 的 `id` 时，文档中的同级引用显示 `XML.@id → GET.id`。错误路径随实际命中的来源使用 `@id` 或 `id`，两处均缺失时使用 `id`。
 
 列表默认值为非空数组且有元素校验规则时，文档会标为“受校验规则限制”，已有必填条件优先。生成文档不执行校验。默认值为 `[]` 或 `null` 时，按字段自身的规则判断。
 

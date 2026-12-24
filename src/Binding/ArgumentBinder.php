@@ -159,7 +159,7 @@ final class ArgumentBinder
             [$missing, $value, $sources] = $this->requestInput->read($field, $method);
         }
         $key = $this->requestInput === null ? $field->name
-            : ($sources === [ParamFrom::XML] ? XmlInput::key($field) : $field->key);
+            : ($sources === [ParamFrom::XML] ? $field->xmlKey() : $field->key);
         $path = self::path($prefix, $key);
         if ($input !== null) {
             $data = (array) $input;

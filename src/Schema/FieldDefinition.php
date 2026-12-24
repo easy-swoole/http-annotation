@@ -35,16 +35,27 @@ final readonly class FieldDefinition
         public array $treatAsNull = [],
         public bool $hasDefault = false,
         mixed $defaultValue = null,
-        bool $prepared = false,
+        bool $defaultValuePrepared = false,
         public ?RuleGroup $group = null,
         public ?RuleGroup $itemGroup = null,
         public ?array $sources = null,
         public XmlAttribute|XmlText|XmlItem|null $xml = null,
     ) {
-        $this->defaultValue = $prepared || !$hasDefault ? $defaultValue : $this->prepareDefault($defaultValue);
+        $this->defaultValue = $defaultValuePrepared || !$hasDefault
+            ? $defaultValue
+            : $this->prepareDefault($defaultValue);
         if ($this->sources !== null) {
             $this->assertSources($this->sources);
         }
+    }
+
+    public function xmlKey(): string
+    {
+        return match (true) {
+            $this->xml instanceof XmlAttribute => '@' . $this->key,
+            $this->xml instanceof XmlText => '#text',
+            default => $this->key,
+        };
     }
 
     public function prepare(mixed $value, bool $missing): mixed
@@ -100,11 +111,11 @@ final readonly class FieldDefinition
             treatAsNull: $this->treatAsNull,
             hasDefault: $this->hasDefault,
             defaultValue: $this->defaultValue,
+            defaultValuePrepared: true,
             group: $this->group,
             itemGroup: $this->itemGroup,
             sources: $sources,
             xml: $this->xml,
-            prepared: true,
         );
     }
 

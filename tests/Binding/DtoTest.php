@@ -4,11 +4,16 @@ declare(strict_types=1);
 
 namespace EasySwoole\HttpAnnotation\Tests\Binding;
 
-use EasySwoole\HttpAnnotation\Attributes\{ListItems, Param};
+use EasySwoole\Http\Message\Stream;
+use EasySwoole\Http\Request;
+use EasySwoole\HttpAnnotation\AnnotationController;
+use EasySwoole\HttpAnnotation\Attributes\{Api, ListItems, Param};
 use EasySwoole\HttpAnnotation\Bean\AbstractDto;
-use EasySwoole\HttpAnnotation\Enum\{ParamFrom, ParamType};
+use EasySwoole\HttpAnnotation\Binding\{ArgumentBinder, RequestInput, ValidationMessage};
+use EasySwoole\HttpAnnotation\Enum\{HttpMethod, ParamFrom, ParamType};
 use EasySwoole\HttpAnnotation\Exception\ParamValidateFail;
-use EasySwoole\HttpAnnotation\Validator\{IsObject, Min, Optional, Required, WhenFieldIn};
+use EasySwoole\HttpAnnotation\Schema\{ControllerSchema, DtoSchema};
+use EasySwoole\HttpAnnotation\Validator\{IsList, IsObject, Min, Optional, Required, WhenFieldIn};
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
@@ -16,6 +21,36 @@ enum State: int
 {
     case Off = 0;
     case On = 1;
+}
+
+final class StateUpdate extends AbstractDto
+{
+    #[Param(preHandler: [self::class, 'normalize'], treatAsMissing: [0])]
+    public ?State $state = null;
+
+    #[Param(preHandler: 'trim')]
+    public ?State $channel = null;
+
+    public static function normalize(State|int $value): int
+    {
+        return $value instanceof State ? $value->value : $value;
+    }
+}
+
+final class StateFilter extends AbstractDto
+{
+    #[Param(validate: [new IsList()])]
+    #[ListItems(State::class, validate: [new Min(0)])]
+    public array $states = ['0', '1'];
+}
+
+final class FilterController extends AnnotationController
+{
+    #[Api]
+    public function search(StateFilter $filter): void {}
+
+    #[Api(HttpMethod::POST, ParamFrom::JSON)]
+    public function export(StateFilter $filter): void {}
 }
 
 final class Detail extends AbstractDto
@@ -88,6 +123,58 @@ final class BatchValues extends AbstractDto
 
 final class DtoTest extends TestCase
 {
+    public function testEnumInputRunsHandlerBeforeMissingPolicy(): void
+    {
+        $dto = StateUpdate::validate(['state' => State::Off]);
+        self::assertNull($dto->state);
+        self::assertFalse($dto->hasProvided('state'));
+        self::assertSame([], $dto->toArray(AbstractDto::FILTER_PROVIDED));
+        self::assertSame(State::On, StateUpdate::validate(['state' => State::On])->state);
+        self::assertSame(State::Off, (new StateUpdate(['channel' => State::Off]))->channel);
+        try {
+            StateUpdate::validate(['channel' => State::Off]);
+            self::fail('Expected trim to reject the enum instance');
+        } catch (ParamValidateFail $error) {
+            self::assertSame('input.preHandler', $error->getMessageKey());
+            self::assertSame('channel', $error->getFieldPath());
+            self::assertInstanceOf(\TypeError::class, $error->getPrevious());
+        }
+    }
+
+    public function testEnumListDefinitionIsSharedWithoutSharingSourcesOrSubmission(): void
+    {
+        $original = DtoSchema::get(StateFilter::class)['states'];
+        $actions = ControllerSchema::get(FilterController::class)->actions;
+        self::assertSame([State::Off, State::On], $original->defaultValue);
+        foreach (['search' => ParamFrom::GET, 'export' => ParamFrom::JSON] as $name => $source) {
+            $field = $actions[$name]->method->fields['states'];
+            $expected = get_object_vars($original);
+            $expected['sources'] = [$source];
+            self::assertSame($expected, get_object_vars($field));
+        }
+        $bind = static function (string $name, array $query, string $body) use ($actions): StateFilter {
+            $request = (new Request())->withQueryParams($query)->withBody(new Stream($body));
+            $messages = new ValidationMessage();
+            $binder = new ArgumentBinder(new RequestInput($request, $messages), $messages);
+            return $binder->arguments($actions[$name]->method)[0];
+        };
+        $query = ['states' => ['1']];
+        $body = '{"states":[0]}';
+        $search = $bind('search', $query, $body);
+        $export = $bind('export', $query, $body);
+        self::assertSame([State::On], $search->states);
+        self::assertSame([State::Off], $export->states);
+        self::assertTrue($search->hasProvided('states'));
+        self::assertTrue($export->hasProvided('states'));
+        $default = $bind('export', $query, '{}');
+        self::assertFalse($default->hasProvided('states'));
+        $default->states[0] = State::On;
+        $again = $bind('search', [], $body);
+        self::assertSame([State::Off, State::On], $again->states);
+        self::assertFalse($again->hasProvided('states'));
+        self::assertNull($original->sources);
+    }
+
     public function testListsReuseConvertedValuesAndPreserveInputShapeForValidation(): void
     {
         $dto = BatchValues::validate([

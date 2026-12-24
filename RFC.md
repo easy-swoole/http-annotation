@@ -3,7 +3,7 @@
 | 项目 | 内容 |
 | --- | --- |
 | 目标版本 | 5.x |
-| 修订 | Revision 57（错误消息、规则说明、调试字段查重与默认路径） |
+| 修订 | Revision 58（XML 字段键、扫描异常定位、默认值复用与绑定隔离） |
 | 状态 | Draft，待讨论 |
 | 变更类型 | 不兼容变更（Breaking Change） |
 | 注解组件对照版本 | `easyswoole/http-annotation` 4.x，`ddf8b94` |
@@ -1974,6 +1974,8 @@ class EditNote extends AbstractDto
 #### 预处理异常的边界
 
 只捕获调用处理器时抛出的异常。`Swoole\Coroutine\CanceledException`、`Swoole\Coroutine\TimeoutException`、`Swoole\ExitException` 原样传播。其他 `Throwable`（包括参数类型错误、返回类型错误和函数体抛出的异常）统一包装为 `ParamValidateFail`。保留第 6.2 节定义的方法、来源和字段路径，`getMessageKey()` 为 `input.preHandler`，`getRuleName()` 为 `null`，`getPrevious()` 返回原异常。默认消息不拼入原异常文本。
+
+`input.preHandler` 只标识失败阶段。建议用处理器做输入规范化、解码和转换。若处理器调用外部服务，服务异常也会被包装。业务在 `onException()` 中可根据原异常记录故障并决定响应，组件不指定 HTTP 状态码。
 
 处理器正常返回后，按实际失败阶段定位。例如处理器为 `int $id` 返回 `'abc'` 时，消息键是 `type.int`。外层正文解码失败是 `parse.json`，表单字段内自行解码抛出的 `JsonException` 才属于 `input.preHandler`。来源读取、校验回调和 `initialize()` 自身抛出的异常仍按第 1.2 节传播。
 
@@ -4474,7 +4476,7 @@ class BatchForm extends AbstractDto
 | 空正文、损坏的 XML、含 DTD 或命名空间的报文（包括 `xsi:nil`） | `parse.xml`，路径及规则名为 `null`。另测注释和 CDATA 中仅出现 `<!DOCTYPE` 字样时允许。`<order/>` 能解析，按缺键绑定 |
 | 开启或关闭 libxml 内部错误收集，初始无错误，连续提交损坏的 XML | 每次均报 `parse.xml`，收集模式不变，`libxml_get_last_error()` 返回 `false`，错误列表为空。若调用方已收集错误，则不清空已有记录，见第 12.4 节 |
 | `<amount>10<discount>1</discount></amount>` | `amount` 报 `input.xml`，不拼接成 `101` |
-| POST 字段 `#[Param(from: [ParamFrom::XML, ParamFrom::GET], key: 'id', validate: [new Required()])] #[XmlAttribute] int $merchantId` | `<r id="bad"/>` 报 `XML`、`@id`、`type.int`。改为 `<r/>` 且查询串为 `id=bad` 报 `GET`、`id`、`type.int`。两处均缺时返回来源 `null`、路径 `id`、`rule.Required`，默认消息按顺序列出 XML、GET |
+| POST 字段 `#[Param(from: [ParamFrom::XML, ParamFrom::GET], key: 'id', validate: [new Required()])] #[XmlAttribute] int $merchantId` | `<r id="bad"/>` 即使有 `?id=3` 仍报 `XML`、`@id`、`type.int`。改为 `<r/>` 且查询串为 `id=bad` 报 `GET`、`id`、`type.int`。两处均缺时返回来源 `null`、路径 `id`、`rule.Required`，默认消息按顺序列出 XML、GET。同级规则引用该字段时文档展示 `XML.@id → GET.id` |
 | 给订单的 `orderNo` 增加 `NotEmpty` 并提交 `<orderNo/>`，同时在首个商品中重复 `quantity` 节点 | 先在 `products[0].quantity` 报 `input.xml`，未执行 `NotEmpty`。改为单个 `<quantity>bad</quantity>` 时先在 `orderNo` 报 `rule.NotEmpty`，未进入商品的类型转换 |
 | `callback` 仅声明 `RAW_POST`，业务解析器将特殊协议转换为含 `products[0].productId` 的业务数组 | 原文完整交给业务，不创建 `XmlInput`。`OrderInput::validate()` 只读取 PHP 名，错误路径不含 `@`、`#text` 或包装内元素名，来源为 `null` |
 
@@ -5109,6 +5111,7 @@ class MerchantSettings extends AdminBase
 | `?OrderStatus $status = null`，分别缺键、传 `null`、传 `'0'` | `FILTER_PROVIDED` 分别导出 `[]`、`['status' => null]`、`['status' => 0]`。若改为 `OrderStatus $status = OrderStatus::Pending`，缺键时同级规则读到 `0`，`hasSet()` 仍为 `false`。非可空且无默认值、无规则时，前两种分别报 `field.missing`、`field.null` |
 | `?OrderStatus $status = null` 配置 `treatAsMissing: [0]`，用 `validate()` 分别传 `0`、`'0'`、`OrderStatus::Pending` | 仅整数 `0` 命中，未提交且交付 `null`。后两项均已提交，规则看到 `0`，属性得到 `Pending`。改用 `[0, '0']` 也不匹配成员实例 |
 | 第 5.5 节 `ChannelNotice` 额外配置 `treatAsNull: [1]`，传 `'SUCCESS'` | 处理器返回成员，严格匹配整数 `1` 未命中。随后规则读取 `1`，交付 `Paid`。直接向 `validate()` 传 `Paid` 仍先调用处理器，在 `input.preHandler` 失败 |
+| 枚举字段的处理器接受 `OrderStatus` 成员并返回底层整数，配置 `treatAsMissing: [0]` | `validate()` 传 `Pending` 时，处理结果 `0` 命中，`FILTER_PROVIDED` 排除此字段。换成只接受字符串的处理器后，传成员报 `input.preHandler` 并保留 `TypeError` |
 | 第 5.5 节的 `ChannelNotice` 用 `'SUCCESS'` 校验成功后，取 `$data = $notice->toArray()` | 导出 `['status' => 1]`。`new ChannelNotice($data)` 恢复 `Paid`，不执行处理器。`ChannelNotice::validate($data)` 再次调用处理器，整数 `1` 在 `status` 报 `input.preHandler` |
 | `PaymentNotice` 传 `status='1'` 和流水号，再把 `status` 换为 `OrderStatus::Paid` 调用 `validate()` | 两次 `WhenFieldIn` 都命中，附加的 `Func` 读到整数 `1`。属性均为同一成员，`toArray()` 导出整数。其他枚举即使底层值相同也报 `type.enum`。把同一错误成员放在 `OrderSearch` 的列表首项时，定位到 `statuses[0]` |
 | `OrderSearch` 缺少 `statuses`、传 `[]`、传 `[1, "1"]` | 缺键得到默认成员列表，`hasProvided('statuses')` 为 `false`。后两种分别触发 `MinLength`、`DistinctInArray`，去重时看到 `[1, 1]` |
@@ -5366,7 +5369,7 @@ src/
 │   ├── MethodDefinition.php       方法名、生效字段和可选的根 DTO 类名
 │   ├── DtoSchema.php              按类收集并缓存映射属性，检查同级引用与嵌套循环
 │   ├── FieldScanner.php           共用形参及属性反射、声明检查、默认值准备和规则组构建
-│   ├── FieldDefinition.php        已检查的字段、来源兼容性、值准备、结构判断和属性读写
+│   ├── FieldDefinition.php        已检查的字段、XML 键名、来源兼容性、值准备、结构判断和属性读写
 │   ├── ValueConverter.php         静态默认值、绑定和直接恢复共用的标量与枚举转换
 │   └── ConversionFailure.php      内部传递类型转换的消息键和可选元素下标
 ├── Binding/
@@ -5416,12 +5419,12 @@ tests/
 | `Schema\ControllerSchema` | `static get(string $class): self`、`findApi(?string $action): ?ActionDefinition` | 内部用 `resolveFields` 统一解析 action 与前置方法的顶层来源。控制器按原名查接口。声明检查和文档共用已发布定义 |
 | `Schema\DtoSchema` | `static get(string $class): array` | 扫描、绑定、构造、导出和文档按 PHP 属性名读取 `array<string, FieldDefinition>` |
 | `Schema\FieldScanner` | `static fromParameter(ReflectionParameter $parameter): FieldDefinition`、`static fromProperty(ReflectionProperty $property): FieldDefinition` | 两个入口共用内部 `build`，由 `ControllerSchema` 和 `DtoSchema` 分别调用 |
-| `Schema\FieldDefinition` | `withSources(array $sources): self`，其余见第 12.4 节 | 只在 HTTP 顶层需要继承来源时生成生效定义 |
+| `Schema\FieldDefinition` | `withSources(array $sources): self`、`xmlKey(): string`，其余见第 12.4 节 | 只在 HTTP 顶层需要继承来源时生成生效定义。XML 键由字段声明确定 |
 | `Schema\ValueConverter` | `static convert(ParamType $type, mixed $value)`、`static convertEnum(string $class, ParamType $type, mixed $value): BackedEnum` | 单值和列表共用标量转换，枚举再按底层值取成员 |
 | `Schema\ConversionFailure` | `__construct(string $messageKey, ?int $index = null, ?Throwable $previous = null)` | 转换层只提供失败信息，各入口按第 12.4 节处理 |
 | `Enum\ParamFrom` | `static normalize(self\|array $input, string $location): array`、`allowsMethodDefault()`、`isExclusive()`、`isInjected()`、`isBodySource()` | 规范化及来源自身的固定特征，见第 2.5、3.1 节 |
-| `Binding\RequestInput` | `__construct(Request $request, ValidationMessage $messages)`、`read(FieldDefinition $field, string $method): array` | 绑定器只在 HTTP 根层调用。返回 `array{missing: bool, value: mixed, sources: list<ParamFrom>}`。读取错误按第 6.2 节定位 |
-| `Binding\XmlInput` | `__construct(string $body, ValidationMessage $messages)`、`read(FieldDefinition $field, string $method): array` | `RequestInput` 按需创建。读取当前字段的 `array{missing: bool, value: mixed}`。由本次 `read` 指定所属方法 |
+| `Binding\RequestInput` | `__construct(Request $request, ValidationMessage $messages)`、`read(FieldDefinition $field, string $method): array` | 绑定器只在 HTTP 根层调用。按位置返回 `[$missing, $value, $sources]`。读取错误按第 6.2 节定位 |
+| `Binding\XmlInput` | `__construct(string $body, ValidationMessage $messages)`、`read(FieldDefinition $field, string $method): mixed` | `RequestInput` 按需创建。直接返回映射值，缺失返回 `null`，空文本保留 `''`。由本次 `read` 指定所属方法 |
 | `Binding\ArgumentBinder` | `arguments(MethodDefinition $method): array`、`static validateDto(string $class, array $data, array $messages): AbstractDto` | 控制器取得位置实参，`AbstractDto::validate()` 取得已校验的实例 |
 | `Binding\ValidationMessage` | `__construct(?Closure $templates = null)`、`failure(...)`、`ruleFailure(...)` | 读取与绑定共用一个实例，失败时才解析文案，见第 12.4 节 |
 | `Validator\RuleGroup` | `firstFailure(ValidateRequest $request): ?AbstractValidator` | 绑定器取得首个具体失败规则。分支递归只发生在规则组内 |
@@ -5595,6 +5598,8 @@ class NameInput extends AbstractDto
 1. **按具体控制器。** 检查保留名及注解组合，收集最终注册的 action，逐层检查前置方法声明及重写。每个生效前置方法只建立一份 `MethodDefinition`，按第 7.2 节排序一次。两种方法都在建立定义时独立解析顶层来源。
 2. **按 action。** 检查 `ignoreOnRequest` 并按原顺序保留未豁免的方法引用。汇总 `bodySources`，按第 3.2 节检查 HTTP 方法和正文冲突，通过后生成 `ActionDefinition`。
 
+**扫描异常定位。** 若 `Annotation` 消息以当前控制器完整类名和 `::` 开头，直接传播该异常。父类声明和 DTO 字段错误仍在外层注明当前控制器，并通过 `getPrevious()` 保留原异常。例如本类声明显示 `Order::create.price`，子类继承该方法时显示 `ChildOrder: Order::create.price`。
+
 **来源只规范化一次。** `FieldScanner` 对显式 `from`、`ControllerSchema` 对方法 `paramFrom` 分别调用 `ParamFrom::normalize()`。未指定时保留 `null`。`ParamFrom` 只描述来源本身，不访问请求或 DTO。`ControllerSchema` 按当前方法独立解析顶层字段，`$location` 标识具体控制器和方法。
 
 ```php
@@ -5628,7 +5633,7 @@ private static function resolveFields(Api|OnRequest $declaration, array $fields,
 
 `FieldDefinition` 在构造时对非空来源列表执行 `assertSources`，通过 `isExclusive()` 及字段种类、类型、预处理器检查兼容性。`withSources` 用相同的构造检查生成生效定义，复用规则组、处理器和已准备的默认值。显式来源完整覆盖默认来源。`isInjected()` 只识别 DI 和 Context，文件另按 `FILE` 处理。
 
-**`withSources` 的复制契约。** 仅对未声明来源的顶层字段调用。返回新定义，只有 `sources` 替换为已规范化的默认列表。原定义及此前生成的其他入口定义保持不变。实现用具名参数显式构造，沿用构造器的来源检查。以下为 `tests/Schema` 中对每组合法样本执行的断言，`$field` 是扫描得到的原定义。
+**`withSources` 的复制契约。** 仅对未声明来源的顶层字段调用。返回新定义，只有 `sources` 替换为已规范化的默认列表。原定义及此前生成的其他入口定义保持不变。复制时传入 `defaultValuePrepared: true`，只跳过默认值的重复准备，仍执行来源检查。该参数不保存为属性。以下为 `tests/Schema` 中对每组合法样本执行的断言，`$field` 是扫描得到的原定义。
 
 ```php
 $before = get_object_vars($field);
@@ -5811,6 +5816,7 @@ final class AnnotationChecker
 | `SearchIds` 分别用于默认 GET、默认 COOKIE 和非 HTTP 校验，交换首次访问顺序 | GET 和业务数组均成功。继承 COOKIE 的控制器扫描失败，不影响其他入口。缓存中的 `ids` 仍未指定来源，GET 生效字段与原声明共用规则和处理器（若有） |
 | 第 3 节的 `X-Filter` 请求头，实际发送 `x-filter: {"token":"A","Token":"B","ids":["1","2"]}` | 两个子键分别交付 `A` 和 `B`，`ids` 交付整数列表 `[1, 2]`。文档按原键展示同级引用，缓存中的子字段仍无来源 |
 | 对未指定来源的整数列表字段执行 `withSources([XML])`，配置 `XmlItem`、元素规则、字段规则和可转换的列表默认值 | 按本节全属性断言核对 `xml`、`itemGroup`、`group` 的对象身份及已转换的默认值。元素规则在绑定时仍执行。改传 `[COOKIE]` 时声明检查失败，原定义不变。将同一用例改为枚举列表，另核对 `enumClass`、`scalarType` 和缓存的枚举成员。 |
+| 同一枚举列表 DTO 分别绑定 GET 和 JSON，交替提交和省略字段 | 两个入口共用规则组及已转换的默认成员，各取自己的来源。修改一次交付的列表不影响后续默认值，缺键时始终未提交 |
 | 对同一可空标量配置非默认外部键、实例 `preHandler`、`treatAsMissing: [null]`、`treatAsNull: ['']`，分别继承 GET 和 JSON | 全属性断言只允许 `sources` 改变。两份定义共用原处理器，后生成的定义不改写前者。另以嵌套对象和 DTO 列表覆盖 `dtoClass` 与 `itemClass` |
 | `SearchIds` 的列表显式指定 GET，方法默认 COOKIE | 只使用 GET，复用原字段定义。换为前置方法结果相同。移除字段来源后两者均因列表继承 COOKIE 被拒绝 |
 | 分别声明 `#[Param(from: ParamFrom::FILE)] #[ListItems]`、`Param(from: [ParamFrom::GET, ParamFrom::DI])`、`Param(from: ParamFrom::DI, preHandler: 'trim')` | 直接构造、业务数组校验和 HTTP 扫描均在单字段检查时抛 `Annotation`。不读取来源、不执行处理器。三种声明改用普通形参也在扫描时拒绝 |
@@ -5833,6 +5839,7 @@ final class AnnotationChecker
 | 父类 action 被两个子类继承，只有其中一个新增前置方法 | 分别生成两个控制器定义，前置列表与文档各自一致 |
 | 连续访问同一类下大量不存在的 action | 复用已有接口表，不为每个未知名称保存失败记录 |
 | 同一接口并发接收不同订单，前置检查结果不同 | 复用定义及其中的扩展对象。解析结果、控制器属性、错误和提交集合独立。一个请求被拒绝不改变另一个请求的前置列表 |
+| 同一 action 的多个请求在首个 JSON 字段预处理时让出协程，再依次恢复并读取 Context 和金额 | 成功请求各自得到对应订单、租户和金额。失败请求按各自租户生成错误消息，均定位到 JSON 金额字段，不进入 action |
 
 ### 12.3 控制器执行入口
 
@@ -6361,6 +6368,7 @@ private function preprocess(
 
 | 方法 | 单字段约束 |
 | --- | --- |
+| `xmlKey(): string` | 属性返回 `@` 加外部键，文本返回 `#text`，其余返回原外部键。扫描查重、XML 提取、绑定和文档共用。来源选择仍由调用处负责，见第 3.4 节 |
 | `prepare(mixed $value, bool $missing): mixed` | 先判断缺失。其余值按声明准备，`null` 保留到交付阶段。对象保留形态，不构造 DTO |
 | `checkDirectValue(mixed $value): mixed` | 对 HTTP 直接提供的非空值检查声明类型，返回第 5.4 节约定的值 |
 | `assertList(mixed $value): void` | 只允许连续列表。普通 `array` 不调用此方法 |

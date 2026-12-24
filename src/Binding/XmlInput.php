@@ -20,22 +20,13 @@ final class XmlInput
 
     public function __construct(private readonly string $body, private readonly ValidationMessage $messages) {}
 
-    public static function key(FieldDefinition $field): string
-    {
-        return match (true) {
-            $field->xml instanceof XmlAttribute => '@' . $field->key,
-            $field->xml instanceof XmlText => '#text',
-            default => $field->key,
-        };
-    }
-
     public function read(FieldDefinition $field, string $method): mixed
     {
         $root = $this->root ??= $this->parse($method);
         if (!$field->xml instanceof XmlText && !$field->xml instanceof XmlAttribute && trim(self::text($root)) !== '') {
             $this->fail($method, null, 'parse.xml');
         }
-        return $this->extract($root, $field, $method, ArgumentBinder::path('', self::key($field)));
+        return $this->extract($root, $field, $method, ArgumentBinder::path('', $field->xmlKey()));
     }
 
     private function parse(string $method): DOMElement
@@ -153,7 +144,7 @@ final class XmlInput
             }
         } else {
             foreach (DtoSchema::get($dto) as $field) {
-                $key = self::key($field);
+                $key = $field->xmlKey();
                 $value = $this->extract($node, $field, $method, ArgumentBinder::path($path, $key));
                 if ($value !== null) {
                     $values[$key] = $value;

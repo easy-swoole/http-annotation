@@ -11,10 +11,11 @@ use EasySwoole\HttpAnnotation\Attributes\{Api, ListItems, OnRequest, Param, PreC
 use EasySwoole\HttpAnnotation\Attributes\Property\Context;
 use EasySwoole\HttpAnnotation\Attributes\Xml\{XmlItem, XmlAttribute, XmlText};
 use EasySwoole\HttpAnnotation\Bean\AbstractDto;
+use EasySwoole\HttpAnnotation\Document\RequestSchema;
 use EasySwoole\HttpAnnotation\Enum\{HttpMethod as M, ParamFrom as F, ParamType};
 use EasySwoole\HttpAnnotation\Exception\{ParamValidateFail, RequestMethodNotAllow};
 use EasySwoole\HttpAnnotation\Schema\ControllerSchema;
-use EasySwoole\HttpAnnotation\Validator\{Required, IsObject, IsList};
+use EasySwoole\HttpAnnotation\Validator\{Required, RequiredIf, IsObject, IsList};
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
@@ -123,6 +124,14 @@ final class Endpoints extends Guard
     public function xmlOrder(Order $body): void
     {
         $this->result = $body;
+    }
+
+    #[Api(M::POST, ignoreOnRequest: ['login'])]
+    public function xmlLookup(
+        #[Param([F::XML, F::GET], 'id', validate: [new Required()])] #[XmlAttribute] int $merchantId,
+        #[Param(F::GET, validate: [new RequiredIf('merchantId', 1)])] ?string $code = null,
+    ): void {
+        $this->result = $merchantId;
     }
 
     #[Api(M::POST, F::JSON, ignoreOnRequest: ['login'])]
@@ -244,6 +253,26 @@ final class HttpTest extends TestCase
         self::assertSame('0', $c->result->amount->value);
         $c = $this->dispatch('xmlOrder', '<r><amount/><config/></r>');
         self::assertSame('', $c->result->amount->value);
+    }
+
+    public function testXmlAttributeAndQueryUseSourceSpecificKeys(): void
+    {
+        $schema = ControllerSchema::get(Endpoints::class);
+        $fields = (new RequestSchema())->build($schema, $schema->actions['xmlLookup'])['fields'];
+        self::assertSame('XML.@id → GET.id', $fields[1]['rules'][0]['params']['field']);
+
+        foreach ([
+            ['<r id="bad"/>', ['id' => '3'], F::XML, '@id', 'type.int'],
+            ['<r/>', ['id' => 'bad'], F::GET, 'id', 'type.int'],
+            ['<r/>', [], null, 'id', 'rule.Required'],
+        ] as [$body, $query, $source, $path, $key]) {
+            $request = (new Request())->withMethod('POST')->withQueryParams($query);
+            $error = $this->dispatch('xmlLookup', $body, $request)->error;
+            self::assertInstanceOf(ParamValidateFail::class, $error);
+            self::assertSame($source, $error->getSource());
+            self::assertSame($path, $error->getFieldPath());
+            self::assertSame($key, $error->getMessageKey());
+        }
     }
 
     public static function xmlErrorModes(): iterable

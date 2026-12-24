@@ -13,7 +13,6 @@ use EasySwoole\HttpAnnotation\Attributes\Property\Di;
 use EasySwoole\HttpAnnotation\Attributes\Xml\XmlAttribute;
 use EasySwoole\HttpAnnotation\Attributes\Xml\XmlText;
 use EasySwoole\HttpAnnotation\Bean\AbstractDto;
-use EasySwoole\HttpAnnotation\Binding\XmlInput;
 use EasySwoole\HttpAnnotation\Enum\HttpMethod;
 use EasySwoole\HttpAnnotation\Enum\ParamFrom;
 use EasySwoole\HttpAnnotation\Exception\Annotation;
@@ -87,6 +86,9 @@ final class ControllerSchema
             }
             return new self($class, FieldScanner::attribute($ref, PreCall::class), self::properties($ref), $actions);
         } catch (Throwable $e) {
+            if ($e instanceof Annotation && str_starts_with($e->getMessage(), $class . '::')) {
+                throw $e;
+            }
             throw new Annotation("$class: " . $e->getMessage(), previous: $e);
         }
     }
@@ -214,7 +216,7 @@ final class ControllerSchema
                 if ($parentSources === null && $from === ParamFrom::HEADER) {
                     $key = strtolower($key);
                 } elseif ($from === ParamFrom::XML) {
-                    $key = XmlInput::key($field);
+                    $key = $field->xmlKey();
                     if ($field->xml instanceof XmlText) {
                         $text = true;
                     } elseif (!$field->xml instanceof XmlAttribute) {

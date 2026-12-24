@@ -10,7 +10,7 @@ use EasySwoole\HttpAnnotation\Attributes\Xml\{XmlText, XmlItem};
 use EasySwoole\HttpAnnotation\Bean\AbstractDto;
 use EasySwoole\HttpAnnotation\Enum\{HttpMethod as M, ParamFrom as F, ParamType};
 use EasySwoole\HttpAnnotation\Exception\Annotation;
-use EasySwoole\HttpAnnotation\Schema\{ControllerSchema, DtoSchema, FieldScanner};
+use EasySwoole\HttpAnnotation\Schema\{ControllerSchema, ConversionFailure, DtoSchema, FieldScanner};
 use EasySwoole\HttpAnnotation\Validator\{Required, Min, RequiredWith, WhenIn, WhenFieldIn};
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
@@ -134,11 +134,13 @@ final class InvalidField extends AnnotationController
     public function read(#[Param(validate: [new WhenIn([1], else: [new RequiredWith(['missing'])])])] int $id): void {}
 }
 
-final class BadDefault extends AnnotationController
+class BadDefault extends AnnotationController
 {
     #[Api]
     public function read(#[Param] #[ListItems(ParamType::INT)] array $ids = ['1', null]): void {}
 }
+
+final class InheritedBadDefault extends BadDefault {}
 
 final class MixedRoot extends AnnotationController
 {
@@ -179,6 +181,26 @@ final class SchemaTest extends TestCase
         $this->expectException(Annotation::class);
         $this->expectExceptionMessage($message);
         ControllerSchema::get($class);
+    }
+
+    public function testScanErrorKeepsDistinctOwnersAndOriginalCause(): void
+    {
+        $location = BadDefault::class . '::read.ids: ';
+        foreach ([BadDefault::class, InheritedBadDefault::class] as $class) {
+            try {
+                ControllerSchema::get($class);
+                self::fail('Expected invalid list default');
+            } catch (Annotation $error) {
+                if ($class === InheritedBadDefault::class) {
+                    self::assertStringStartsWith($class . ': ' . $location, $error->getMessage());
+                    $error = $error->getPrevious();
+                    self::assertInstanceOf(Annotation::class, $error);
+                }
+                self::assertStringStartsWith($location, $error->getMessage());
+                self::assertInstanceOf(ConversionFailure::class, $error->getPrevious());
+                self::assertSame(1, $error->getPrevious()->index);
+            }
+        }
     }
 
     public function testHookOrderIsOptionalForOneAndUsesExactIntegersForMultiple(): void

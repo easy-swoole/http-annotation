@@ -104,6 +104,22 @@ final class BindingOrderTest extends TestCase
         }
     }
 
+    public function testHandlerExceptionRetainsCauseWithoutExposingItsMessage(): void
+    {
+        Check::$throw = new \RuntimeException('internal service error');
+        try {
+            Check::validate(['max' => '2']);
+            self::fail('Expected handler failure');
+        } catch (ParamValidateFail $error) {
+            self::assertSame('input.preHandler', $error->getMessageKey());
+            self::assertSame('max', $error->getFieldPath());
+            self::assertSame(Check::$throw, $error->getPrevious());
+            self::assertStringNotContainsString('internal service error', $error->getMessage());
+        } finally {
+            Check::$throw = null;
+        }
+    }
+
     public function testControlExceptionsPropagateUnchanged(): void
     {
         foreach ([\Swoole\Coroutine\CanceledException::class, \Swoole\Coroutine\TimeoutException::class,

@@ -6,7 +6,6 @@ namespace EasySwoole\HttpAnnotation\Document;
 
 use Closure;
 use EasySwoole\HttpAnnotation\Binding\ArgumentBinder;
-use EasySwoole\HttpAnnotation\Binding\XmlInput;
 use EasySwoole\HttpAnnotation\Enum\ParamFrom;
 use EasySwoole\HttpAnnotation\Schema\FieldDefinition;
 use EasySwoole\HttpAnnotation\Validator\AbstractInterface\SkipConditionInterface;
@@ -175,7 +174,7 @@ final class RuleDescription
         }
         $names = [];
         foreach ($sources as $source) {
-            $key = $source === ParamFrom::XML ? XmlInput::key($target) : $target->key;
+            $key = $source === ParamFrom::XML ? $target->xmlKey() : $target->key;
             $names[] = ArgumentBinder::path($qualify ? $source->name : '', $key);
         }
         return implode(' → ', $names);
