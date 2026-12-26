@@ -22,10 +22,10 @@
 | `GET`、`POST`、`JSON`、`XML` | 允许 | 可组合 | 可组合 |
 | `COOKIE` | 允许 | 可组合 | 禁止 |
 | `HEADER` | 禁止 | 可组合 | 禁止 |
-| `ROUTE`、`RAW_POST`、`DI`、`CONTEXT` | 禁止 | 独占 | 禁止 |
+| `ROUTE`、`RAW_POST` | 禁止 | 独占 | 禁止 |
 | `FILE` | 禁止 | 独占，普通形参或根 DTO 的单文件属性 | 禁止 |
 
-独占限制仅针对同一字段。上传接口可以分别声明表单字段和文件字段。禁止同一字段在请求数据与注入值之间回退，例如 `from: [ParamFrom::GET, ParamFrom::CONTEXT]`。
+独占限制仅针对同一字段。上传接口可以分别声明表单字段和文件字段，不能为同一字段指定 `from: [ParamFrom::POST, ParamFrom::FILE]`。
 
 例如方法默认来源为 `[GET, COOKIE]` 时，根 DTO 的 `#[Param] #[ListItems] public array $ids;` 因继承 `COOKIE` 在扫描时失败。改用 `#[Param(from: ParamFrom::GET)] #[ListItems]` 即可。嵌套字段只从当前对象取值，见[多来源示例](#mixed)。
 
@@ -84,14 +84,11 @@ class MerchantController extends AnnotationController
 | --- | --- |
 | `GET`、`POST`、`COOKIE` | 分别从 `getQueryParams()`、`getParsedBody()`、`getCookieParams()` 按键查找。不要用 `getRequestParam()` 合并来源，它固定优先读取表单 |
 | `HEADER` | 调用 `getHeader($key)`，名称忽略大小写。空列表表示缺失，否则取第一个值，首值为空串也命中。不调用 `getHeaderLine()` 拼接多值 |
-| `ROUTE` | 只从 `getRouteParams()` 按键查找，保留路由捕获值，按普通字段转换与校验。缺键不查查询串、表单或 Context |
+| `ROUTE` | 只从 `getRouteParams()` 按键查找，保留路由捕获值，按普通字段转换与校验。缺键不查查询串或表单 |
 | `JSON` | 首次实际读取时解析正文，按键取值，保留[JSON 容器形态](binding.md#json)要求的容器形态 |
 | `XML` | 首次实际读取时解析正文，按[XML 字段映射](#xml)从根元素读取。节点或属性存在即命中，空值不回退 |
 | `FILE` | 通过 `getUploadedFile($key)` 取得上传值，区分未上传与上传失败，见[多来源示例](#mixed) |
 | `RAW_POST` | 用 `(string) $request->getBody()` 读取 HTTP 提供的完整正文，不按键查找。空正文命中 `''`，读取异常向上传播 |
-| `DI`、`CONTEXT` | 绑定当前方法时分别读取 `Di`、`ContextManager`。仅 `null` 表示缺失，`false`、`0` 和 `''` 均命中 |
-
-`DI`、`CONTEXT` 返回 `null` 时仍按[字段绑定](binding.md#order)处理缺键、默认值和校验。若读取过程本身抛出异常，立即停止绑定，不补默认值，也不改写异常。这里约定的是方法参数和 DTO 字段，控制器属性注入的时机见[控制器属性](controller.md#sharing)。
 
 ### 同一请求的请求体来源
 
@@ -113,14 +110,14 @@ Swoole 可能将 multipart 附件提前落盘并改写正文。即使接口只�
 
 HTTP 的默认正文流按需创建。`RAW_POST` 使用流的完整字符串，`getContents()` 只读取当前位置之后的内容。注解组件不再单独缓存原始正文。业务若显式绑定自定义流，须保证能按约定读取完整内容。
 
-在一次 `__executeAction()` 内，所有生效前置方法和 action 共用局部解析状态。注解绑定只在首次实际读取 JSON 或 XML 时解码，同一来源后续复用解析结果，不共享各方法的转换值、DTO 或校验结果。不要用 HTTP 的 `Controller::json()` 绑定字段，它会把非法 JSON、空对象和空列表都返回为 `[]`。解析状态随本次调用结束释放，不写入静态缓存、单例或协程 Context。解码次数只统计注解绑定内部。业务自行解析原文或调用 `$this->json()` 会独立解码，见[前置方法示例](controller.md#hooks)。
+在一次 `__executeAction()` 内，所有生效前置方法和 action 共用局部解析状态。注解绑定只在首次实际读取 JSON 或 XML 时解码，同一来源后续复用解析结果，不共享各方法的转换值、DTO 或校验结果。不要用 HTTP 的 `Controller::json()` 绑定字段，它会把非法 JSON、空对象和空列表都返回为 `[]`。解析状态随本次调用结束释放，不写入静态缓存或单例。解码次数只统计注解绑定内部。业务自行解析原文或调用 `$this->json()` 会独立解码，见[前置方法示例](controller.md#hooks)。
 
 <a id="mixed"></a>
 ## 多来源、上传与回调
 
 ### 路由参数与查询参数
 
-HTTP 路由负责选择控制器和写入捕获值。注解只读取捕获结果。下面的路由和控制器处于同一个 Dispatcher 命名空间。
+HTTP 4.x 的 Dispatcher 命中路由后，先把全部捕获参数写入当前 `Request`，再调用路由回调或分发到控制器。`ParamFrom::ROUTE` 和 `$this->request()->getRouteParams()` 读取同一份参数。类型转换只影响绑定结果，保留请求中的原始捕获值。下面的路由和控制器处于同一个 Dispatcher 命名空间。
 
 ```php
 use EasySwoole\Http\AbstractInterface\RouterInterface;
@@ -180,7 +177,7 @@ HTTP 绑定时，action 和前置方法各自的默认来源只传给普通形�
 
 ### 表单与文件上传
 
-单文件可以直接标注在形参上。以下方法放在 `AnnotationController` 子类中，`Upload` 是 `EasySwoole\Http\Message\UploadFile` 的 PHP 导入别名，`FileService` 和 `LoginUser` 由业务提供。
+单文件可以直接标注在形参上。以下方法放在 `AnnotationController` 子类中，`Upload` 是 `EasySwoole\Http\Message\UploadFile` 的 PHP 导入别名。
 
 ```php
 use EasySwoole\Http\Message\UploadFile as Upload;
@@ -199,16 +196,14 @@ class FileController extends AnnotationController
     #[Api(allowMethod: HttpMethod::POST, paramFrom: ParamFrom::POST)]
     public function update(
         #[Param(validate: [new NotEmpty()])] string $title,
-        #[Param(from: ParamFrom::DI, key: 'fileService')] FileService $service,
-        #[Param(from: ParamFrom::CONTEXT, key: 'loginUser')] LoginUser $user,
         #[Param(from: ParamFrom::FILE, key: 'cover')] ?Upload $file = null,
     ): void {
-        $service->update($user, $title, $file);
+        $this->writeJson(200, ['title' => $title, 'size' => $file?->getSize()]);
     }
 }
 ```
 
-`create` 读取上传键 `file`。`update` 只从表单读取 `title`，服务和用户由各自来源提供。未选择 `cover` 时交付 `null`，部分上传仍失败。两个方法都不需要请求 DTO。文档展示上传控件和表单字段，隐藏 DI 与 Context 形参。
+`create` 读取上传键 `file`。`update` 从表单读取 `title`，从上传文件中读取 `cover`。未选择 `cover` 时交付 `null`，部分上传仍失败。两个方法都不需要请求 DTO。文档展示上传控件和表单字段。
 
 若需要记录哪些字段已提交，可将文件与表单字段放入同一个根 DTO。
 
@@ -348,7 +343,7 @@ class PaymentNotifyRequest extends AbstractDto
 
 例如 `{"user.name":"A","user":{"name":"B"}}` 中，两个字段的路径分别为 `["user.name"]` 和 `user.name`。列表中某项的字面键 `product.id` 显示为 `items[0]["product.id"]`。
 
-`HEADER`、`ROUTE`、`FILE`、`DI` 和 `CONTEXT` 也可指定读取键，例如 `#[Param(from: ParamFrom::DI, key: 'user.service')]`。`RAW_POST` 始终读取 HTTP 提供的完整正文，不按键提取内容。
+`HEADER`、`ROUTE`、`FILE` 也可指定读取键，例如 `#[Param(from: ParamFrom::HEADER, key: 'X-Token')]`。`RAW_POST` 始终读取 HTTP 提供的完整正文，不按键提取内容。
 
 ### 同层重复映射
 
@@ -623,9 +618,9 @@ public function calculateFreight(
 | 分别用[方法签名](controller.md#signature)两种 `save` 签名提交 `{"notification":false}` | 根 DTO 的 `notification` 为 `false` 且已提交。形参模式下 `settings` 缺失，自动创建后 `$settings->notification` 仍为 `true`，`$settings->hasProvided('notification')` 为 `false` |
 | 对 `#[Param] SettingsDto $settings` 和同类型映射属性分别执行[嵌套对象](binding.md#objects)的必填、非空与跳过用例 | 字段规则与交付结果相同。将 `language` 设为必填，缺键且外层 `Optional` 命中时仍在 `settings.language` 失败 |
 | [嵌套对象局部更新](dto.md#partial) `updatePreferences` 的路由 `id=8`，依次提交 `{}`、`{"settings":null}`、`{"settings":{}}`、`{"settings":{"unknown":1}}` 和 `{"settings":{"notification":false}}` | 前四次不写入，仅最后一次调用 `updateSettings(8, ['notification' => false])`。另用根 DTO `UpdateUserRequest` 重测，显式 `null` 可由 `hasProvided('settings')` 识别并清空 |
-| 给根 DTO 增加第二个形参，分别使用普通字段、另一个 DTO、`ROUTE`、`FILE`、`DI`、`CONTEXT`，交换参数位置 | 即使来源互不重叠也在扫描时抛 `Annotation`。把原根 DTO 改成 `#[Param]` 后，所有形参都须标注，每个字段独立遵守来源与结构约束 |
+| 给根 DTO 增加第二个形参，分别使用普通字段、另一个 DTO、`ROUTE`、`FILE`，交换参数位置 | 即使来源互不重叠也在扫描时抛 `Annotation`。把原根 DTO 改成 `#[Param]` 后，所有形参都须标注，每个字段独立遵守来源与结构约束 |
 
-### 直接交付文件、服务与 Context 对象
+### 直接交付文件
 
 用[多来源示例](#mixed)的 `FileController`，各行独立测试 POST 请求，除指定字段外均提供合法值。
 
@@ -633,11 +628,8 @@ public function calculateFreight(
 | --- | --- |
 | `create` 上传 1024 字节的文件，再改为 1025 字节 | 首次收到与 `getUploadedFile('file')` 相同的实例，第二次在字段 `file` 上报 `IsFile`。别名 `Upload` 与完整类名等效 |
 | `create` 缺文件，或分别传单元素文件数组、部分上传的文件 | 缺失时 `IsFile` 校验失败。后两者在读取阶段失败，均不调用方法 |
-| `update` 只提交 `title=A`，另传同名的表单 `fileService`、`loginUser` | 按位置交付 `['A', $service, $user, null]`，服务和用户与实际来源返回的对象分别全等。文档只提供 `title` 和 `cover` |
+| `update` 只提交 `title=A`，另测提交同名文本字段 `cover` | 两次均按位置交付 `['A', null]`，不从普通表单字段取文件。文档只提供 `title` 和文件控件 `cover` |
 | `update` 的 `cover` 为 `UPLOAD_ERR_NO_FILE`、`UPLOAD_ERR_PARTIAL` | 前者交付 `null`，后者报 `input.upload`。可空性不掩盖上传失败 |
-| `DI` 提供接口实现，`CONTEXT` 提供声明类的子类 | 均通过并保留原实例。任一改为数组或缺少非可空对象时绑定失败，不从数组创建对象 |
-| `#[Param(from: ParamFrom::CONTEXT)] SettingsDto $settings` 分别取得已有实例、数组和缺失值 | 仅第一种成功，保留实例和提交集合。后两种均失败，不递归绑定或自动创建。将来源改为 `DI` 结果相同 |
-| POST 接口的 `#[OnRequest]` 声明 `#[Param(from: ParamFrom::CONTEXT)] LoginUser $user` | 前置方法收到当前用户实例。来源返回不兼容对象时，前置方法及 action 均不调用 |
 | `create(Upload $file)` 缺少注解、`#[Param] Upload $file` 继承 POST 来源、`FILE` 形参声明为数组，或与未标注的根 DTO 混用 | 各自扫描失败。普通形参和根 DTO 文件属性共用[多来源示例](#mixed)的文件约束 |
 
 ### 通道 DTO 的复用与嵌套验收
@@ -721,11 +713,10 @@ class OrderController extends AnnotationController
 | `Api` 或 `OnRequest` 的 `paramFrom` 含 `HEADER` 或 `ROUTE` | 扫描报 `Annotation`，即使未被字段使用。改为在字段上单独指定则合法 |
 | 两种 `paramFrom` 与字段 `from` 分别传 `[]`、`[GET, GET]` 或含非枚举元素的数组 | 均在扫描时报 `Annotation`，指出声明位置 |
 | 三处分别传 `[3 => GET]` 和 `['first' => COOKIE, 2 => GET]` | 规范化为 `[GET]` 和 `[COOKIE, GET]`。必填字段全部缺键时前者 `getSource()` 为 `ParamFrom::GET`，后者为 `null` 且默认消息按 COOKIE、GET 排列 |
-| 字段来源为 `[GET, CONTEXT]`、`[DI, HEADER]`、`[RAW_POST, GET]`、`[ROUTE, GET]` 或 `[FILE, POST]` | 均在扫描时拒绝。不同字段分别使用 `POST` 和 `FILE` 时允许上传 |
+| 字段来源为 `[RAW_POST, GET]`、`[ROUTE, GET]` 或 `[FILE, POST]` | 均在扫描时拒绝。不同字段分别使用 `POST` 和 `FILE` 时允许上传 |
 | `x-channel` 提供 `['', 'web']`，读取键为 `X-Channel`，候选顺序为 HEADER、GET，查询串也有值 | 命中首值 `''`。若配置 `treatAsMissing: ['']` 则按缺失处理，不再读取第二个值或查询串 |
 | 同一方法两个字段分别读取 `HEADER.X-Id` 和 `HEADER.x-id` | 扫描失败。改为 `ROUTE.id` 和 `GET.id` 后独立取值 |
-| 分别使用 `DI`、`CONTEXT`，返回值类型与字段声明一致 | 返回 `null` 时按缺失处理。返回 `0`、`false` 或 `''` 时保留键和值，除非命中显式输入处理规则 |
-| `#[Param] #[ListItems(type: ParamType::INT)]` 继承 `[GET, COOKIE]`，或直接声明 `from: ParamFrom::CONTEXT` | 均在扫描时抛出 `Annotation`。前者显式覆盖为 `GET` 后，查询参数 `ids[]=1` 交付 `[1]` |
+| `#[Param] #[ListItems(type: ParamType::INT)]` 继承 `[GET, COOKIE]` | 在扫描时抛出 `Annotation`。显式覆盖为 `GET` 后，查询参数 `ids[]=1` 交付 `[1]` |
 | POST JSON 的订单号按[JSON 容器形态](binding.md#json)分别用字符串形参和 DTO 字段接收 | 两个相邻的超长整数交付为两个不同的十进制字符串。改用 `int` 后，两种模式均在 `JSON.orderNo` 失败 |
 | 同一 DTO 分别用于默认来源为 `JSON` 和 `[GET, POST]` 的两个 POST 接口 | 两个接口各自继承来源。交换扫描及调用顺序，文档和交付结果保持不变 |
 | [方法默认来源](#defaults)的 `MerchantController::search` 收到查询串 `page=2`、表单 `page=3&keyword=book` 和请求头 `x-channel: web` | `self::FORM_SOURCES` 与内联数组等价。交付 `2`、`'book'`、`'web'`。同名表单字段不能覆盖请求头 |

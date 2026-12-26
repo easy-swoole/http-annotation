@@ -1,10 +1,10 @@
 # RFC-0001 · HTTP Annotation 5.x
 
-**Revision 65 · 已实现 · [5.0.0 发布基线](CHANGELOG.md)**　[快速上手](README.md) · [设计与执行流程](design.md) · [完整调用示例](docs/rfc/examples.md)
+**Revision 66 · 已实现**　[快速上手](README.md) · [设计与执行流程](design.md) · [完整调用示例](docs/rfc/examples.md)
 
 5.x 用 PHP 方法签名声明请求结构，用字段注解选择来源和约束。控制器决定鉴权、业务处理和响应，组件负责把声明的输入转换成可直接调用的方法参数。
 
-本版明确[路径与查询参数的发送规则](docs/rfc/document.md#request)，改进[文档阅读与在线调试](docs/rfc/document.md#debug)。详细规则、示例与验收用例按下表查阅。
+本版将请求绑定限定为 HTTP 输入。业务代码显式获取服务，在 `#[OnRequest]` 中验证身份，通过[控制器实例属性](docs/rfc/controller.md#sharing)共享登录结果。[验证上下文](docs/rfc/validation.md#extensions)提供独立的判空和长度查询。
 
 <a id="index"></a>
 ## 按业务问题查阅
@@ -43,7 +43,7 @@
 <a id="dispatch"></a>
 ### 鉴权、豁免与中断
 
-1. 找到 API 后执行类级 `PreCall`，精确匹配 `allowMethod`（默认 GET），注入控制器属性。HEAD 不自动满足 GET。
+1. 找到 API 后执行类级 `PreCall`，精确匹配 `allowMethod`（默认 GET）。HEAD 不自动满足 GET。
 2. 按 `order` 升序逐个绑定并立即调用有效的 `#[OnRequest]`。前一个放行后才读取下一个的参数。
 3. 调用一次原生 `onRequest($action)`。放行后绑定 action 参数，执行方法级 `PreCall`，调用 action。
 4. 前置步骤返回严格的 `false` 就中断。仅写响应不会中断。HTTP 的 `__hook()` 将异常交给 `onException()`，并在 `finally` 调用 `afterAction()`。
@@ -60,7 +60,7 @@
 | 需要的输入 | 声明约定 |
 | --- | --- |
 | 查询、表单、JSON、XML、Cookie | GET、POST、JSON、XML、COOKIE 可作为方法默认来源或字段来源 |
-| 请求头、路径、原文、单文件、容器值 | HEADER、ROUTE、RAW_POST、FILE、DI、CONTEXT 只在字段上声明 |
+| 请求头、路径、原文、单文件 | HEADER、ROUTE、RAW_POST、FILE 只在字段上声明 |
 | 多个候选来源 | 按顺序取第一个命中的键。JSON 中显式 `null`、空字符串和零均可命中。来源读取失败直接报错 |
 | 同名输入 | HTTP 用 `key` 或默认 PHP 名，规则引用和业务数组始终使用 PHP 名。两类名称不相互回退 |
 
@@ -177,7 +177,7 @@ final class UpdateProfile extends AbstractDto
 <a id="scope"></a>
 ## 8. 版本与范围
 
-运行基线为 PHP 8.2+、Swoole 6.2+ 和 EasySwoole HTTP 4.x，依赖见 [composer.json](composer.json)。从 4.x 升级时需调整接口声明，详见[不兼容变更](CHANGELOG.md#breaking)。对照版本为 HTTP Annotation 4.x（`ddf8b94`）与 HTTP 4.0.1（`c622d59`）。
+运行基线为 PHP 8.2+、Swoole 6.2+ 和 EasySwoole HTTP 4.x，依赖见 [composer.json](composer.json)。对照版本为 HTTP Annotation 4.x（`ddf8b94`）与 HTTP 4.0.1（`c622d59`）。
 
 - **暂缓** 顶层 JSON 列表、递归多维列表类型、同键多文件、无值枚举、自动日期与自定义对象转换、PHPDoc 泛型、自动响应 DTO、示例一键调试、OpenAPI 导出及文档插件。
 - **明确排除** 4.x 兼容开关、DTO 对象池、额外的模式标记、按请求头猜来源、`SkipIfMissing` 以及复杂 XML 协议的自动映射。需要自定义解析时可读取 `RAW_POST`。

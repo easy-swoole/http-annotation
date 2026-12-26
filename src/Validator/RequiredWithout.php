@@ -23,8 +23,7 @@ final class RequiredWithout extends AbstractValidator
     public function validate(ValidateRequest $request): bool
     {
         foreach ($this->fields as $field) {
-            $present = $request->hasSet($field) && !in_array($request->value($field), ['', []], true);
-            if (!$present) {
+            if (!$request->hasSet($field) || $request->isEmpty($field)) {
                 return $request->hasSet();
             }
         }

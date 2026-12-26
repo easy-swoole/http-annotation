@@ -11,7 +11,7 @@
 
 **顶层请求 DTO、嵌套请求 DTO 和 `ListItems::$type` 指定的 DTO 均须直接或间接继承 `EasySwoole\HttpAnnotation\Bean\AbstractDto`。** 该基类独立实现 `JsonSerializable`，不继承 `SplBean`。扫描时拒绝不合规的声明并指出接口或字段路径。
 
-该约束适用于框架需要构造的请求 DTO。`FILE`、`DI`、`CONTEXT` 直接提供的文件、服务等对象沿用各自类型。响应文档类的约束保持不变，见[响应文档](document.md#description)。
+该约束适用于框架需要构造的请求 DTO。上传文件沿用 `UploadFile` 类型。响应文档类的约束见[响应文档](document.md#description)。
 
 - 每个需要构造的请求 DTO 都必须是 `AbstractDto` 的非抽象子类。按[DTO 继承](#inheritance)取得最终生效的属性后，至少有一个映射字段。只继承父类字段或只使用 Trait 提供的字段也可以。
 - 映射属性必须公开、非静态、具有受支持的 PHP 类型且可公开写入。扫描时拒绝 `readonly`、PHP 8.4 起的 `private(set)`、`protected(set)` 及任何带属性钩子（Property Hooks）的映射属性，避免读写时改变已校验的值。
@@ -28,7 +28,7 @@
 | `OrderDto::$items` 的元素为 `ItemDto`，其 `$order` 又指向 `OrderDto` | 拒绝间接循环，指出 `OrderDto.items[].order` |
 | `OrderDto::$shippingAddress` 和 `$billingAddress` 均为 `AddressDto` | 允许，两个字段分别绑定 |
 
-该检查仅沿框架构造的请求 DTO 展开，不遍历注入的服务对象，也不改变响应文档的处理方式。
+该检查仅沿框架构造的请求 DTO 展开，不改变响应文档的处理方式。
 
 <a id="construction"></a>
 ## 构造与初始化
@@ -45,13 +45,13 @@
 
 `final public static function validate(array $data, array $messages = []): static` 接收一份已解码的字段表，成功返回调用类的实例，输入失败直接抛 `ParamValidateFail`。业务可在队列消费、RPC 或逐行导入时使用，调用见[服务复用](examples.md#service)。无需创建请求、控制器或容器。可按[绑定错误](binding.md#errors)为本次调用传入消息模板，省略或传 `[]` 时沿用默认行为。
 
-- 仅按当前层 PHP 属性名读值，使用 `array_key_exists` 区分缺键和显式 `null`。忽略额外键，不读取 `from` 指定的来源或 `key` 别名，不查找 DI、Context 或上传记录。调用方负责数据来源及权限。
-- 标量和有值枚举统一按[类型转换](binding.md#conversion)转换。直接交付的服务、文件等对象由调用方提供兼容实例，按声明类型和显式规则检查，不从数组构造服务。显式 `from` 仍须与字段类型和预处理器兼容。无需解析方法默认来源、查重 HTTP 外部键或检查 HTTP 嵌套位置，见[声明检查](scanning.md#discovery)。
+- 仅按当前层 PHP 属性名读值，使用 `array_key_exists` 区分缺键和显式 `null`。忽略额外键，不读取 `from` 指定的来源或 `key` 别名，不查找上传记录。调用方负责数据来源及权限。
+- 标量和有值枚举统一按[类型转换](binding.md#conversion)转换。文件字段由调用方提供上传文件实例，按声明类型和显式规则检查。显式 `from` 仍须与字段类型和预处理器兼容。无需解析方法默认来源、查重 HTTP 外部键或检查 HTTP 嵌套位置，见[声明检查](scanning.md#discovery)。
 - 嵌套 DTO 和 DTO 列表元素递归校验对象数据，空数组的语义见[规则对照表](validation.md#rules)。拒绝用已有 DTO 实例替代待校验的子数据，即使类型完全相同也不复用或自动导出。缺键时自动创建的子对象同样执行子字段规则。
 
 ### 直接构造与恢复
 
-**业务数组恢复。** 从数据库、队列或 Service 取得可信业务数组后可直接构造 DTO。调用方无需指定来源、字段定义或提交集合。构造过程不读取请求、DI 或 Context，不解析外部别名，不执行 `preHandler`、`treatAsMissing`、`treatAsNull`、`Param::$validate` 或 `ListItems::$validate`。业务负责将数据库列名映射为 PHP 属性名，将 JSON 文本解码为数组。
+**业务数组恢复。** 从数据库、队列或 Service 取得可信业务数组后可直接构造 DTO。调用方无需指定来源、字段定义或提交集合。构造过程不读取请求，不解析外部别名，不执行 `preHandler`、`treatAsMissing`、`treatAsNull`、`Param::$validate` 或 `ListItems::$validate`。业务负责将数据库列名映射为 PHP 属性名，将 JSON 文本解码为数组。
 
 | 业务数组中的字段 | 恢复行为 |
 | --- | --- |
@@ -61,13 +61,13 @@
 | 标量、具体 `BackedEnum`、普通数组 | 标量和枚举按[类型转换](binding.md#conversion)转换。普通数组只检查数组类型，保留内容 |
 | 嵌套 DTO | 用关联数组递归构造，允许 `[]` 表示空对象。传入实例时仅接受与声明的具体类完全一致的对象 |
 | `ListItems` | 必须是从 0 开始的连续列表。标量和枚举列表逐项转换，DTO 列表逐项按嵌套 DTO 恢复。两者均拒绝 `null` 元素。未指定元素类型时保留原值 |
-| 直接交付的文件、服务等对象 | 由调用方提供符合声明的实例，不从数组创建服务或查找容器 |
+| `FILE` 字段 | 由调用方提供符合声明的上传文件实例 |
 
 这里的 `[]` 由业务属性声明区分空对象与空列表。HTTP 输入仍按[规则对照表](validation.md#rules)区分对象与列表。缺键后仍无法赋值、结构不符或转换失败时直接抛出 `InvalidArgumentException`，PHP 自身的类型错误原样传播，不包装成 `ParamValidateFail`。声明错误仍按[失败边界](../../RFC.md#boundary)处理。
 
 **直接恢复的错误位置。** 消息使用 `当前 DTO 完整类名.PHP 属性名 (错误键)`。当前字段的列表元素出错时，在属性名后追加原下标，含 `[0]`。列表本身结构错误时不加下标。进入子 DTO 后由该 DTO 定位自身字段，父层不追加路径。HTTP 和 `validate()` 仍按[绑定错误](binding.md#errors)报告完整路径。
 
-**直接构造时复用已有实例。** 嵌套 DTO 属性和 DTO 列表元素共用同一条判断。传入对象时要求 `$value::class === $class`，其中 `$class` 为声明的具体类。子类可能新增或取消映射，按父类恢复时会丢失这些差异，因此传子类或其他类型实例抛 `InvalidArgumentException`。仍可继承 DTO 并直接声明使用该子类。文件和服务等直接交付的对象按 PHP 声明类型接收，允许兼容的子类或接口实现。
+**直接构造时复用已有实例。** 嵌套 DTO 属性和 DTO 列表元素共用同一条判断。传入对象时要求 `$value::class === $class`，其中 `$class` 为声明的具体类。子类可能新增或取消映射，按父类恢复时会丢失这些差异，因此传子类或其他类型实例抛 `InvalidArgumentException`。仍可继承 DTO 并直接声明使用该子类。上传文件按 PHP 声明类型接收。
 
 数组恢复和缺键自动创建各自产生独立实例。传入已有实例时保留对象身份和原提交记录，不克隆、不再次调用 `initialize()`。若两个父对象复用同一个子实例，修改该实例会对双方可见。父层只记录自己是否收到这个键。
 
@@ -186,7 +186,7 @@ try {
 `AbstractDto` 提供 `final public function hasProvided(string $property): bool`，直接查询当前实例的提交集合，无需导出数组或递归序列化子对象。它和 `FILTER_PROVIDED` 共用[DTO 构造](#construction)的记录。记录描述本次构造时提供了哪些字段，不跟踪数据库变更。
 
 - 使用本层 PHP 属性名。`#[Param(key: 'display_name')] public ?string $displayName;` 对应 `$dto->hasProvided('displayName')`。不解析点路径，未映射或不存在的属性返回 `false`。
-- HTTP 的所有来源均参与，包括 `DI` 和 `CONTEXT`。显式清空保留提交记录。缺键、命中 `treatAsMissing`、仅靠默认值或自动创建补出的属性均无提交记录。
+- HTTP 绑定按映射字段登记提交状态。显式清空保留提交记录。缺键、命中 `treatAsMissing`、仅靠默认值或自动创建补出的属性均无提交记录。
 - 提交集合按实例隔离，从 `initialize()` 开始可查询。构造完成后业务修改属性值、重复查询或导出都不改变提交记录。
 
 例如 `#[Param(treatAsMissing: [null], treatAsNull: [''])] public ?string $remark = '默认备注';` 的 HTTP 绑定结果如下。
@@ -234,7 +234,7 @@ public function toArray(
 | DTO 列表 | 逐项调用无参 `toArray()`，保留下标 |
 | 声明的 `BackedEnum` 单值或列表 | 当前成员导出 `->value`，列表按原下标逐项导出，`null` 仍按筛选条件处理 |
 | 标量、`null`、普通数组、其他列表 | 保留当前值，不遍历普通数组寻找对象 |
-| `FILE`、`DI`、`CONTEXT` 直接提供的其他对象 | 保留对象本身。数组导出不主动调用它的序列化方法 |
+| `FILE` 提供的上传文件 | 保留文件实例。数组导出不主动调用它的序列化方法 |
 
 筛选只对本次调用的当前层生效。未选中子树不读取、不递归。子层局部更新见[嵌套对象局部更新](#partial)。未映射、已取消映射的属性和框架内部提交集合均不导出。
 
@@ -242,7 +242,7 @@ public function toArray(
 
 `toArray()` 导出当前业务值。`validate()` 会重新执行预处理和输入匹配，导出结果不保证能再次通过校验。用 `new` 恢复可信数据时不会再次预处理，见[枚举绑定](binding.md#enum-cases)的 `ChannelNotice` 验收。
 
-`jsonSerialize()` 返回无参 `toArray()` 的结果，之前的筛选不会影响 `json_encode($dto)`。PHP 编码时仍会处理结果中的对象。请求 DTO 可能包含密码、服务或文件，业务应显式选择可写入或可返回的字段。
+`jsonSerialize()` 返回无参 `toArray()` 的结果，之前的筛选不会影响 `json_encode($dto)`。PHP 编码时仍会处理结果中的对象。请求 DTO 可能包含密码或文件，业务应显式选择可写入或可返回的字段。
 
 <a id="write"></a>
 ## 插入与更新
@@ -681,27 +681,15 @@ class UpdateSwitch extends AbstractDto
 
 验收 `UpdateSwitch` 时，缺键交付 `null` 且导出 `[]`。显式 `null` 和 `2` 均在 `Func` 失败，规则名为 `Func`。`"0"` 导出 `['isEnable' => 0]`。`""` 在转换阶段失败，回调调用次数为 0。
 
-### 非客户端来源与写入范围
+### 身份与写入范围
 
-假设更新 DTO 映射了表单字段 `name`、`CONTEXT` 字段 `tenantId` 和 `DI` 字段 `service`。客户端只提交 `name=demo`，上下文提供整数 `7`，容器提供符合声明的服务实例。
+假设更新 DTO 只映射表单字段 `name`。`#[OnRequest]` 已验证身份并将租户编号 `7` 保存到控制器实例。客户端提交 `name=demo&tenantId=99`。
 
 | 调用 | 预期结果 |
 | --- | --- |
-| `$dto->toArray(AbstractDto::FILTER_PROVIDED)` | 包含 `name`、`tenantId` 和 `service` 三个键，值沿用[提交与导出](#export)的导出规则 |
+| `$dto->toArray(AbstractDto::FILTER_PROVIDED)` | 只有 `['name' => 'demo']`，未映射的 `tenantId` 被忽略 |
 | `$dto->toArray(AbstractDto::FILTER_PROVIDED, only: ['name'])` | 仅得到 `['name' => 'demo']`，可作为业务允许写入的字段集合 |
-| `$dto->hasProvided('tenantId')`、`$dto->hasProvided('service')` | 均为 `true`，只检查提交记录，不导出服务对象 |
-
-本例的请求文档和在线调试只列出 `name`。表单中的同名字段不能给 `tenantId` 或 `service` 补值。以下各行独立测试，其他字段均合法。
-
-| 注入字段与来源行为 | 绑定结果 |
-| --- | --- |
-| `int $tenantId` 无默认值，Context 返回 `null` 或字符串 `'7'` | 分别因缺失或类型不符抛出 `ParamValidateFail`，定位到 `CONTEXT.tenantId`。不将字符串转为整数 |
-| `float $weight` 声明 `Equal(1.0)`，分别从 DI、Context 得到整数 `1` | 准备阶段得到 `1.0`，严格比较通过，最终交付 `float`。普通形参与 DTO 属性结果相同 |
-| 同一字段从 DI、Context 得到字符串 `'1'` 或非有限浮点数 | 准备阶段抛 `ParamValidateFail`，消息键为 `type.float`，不执行 `Equal` |
-| `int $tenantId` 声明 `Min(1)`，Context 返回整数 `0` | 已命中来源，`Min(1)` 失败，抛出 `ParamValidateFail` |
-| `?int $tenantId = null` 无额外规则，Context 返回 `null` | 按缺键交付 `null`，`hasProvided('tenantId')` 为 `false` |
-| `UserService $service` 无默认值，DI 返回 `null` 或不符合类型的对象 | 抛出 `ParamValidateFail`，定位到 `DI.service` |
-| DI 工厂或 Context 读取过程抛出异常，即使字段可空或有默认值 | 直接中止绑定，`onException` 收到原异常对象，不用默认值替代 |
+| 调用业务服务 | 租户编号从控制器实例读取，仍为 `7`。请求 DTO 只提供待更新的字段，见[商户配置示例](examples.md#service) |
 
 ### 下游统计的条件约束
 
@@ -806,7 +794,7 @@ class MerchantSettings extends AdminBase
 | 按[DTO 构造](#construction)提供 `primary` 和 `backups` | 得到 `false` 和 `0.25`，子层分别只登记 `enabled`、`weight`。父层按提交过滤后，选中的子对象仍完整导出。根、子对象和每个列表元素各初始化一次 |
 | 业务用上例的 `$dto->primary`、`$dto->backups` 再构造父对象 | 父层登记这两个键，子实例逐一用 `===` 比较相同，提交状态不变，子层初始化次数不增加 |
 | 同一 `ChannelConfig` 实例同时传入 `primary` 和 `backups[0]` | 两处均为原实例，修改一处对另一处可见。对照组分别传入内容相同的数组，得到两个独立实例 |
-| 分别给 `primary`、`backups[0]` 传入 `ChannelConfig` 子类实例 | 两次均抛 `InvalidArgumentException`。另测将声明改为该具体子类后可复用其同类实例。DI 服务接口仍接受实现类 |
+| 分别给 `primary`、`backups[0]` 传入 `ChannelConfig` 子类实例 | 两次均抛 `InvalidArgumentException`。另测将声明改为该具体子类后可复用其同类实例。 |
 | `primary` 或 `backups[0]` 的 `initialize()` 抛出预先创建的 `InvalidArgumentException` | HTTP 的 `onException` 和直接构造的调用方各自收到原异常实例，父对象不执行 `initialize()`。另测子字段类型错误仍按各自入口报告 |
 | 直接恢复时，`primary` 的 `initialize()` 内执行 `new PaymentRequest([])`，捕获后原样重抛 | 外层收到同一异常实例，消息为 `PaymentRequest::class . '.amount (field.missing)'`，不带 `primary` 前缀。另测 `TypeError` 同样原样传播 |
 | 业务传 `merchantId = '0'` 或将 `roleIds` 加上元素规则 `validate: [new Min(1)]` 后传 `roleIds = ['0']` | 分别得到 `0`、`[0]`，不执行字段或元素规则。HTTP 在对应规则失败。另测 `merchantId = '01'`、`enabled = 'yes'`、`weight = '1e999'`，两种入口均拒绝转换 |
@@ -814,13 +802,12 @@ class MerchantSettings extends AdminBase
 | 直接恢复 `backups = [null]`、`backups = [[], [1]]`，或把 JSON 文本交给 `primary` | 由 `MerchantConfig` 报 `type.object`，分别定位到 `backups[0]`、`backups[1]`、`primary`。不重排、解码或回退默认值 |
 | 直接构造和 `validate()` 传 `backups = [['weight' => 1], ['weight' => 'bad']]`，HTTP 提交相同的对象列表 | 直接构造报 `ChannelConfig::class . '.weight (type.float)'`。两个校验入口仍抛 `ParamValidateFail`，路径均为 `backups[1].weight` |
 | 将 `primary` 的子类型换成要求提供 `#[Param] public int $id` 的 DTO，再省略 `primary` | 子层缺少 `id` 时构造失败。另测可空且无默认值的 `?string $memo` 和 `?ChannelConfig $secondary`，缺键均已初始化为 `null` 且未提交 |
-| 业务恢复带 DI 服务属性的 DTO | 传匹配实例时保留原对象，不查容器。非可空服务缺失或传数组均失败 |
 | 全量导出再恢复，或将同一实例直接传给 Service | 重新构造后的字段值相同，各层导出的键均算提供过。直接传实例保留原提交记录 |
 | HTTP 绑定后构造，分别测试自动创建和显式提交子对象 | 给父层增加 `Func`，断言它读取 `null` 或对象数据，构造后仍保留原缺失标记。构造器不再执行转换、规则或子 DTO 恢复。另测普通形参只交付最终值 |
 
 ### 非 HTTP 业务数组校验验收
 
-除特别说明外，调用[DTO 构造](#construction)的 `MerchantConfig::validate($data)`，数组包含 `'merchantId' => '42'`。每行独立测试，不启动 HTTP 或初始化容器。字段、结构和交付失败均断言 `ParamValidateFail` 的 `getMethodName() === 'validate'`、`getSource() === null`。
+除特别说明外，调用[DTO 构造](#construction)的 `MerchantConfig::validate($data)`，数组包含 `'merchantId' => '42'`。每行独立测试，不启动 HTTP。字段、结构和交付失败均断言 `ParamValidateFail` 的 `getMethodName() === 'validate'`、`getSource() === null`。
 
 | 输入或操作 | 应断言的结果 |
 | --- | --- |
@@ -834,7 +821,6 @@ class MerchantSettings extends AdminBase
 | 给 `ChannelConfig` 增加 `#[Param(validate: [new Required()])] public string $code;`，`primary` 加 `SkipIfEmpty`，缺键或显式给 `[]` | 自动创建和显式空对象都执行子规则，在 `primary.code` 报 `Required`。父字段的跳过条件只结束本组 |
 | `backups = [['weight' => '0.25'], ['weight' => -1]]` | 第二项的 `enabled` 默认真，命中 `WhenFieldIn`，路径为 `backups[1].weight`，规则为 `Min`，消息键为 `rule.Min`。改为 `'enabled' => 'false'` 后通过 |
 | 分别向 `primary`、`backups[0]` 传入 `new ChannelConfig()` | 各自在对应路径报结构错误，不调用实例的 `toArray()`。直接 `new MerchantConfig($data)` 仍可复用同类实例 |
-| [服务复用](examples.md#service)的 `CONTEXT` 标量和 `DI` 服务 | `'7'` 转整数 `7`，服务保留对象身份。缺少服务或用数组代替实例均失败。另用可空、有默认值的 Context 字段传 `null`，保留显式提交，不从 Context 取值 |
 | [多来源示例](sources.md#mixed) `UploadRequest::validate(['title' => '附件', 'file' => $file])` | 调用方提供符合声明的 `UploadFile`，合法 PNG 通过，超出大小限制报 `IsFile`。路径字符串不能代替实例，不调用请求的上传读取方法 |
 | `PaymentRequest::validate(['amount' => 0], messages: OrderMessages::EN)`，再将金额改为 `'bad'` | 前者保留显式文案“订单金额必须大于 0”。后者返回 `amount must be an integer`，键为 `type.int`。控制器消息回调、前置方法、`onException` 调用次数均为 0 |
 | 沿用[服务复用](examples.md#service)的 `rule.Min` 模板，分别让 `primary.weight`、`backups[0].weight` 为负数，再单独传 `roleIds = ['bad']` | 前两次按 `rule.Min` 替换对应属性路径和下限 `0`。第三次未覆盖 `type.int`，得到“roleIds[0] 必须为整数” |

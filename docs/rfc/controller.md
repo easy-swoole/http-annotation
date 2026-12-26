@@ -4,7 +4,7 @@
 
 从一个方法能否对外调用开始，依次检查签名、鉴权继承、接口豁免和中断行为。示例中的前置方法与 action 独立声明参数。
 
-[接口准入与重写](#api) · [普通形参与根 DTO](#signature) · [形参顺序与默认值](#defaults) · [公开注解与枚举](#attributes) · [声明前置方法](#hooks) · [继承与排序](#inheritance) · [接口豁免](#exemptions) · [分发与中断](#dispatch) · [属性注入与共享](#sharing) · [验收 · 鉴权与回调](#cases) · [验收 · HTTP 分发](#integration)
+[接口准入与重写](#api) · [普通形参与根 DTO](#signature) · [形参顺序与默认值](#defaults) · [公开注解与枚举](#attributes) · [声明前置方法](#hooks) · [继承与排序](#inheritance) · [接口豁免](#exemptions) · [分发与中断](#dispatch) · [控制器实例属性共享](#sharing) · [验收 · 鉴权与回调](#cases) · [验收 · HTTP 分发](#integration)
 
 <a id="api"></a>
 ## 接口准入与重写
@@ -27,7 +27,7 @@ class CacheController extends AnnotationController
 
 上例只注册 `info`。外部请求 `clearCache` 与请求不存在的方法走同一条路径。分发入口先检查 action 是否已注册，再决定是否执行业务处理。
 
-未注册的方法直接进入 `actionNotFound($action)`，默认设置 404。跳过两级 `PreCall`、属性注入、参数绑定及两级前置检查，仍由 HTTP 执行一次 `afterAction`。不提供 `allowUnannotatedAction` 开关。未命中控制器时没有控制器钩子，见[执行顺序](#dispatch)。
+未注册的方法直接进入 `actionNotFound($action)`，默认设置 404。跳过两级 `PreCall`、参数绑定及两级前置检查，仍由 HTTP 执行一次 `afterAction`。不提供 `allowUnannotatedAction` 开关。未命中控制器时没有控制器钩子，见[执行顺序](#dispatch)。
 
 **接口查找。** 扫描时复用 HTTP 的 `ReflectionCache::getClassReflection($class)`，按具体控制器建立一份以方法声明原名为键的接口表，供分发、绑定和文档共用。外部 action 名区分大小写，`null` 或未命中均按未注册处理。HTTP 默认 `ActionCache` 会排除带必填参数的方法，不能用它预筛选注解接口。只缓存已扫描的定义，不缓存请求路径或未命中的方法名。
 
@@ -73,8 +73,8 @@ public function search(
 ```
 
 - **形参模式**要求每个形参显式声明一个 `#[Param]`。支持 `string`、`int`、`float`、`bool`、`array`、具体 `BackedEnum`、具体请求 DTO 及其可空形式。单个 DTO 读取一个嵌套对象，可与其他字段或同类型的 DTO 并列。数组附加 `#[ListItems]` 可限制列表结构、转换或校验元素，也可逐项构造 DTO。默认值遵循[形参顺序与默认值](#defaults)。
-- **直接交付的对象**可与上述形参按任意顺序组合。显式使用 `from: ParamFrom::FILE` 接收单个 `UploadFile`，使用 `DI` 或 `CONTEXT` 接收符合类或接口声明的实例，均可声明为可空。按来源读取、检查类型并执行显式规则，框架不递归构造这些对象。
-- **DTO 模式**要求唯一形参为具体、非可空的 `AbstractDto` 子类，不标注 `#[Param]`、`#[ListItems]` 或 XML 字段标记，不提供默认值。形参名不影响读取，根字段由 DTO 属性声明。根 DTO 不能与任何其他形参混用，`ROUTE`、`FILE`、`DI` 和 `CONTEXT` 也不例外。需要同时读取这些来源时可将它们声明为根 DTO 属性，见[订单更新 DTO](examples.md#dto)的订单更新。
+- **单文件**可与上述形参按任意顺序组合。显式使用 `from: ParamFrom::FILE` 接收 `UploadFile` 或 `?UploadFile`，框架检查类型并执行显式规则。见[表单与文件上传](sources.md#mixed)。
+- **DTO 模式**要求唯一形参为具体、非可空的 `AbstractDto` 子类，不标注 `#[Param]`、`#[ListItems]` 或 XML 字段标记，不提供默认值。形参名不影响读取，根字段由 DTO 属性声明。根 DTO 不能与任何其他形参混用，`ROUTE` 和 `FILE` 也不例外。需要同时读取这些来源时可将它们声明为根 DTO 属性，见[订单更新 DTO](examples.md#dto)的订单更新。
 - 两种模式均禁止引用传递、可变参数、联合类型和交叉类型。`?T` 按可空的单一类型处理。
 
 **同一个 DTO 的两种用法。** 以下为同一 POST JSON 接口的两种独立签名，`SettingsDto` 见[嵌套对象](binding.md#objects)。
@@ -117,7 +117,7 @@ public function search(
 <a id="attributes"></a>
 ## 公开注解与枚举
 
-下列短名以 `EasySwoole\HttpAnnotation` 为根，示例省略命名空间和导入。控制器与方法注解位于 `Attributes`，属性注入位于 `Attributes\Property`，枚举位于 `Enum`。`Param`、`ListItems`、`ParamDoc` 见[字段声明](binding.md#attributes)，XML 映射见[XML 字段映射](sources.md#xml)，`OnRequest` 见[前置方法示例](#hooks)。[响应文档](document.md#description)的 `ApiResponse` 和 `ApiExample` 允许在同一方法重复声明，其余注解在同一位置各限一次。
+下列短名以 `EasySwoole\HttpAnnotation` 为根，示例省略命名空间和导入。控制器与方法注解位于 `Attributes`，枚举位于 `Enum`。`Param`、`ListItems`、`ParamDoc` 见[字段声明](binding.md#attributes)，XML 映射见[XML 字段映射](sources.md#xml)，`OnRequest` 见[前置方法示例](#hooks)。[响应文档](document.md#description)的 `ApiResponse` 和 `ApiExample` 允许在同一方法重复声明，其余注解在同一位置各限一次。
 
 [Api](../../src/Attributes/Api.php) · [OnRequest](../../src/Attributes/OnRequest.php) · [PreCall](../../src/Attributes/PreCall.php) · [HttpMethod](../../src/Enum/HttpMethod.php) · [ParamFrom](../../src/Enum/ParamFrom.php) · [ParamType](../../src/Enum/ParamType.php)
 
@@ -684,7 +684,7 @@ HTTP 4.x 的 `final public function __hook(): void` 是唯一生命周期入口�
 
 1. 执行类级 `PreCall`。
 2. 将请求实际方法与 `allowMethod` 精确比较。不匹配时抛出 `RequestMethodNotAllow`。
-3. 按[控制器属性](#sharing)向当前实例注入控制器属性一次。
+3. 为本次分发创建 `RequestInput` 和 `ArgumentBinder`，各阶段按需读取参数。
 4. 按[前置方法继承](#inheritance)、[接口豁免](#exemptions)确定的顺序逐个执行 `#[OnRequest]`。每次只绑定、校验当前方法的参数，按需构造 DTO，然后立即调用。只有返回 `true` 才进入下一步。
 5. 调用一次原生 `onRequest($action)`。即使没有生效的注解前置方法也执行此步。只传 action 名，返回 `true` 或 `null` 均放行。
 6. 绑定和校验 action 参数，按需构造业务 DTO。
@@ -697,12 +697,12 @@ HTTP 4.x 的 `final public function __hook(): void` 是唯一生命周期入口�
 
 | 中断位置 | 已完成的处理 | 后续行为 |
 | --- | --- | --- |
-| 类级 `PreCall` 返回 `false` | 已确认 action 注册 | 跳过 HTTP 方法检查、属性注入和后续业务阶段 |
+| 类级 `PreCall` 返回 `false` | 已确认 action 注册 | 跳过 HTTP 方法检查和后续业务阶段 |
 | 某个 `#[OnRequest]` 返回 `false` | 当前方法已完成绑定和调用 | 不绑定剩余前置方法，不调用原生 `onRequest`，不绑定 action |
 | 原生 `onRequest` 返回 `false` | 所有生效的注解前置方法均已通过 | 不绑定 action，不执行方法级 `PreCall` |
 | 方法级 `PreCall` 返回 `false` | action 参数已校验，所需 DTO 已构造 | 不调用 action |
 | 前置方法或 action 参数绑定失败 | 仅完成此前的阶段 | 当前待绑定的方法不执行，异常交给 `onException` |
-| HTTP 方法检查、属性注入或业务调用抛出异常 | 保留此前已完成的处理 | 异常交给 `onException`，停止后续业务阶段 |
+| HTTP 方法检查或业务调用抛出异常 | 保留此前已完成的处理 | 异常交给 `onException`，停止后续业务阶段 |
 
 前置阶段返回 `false` 是正常中断。框架不因此调用 `onException`，也不代写响应。业务可先写入响应再返回 `false`。action 自己返回 `false`、字符串或对象均无分发含义。
 
@@ -717,7 +717,7 @@ HTTP 4.x 的 `final public function __hook(): void` 是唯一生命周期入口�
 | 正常完成、任一前置阶段中断、绑定失败或业务抛错 | 只执行已到达的步骤，保留业务已写入的响应 | 1 |
 | action 抛出 A，收尾另抛出 B | `onException` 依次收到 A、B。两个异常均重抛时由 HTTP 的异常链向外传递 | 1 |
 
-**按需绑定。** 类级回调、属性注入和每个前置方法只能触发当前阶段需要的工作。若前置方法只读取 Cookie 并返回 `false`，即使 action 需要 JSON 且报文格式错误，也不解析 JSON。若前置方法自身需要 JSON，则在调用它之前报告解析失败。解析状态的生命周期见[来源优先级](sources.md#priority)。
+**按需绑定。** 类级回调和每个前置方法只能触发当前阶段需要的工作。若前置方法只读取 Cookie 并返回 `false`，即使 action 需要 JSON 且报文格式错误，也不解析 JSON。若前置方法自身需要 JSON，则在调用它之前报告解析失败。解析状态的生命周期见[来源优先级](sources.md#priority)。
 
 ### 外部回调 PreCall
 
@@ -775,7 +775,7 @@ class ReportController extends AnnotationController
 两个 `X-Demo-*` 请求头仅用于模拟维护和配额结果。`Request`、`Response` 来自 `EasySwoole\Http`。`checkMaintenance` 返回 `false` 时不会读取 `id`。若 `id` 校验失败，`checkQuota` 不执行。两个回调接收 HTTP 请求和响应对象，均不接收已绑定的业务参数或 DTO。`PreCall` 不参与 `OnRequest` 排序、豁免及控制器属性共享。需要声明字段或访问控制器实例的公共检查使用 `#[OnRequest]`。
 
 <a id="sharing"></a>
-## 属性注入与共享
+## 控制器实例属性共享
 
 同一次分发的前置方法、原生 `onRequest`、action、`onException` 和 `afterAction` 使用同一个控制器实例。业务需要复用数据时，在检查成功后显式赋给 `protected` 实例属性，子类直接读取。前置方法的 `bool` 返回值只决定是否继续。
 
@@ -787,36 +787,9 @@ class ReportController extends AnnotationController
 
 建议将可能因豁免或中断而没有赋值的共享属性初始化为 `null`。后续方法读取的是当前实例上的实际值。若租户检查通过但登录失败，`afterAction` 可以记录租户 ID，管理员 ID 仍为 `null`。若类级 `PreCall` 已中断，两个值都可能为空。重写前置方法时，子类负责维持后续方法所依赖的属性赋值约定。
 
-框架不自动保存前置参数、DTO 或业务结果，不将其写入 Context，也不增加控制器取值方法。共享值不放入静态属性或扫描缓存。即使多次分发命中同一控制器类，也各自创建实例。未注册 action 或属性注入前中断时，收尾逻辑只能依赖已初始化的属性。
+每次分发创建独立的控制器实例。框架不自动保存前置参数、DTO 或业务结果。请勿将请求数据写入静态属性或扫描缓存。未注册 action 或前置检查中断时，收尾逻辑只能依赖已初始化的属性。
 
-### 控制器的 Di 和 Context 属性
-
-```php
-abstract class TenantOrders extends AnnotationController
-{
-    #[Di('orderService')]
-    protected OrderService $orders;
-
-    #[Context('tenantId')]
-    protected ?int $tenantId = null;
-}
-```
-
-`ControllerSchema` 按具体控制器的最终属性扫描。子类未重写时继承声明，重新声明同名属性时只取新声明，省略注解即取消注入。同一属性只可标注一个 `#[Di]` 或 `#[Context]`。同时标注、静态、只读、私有或从 `AnnotationController` 无法写入的属性均在扫描时抛出 `Annotation`。PHP 8.4 起，只有 getter 的虚拟属性不可注入。具有可访问 setter 的虚拟属性允许注入，赋值时由 PHP 调用 setter。请求 DTO 的映射属性仍按[DTO](dto.md#fields)禁止属性钩子。
-
-[执行顺序](#dispatch)第 3 步才按注解键向 `Di` 或 `ContextManager` 取值。启用 `strict_types=1`，按普通 PHP 属性赋值，返回 `null` 时也直接赋值。控制器属性不参与参数绑定，不补默认值或执行验证规则。容器抛出的异常和 PHP 赋值错误按原样交给 `onException`，后续业务中断，收尾仍执行。`#[Param(from: ParamFrom::DI)]` 与 `ParamFrom::CONTEXT` 的参数绑定继续遵循[失败边界](../../RFC.md#boundary)、[来源优先级](sources.md#priority)。
-
-### Context 的读取时机
-
-`ParamFrom::CONTEXT` 仍是独立的显式参数来源。只有业务主动写入 Context 时，后续读取才可能看到该值。
-
-| 读取方式 | 时机 |
-| --- | --- |
-| 控制器属性 `#[Context('tenantId')]` | [执行顺序](#dispatch)第 3 步注入一次。前置方法随后写入同名键不会自动刷新该属性 |
-| 前置方法参数或其根 DTO 字段的 `ParamFrom::CONTEXT` | 绑定当前前置方法时读取，可见此前方法显式写入的值 |
-| action 参数或其根 DTO 字段的 `ParamFrom::CONTEXT` | 原生 `onRequest` 放行后在第 6 步读取 |
-
-例如业务在 `checkTenant` 中主动写入 `'tenantId' => 7`，后续方法可用 `#[Param(from: ParamFrom::CONTEXT, key: 'tenantId')] int $tenantId` 接收。豁免 `checkTenant` 不清除已有的 Context 键。显式写入的值由业务管理共享范围和清理时机。
+业务代码在需要时显式创建服务或从应用自己的容器获取。将登录结果和请求 DTO 分开传给服务，避免客户端通过同名参数覆盖已认证的身份。参见[商户配置与服务复用](examples.md#service)。
 
 <a id="cases"></a>
 ## 验收 · 鉴权与回调
@@ -1004,10 +977,10 @@ class AgentPayments extends AgentApiBase
 
 | [前置处理](#hooks)场景 | 验收结果 |
 | --- | --- |
-| `Auth::update` 正常请求，配置两级 `PreCall` | 类级 `PreCall` → HTTP 方法检查 → 属性注入 → `checkTenant` → `checkLogin` → `checkPermission` → 原生 `onRequest` → 绑定 `UpdateProfileRequest` → 方法级 `PreCall` → `update` → `afterAction`。各前置方法均在自身调用前绑定 |
+| `Auth::update` 正常请求，配置两级 `PreCall` | 类级 `PreCall` → HTTP 方法检查 → `checkTenant` → `checkLogin` → `checkPermission` → 原生 `onRequest` → 绑定 `UpdateProfileRequest` → 方法级 `PreCall` → `update` → `afterAction`。各前置方法均在自身调用前绑定 |
 | [前置方法示例](#hooks)的 `ProfileController::info` 分别缺少 Cookie、收到空串、长度错误或会话失效 | 四种情况均由 `checkLogin` 响应 401 并返回 `false`。不调用 `onException`、原生 `onRequest` 或 `info` |
 | `Auth::login` 只提交合法租户头和登录表单 | 仅执行 `checkTenant` 和原生 `onRequest` 两项前置检查。不读取会话，`$who` 为 `null`，子类可读取父类保存的同一个 `TenantRequest` |
-| `Auth::info` 会话有效 | `checkLogin` 读取租户 ID，写入认证后的 `$who`。原生 `onRequest` 和 `info` 读到同一管理员对象，`info` 无需声明参数，Context 中没有框架自动写入的值 |
+| `Auth::info` 会话有效 | `checkLogin` 读取租户 ID，写入认证后的 `$who`。原生 `onRequest` 和 `info` 读到同一管理员对象，`info` 无需声明参数 |
 | `OrderController::list` 的 `checkMerchant` 返回 `false` | 已完成顺序 10、20、25 的检查，顺序 30 的 `checkPermission`、原生 `onRequest` 和 action 均不执行。`afterAction` 能读到已保存的租户和管理员 |
 | 所有注解前置方法均被豁免，原生 `onRequest` 返回 `null` | 原生方法仍执行一次，随后绑定 action 参数并调用 action |
 | 子类重写原生 `onRequest`，分别省略或显式调用一次 `parent::onRequest($action)` | 两次分发均由框架调用子类实现一次。父类实现分别执行 0 次、1 次。子类返回父类的 `false` 时不绑定 action |
@@ -1016,22 +989,18 @@ class AgentPayments extends AgentApiBase
 | `checkLogin` 的会话长度校验失败 | 不调用 `checkLogin`，`ParamValidateFail` 进入 `onException`。租户已保存，管理员为空，后续业务阶段不执行 |
 | 原生 `onRequest` 返回 `false`，此前仅从请求头和 Cookie 取值，action 的 JSON 请求体为 `{` | 不解析 JSON、不构造 action DTO、不执行方法级 `PreCall`，也不调用 `onException` |
 | 原生 `onRequest` 抛出异常，`onException` 正常返回或再次抛出 | 两种情况下均不绑定 action，`afterAction` 各执行一次 |
-| 类级或方法级 `PreCall` 分别返回 `false` | 前者在属性注入前中断，后者在 action 绑定后中断。两者均不调用 action，不因返回 `false` 触发 `onException` |
+| 类级或方法级 `PreCall` 分别返回 `false` | 前者在 HTTP 方法检查前中断，后者在 action 绑定后中断。两者均不调用 action，不因返回 `false` 触发 `onException` |
 | `afterAction` 自身抛出异常 | 该异常进入 `onException`，不再次调用 `afterAction` |
 | [执行顺序](#dispatch)的 `ReportController::export` 收到 `id=0`，类级回调放行 | 类级回调收到 `'export'`、请求和响应。`Min(1)` 失败后不调用方法级回调。改为 `id=1`，方法级回调只收到请求和响应 |
 | 子类未声明类级回调，直接继承 `ReportController::export`，传入 `id=1` | 不执行父类的 `checkMaintenance`，仍执行继承方法上的 `checkQuota` |
 | 子类重新声明类级回调，重写 `export` 并保留 `#[Api]`、省略方法级 `#[PreCall]` | 两级回调中只执行子类的类级回调，不再执行父类方法的 `checkQuota` |
 | [执行顺序](#dispatch)同时传 `X-Demo-Maintenance: 1` 和 `X-Demo-Quota: 0` | 类级回调写入 503，方法级回调不执行。去掉维护头并传 `id=1` 后，方法级回调写入 429，两次均不调用 `export` |
 
-### 属性、Context 与分发隔离
+### 控制器实例与分发隔离
 
 | 场景 | 验收结果 |
 | --- | --- |
 | 同一控制器类的两个请求分别认证不同管理员 | 各自的 action 和 `afterAction` 只看到本次分发保存的管理员。另一次豁免登录的请求中 `$who` 从 `null` 开始 |
-| 继承 `TenantOrders`，再分别测试同名属性移除注解、改用新键 | 继承时按原键注入一次，移除后不读取该键，改键后只取新键。未注册、类级回调中断或 HTTP 方法不匹配时均无注入 |
-| 控制器属性同时有两种注解，或注入属性为 `static`、`readonly`、`private` | 扫描抛出 `Annotation`，不访问容器，不发布控制器定义 |
-| `TenantOrders` 的 Context 返回 `null`、`0`、字符串 `'7'` | 前两次分别写入 `null`、整数 `0`。最后一次赋值抛出 `TypeError`。另测服务工厂抛出异常，异常实例不变。两种失败均不执行 `#[OnRequest]`、原生 `onRequest` 和 action，收尾一次 |
-| 属性注入时 Context 的 `tenantId` 为 `3`，第一项前置检查显式写入 `7` | 已注入的控制器属性仍为 `3`。后续前置方法和 action 通过 `ParamFrom::CONTEXT` 均读到 `7`。若豁免写入方法，两者仍读到 `3` |
 | action 返回 `'/target'`，另一个 action 恰好也叫 `target` | 只执行当前 action 和本次收尾，不创建第二个控制器，不写入路径字符串 |
 | 共享一个 Dispatcher，交替请求同一接口，第一次请求有 `ROUTE.id` 和 JSON，第二次直接按控制器路径访问，未提供路由参数 | 第二次没有上次的路由参数、解析结果、提交集合或控制器属性。缺少必填路由参数时按本次输入报错 |
 
@@ -1060,10 +1029,10 @@ class AgentPayments extends AgentApiBase
 | 参数独立 | `GET /users/7?id=8` | 选择 `User::detail`，分别收到整数 7 和 8。URI 路径仍为 `/users/7`，只调用一次 action |
 | 路径解码 | 单独注册 `/users/{id}` 并用 `string $id` 接收 `ROUTE.id`，访问 `/users/A%2BB`、`/users/A%252FB`、`/users/A%2FB` | 前两次分别收到 `A+B`、`A%2FB`，最后一次不匹配单段 `/users/{id}`。注解不二次解码 |
 | 直接寻址 | `GET /user/detail?id=8` | 命中控制器，`ROUTE.id` 缺失，进入 `onException`，不调用 action |
-| HEAD 回退 | `HEAD /users/7`，没有显式 HEAD 路由 | FastRoute 命中 GET 路由，控制器看到 HEAD。步骤 2 拒绝，跳过属性注入和绑定，收尾一次 |
+| HEAD 回退 | `HEAD /users/7`，没有显式 HEAD 路由 | FastRoute 命中 GET 路由，控制器看到 HEAD。步骤 2 拒绝，跳过前置检查和参数绑定，收尾一次 |
 | 显式 HEAD | 另注册同路径 HEAD 路由到 `#[Api(allowMethod: HttpMethod::HEAD)]` 方法 | 执行 HEAD 方法，未指定来源的字段从查询串读取。业务只写元数据 |
 | 方法不匹配 | `POST /users/7` | 路由层直接返回 405 和 `Allow: GET`，控制器各阶段均为 0 次 |
-| 未注册 action | `GET /user/Detail` 或访问未标注的公开方法 | 默认 404，两级回调、两级前置检查、属性注入和绑定均为 0 次，收尾一次 |
+| 未注册 action | `GET /user/Detail` 或访问未标注的公开方法 | 默认 404，两级回调、两级前置检查和参数绑定均为 0 次，收尾一次 |
 | 未命中控制器 | 不存在的控制器路径且无兜底控制器，或全局路由模式下路径未匹配 | 默认 404，收尾 0 次 |
 | 回调完成响应 | 路由回调写入 204 并返回 `null` | HTTP 停止分发，收尾 0 次 |
 | 回调选择控制器 | 路由回调返回 `'/user/detail'`，本次匹配捕获 `id=9` | 新建一个控制器，`ROUTE.id` 为 `'9'`，绑定后交付整数 9 |

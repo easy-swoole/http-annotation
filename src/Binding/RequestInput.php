@@ -30,12 +30,6 @@ final class RequestInput
                 case ParamFrom::FILE:
                     $value = $this->upload($method, $key);
                     break;
-                case ParamFrom::DI:
-                    $value = \EasySwoole\Component\Di::getInstance()->get($key);
-                    break;
-                case ParamFrom::CONTEXT:
-                    $value = \EasySwoole\Component\Context\ContextManager::getInstance()->get($key);
-                    break;
                 case ParamFrom::XML:
                     $this->xml ??= new XmlInput((string) $this->request->getBody(), $this->messages);
                     $value = $this->xml->read($field, $method);

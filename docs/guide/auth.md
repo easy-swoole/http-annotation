@@ -12,14 +12,17 @@
 use EasySwoole\HttpAnnotation\Attributes\OnRequest;
 ```
 
-在 `Order` 类里加入这个方法。这里只用固定字符串演示流程，实际项目请换成自己的会话校验逻辑。
+在 `Order` 类里加入实例属性和检查方法。这里只用固定字符串演示流程，实际项目请换成自己的会话校验逻辑。
 
 ```php
+private ?int $userId = null;
+
 #[OnRequest]
 protected function checkSession(
     #[Param(from: ParamFrom::HEADER, key: 'X-Demo-Session')] ?string $token = null,
 ): bool {
     if ($token === 'demo') {
+        $this->userId = 7; // 模拟从已验证的会话取得用户 ID
         return true;
     }
 
@@ -27,6 +30,8 @@ protected function checkSession(
     return false;
 }
 ```
+
+登录成功后，`update()` 可直接读取 `$this->userId`。每次分发使用独立的控制器实例，跳过登录检查的接口中这个属性仍是 `null`。实际项目中请从验证通过的会话取用户 ID，不要把它声明为客户端可填的 `#[Param]`。调用业务服务时可以[将身份和 DTO 分开传递](../rfc/examples.md#service)。
 
 ## 5.2 放行查询接口
 

@@ -15,7 +15,6 @@ final class NotEmpty extends AbstractValidator
 
     public function validate(ValidateRequest $request): bool
     {
-        $v = $request->value();
-        return !in_array($v, [null, '', []], true);
+        return !$request->isEmpty();
     }
 }

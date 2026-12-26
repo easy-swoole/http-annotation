@@ -140,7 +140,7 @@ final class Order extends AnnotationController
 }
 ```
 
-`checkSession` 只负责放行或中断，不提前绑定订单参数。未登录时由它写入 401。示例将 `ParamValidateFail` 映射为 422，这是本控制器的业务选择。即使将来增加 `DI` 或 `CONTEXT` 参数，绑定失败仍进入同一分支。来源读取本身抛出的异常按原类型传播。
+`checkSession` 只负责放行或中断，不提前绑定订单参数。未登录时由它写入 401。示例将 `ParamValidateFail` 映射为 422，这是本控制器的业务选择。来源读取本身抛出的异常按原类型传播。
 
 <a id="server"></a>
 ## Swoole 服务入口
@@ -327,19 +327,17 @@ curl -i -H "$tenant" -b "$admin" -H "$json" -d '{"id":8}' "$base/admin/update"
 <a id="service"></a>
 ## 商户配置与服务复用
 
-复用[DTO 构造](dto.md#construction)的 `MerchantConfig` 和 `ChannelConfig`。控制器通过 `#[Di]` 取得 Service，并从父类 `checkTenant` 保存的 `$tenantRequest` 读取租户编号。两者都不进入配置 DTO。启动示例服务前，在 `server.php` 加载 Composer 后注册 `\EasySwoole\Component\Di::getInstance()->set('merchantService', new \App\Service\MerchantService());`。示例的 `save` 返回待写入的整份配置以便核对，不连接数据库。局部更新另按[嵌套对象局部更新](dto.md#partial)处理。
+复用[DTO 构造](dto.md#construction)的 `MerchantConfig` 和 `ChannelConfig`。控制器从父类 `checkTenant` 保存的 `$tenantRequest` 读取已检查的租户编号，将其与配置 DTO 分开传给 `MerchantService`。示例直接创建服务，项目中也可以显式从业务容器获取。`save` 返回待写入的整份配置以便核对，不连接数据库。局部更新另按[嵌套对象局部更新](dto.md#partial)处理。
 
 ```php
 #[ApiGroup('商户管理')]
 final class Merchant extends AdminBase
 {
-    #[Di('merchantService')]
-    protected MerchantService $merchantService;
-
     #[Api(allowMethod: HttpMethod::POST, paramFrom: ParamFrom::JSON)]
     public function save(MerchantConfig $input): void
     {
-        $result = $this->merchantService->save($this->tenantRequest->tenantId, $input);
+        $service = new MerchantService();
+        $result = $service->save($this->tenantRequest->tenantId, $input);
         $this->writeJson(200, $result);
     }
 }
@@ -361,7 +359,7 @@ curl -i -H "$tenant" -b "$admin" -H "$json" -d '{"merchant_id":"42","tenantId":9
 curl -i -H "$tenant" -b "$admin" -H "$json" -d '{"merchant_id":42,"backups":[{"weight":-1}]}' "$base/merchant/config"
 ```
 
-按[执行顺序](controller.md#dispatch)先注入 `merchantService`，再执行前置检查。`checkTenant` 验证请求头中的租户编号 `7` 并保存请求 DTO。第一条请求中正文的 `tenantId: 99` 被忽略，Service 收到租户编号 `7`。`$input->toArray()` 和 `$input->toArray(AbstractDto::FILTER_PROVIDED)` 均不含 `tenantId` 或服务实例。该请求返回 200，`result` 如下（属性 `weight` 的浮点默认值 `1.0` 在 HTTP 默认 JSON 编码中写为 `1`）。第二条请求中备用通道的 `enabled` 默认 `true`，命中 `WhenFieldIn`，`Min` 失败，返回 422，`msg` 为 `backups[0].weight`，不调用 `MerchantService::save`。
+按[执行顺序](controller.md#dispatch)先执行前置检查。`checkTenant` 验证请求头中的租户编号 `7` 并保存请求 DTO。第一条请求中正文的 `tenantId: 99` 被忽略，Service 收到租户编号 `7`。`$input->toArray()` 和 `$input->toArray(AbstractDto::FILTER_PROVIDED)` 均不含 `tenantId`。该请求返回 200，`result` 如下（属性 `weight` 的浮点默认值 `1.0` 在 HTTP 默认 JSON 编码中写为 `1`）。第二条请求中备用通道的 `enabled` 默认 `true`，命中 `WhenFieldIn`，`Min` 失败，返回 422，`msg` 为 `backups[0].weight`，不调用 `MerchantService::save`。
 
 ```json
 {"merchantId":42,"remark":"A","primary":{"enabled":false,"weight":1},"backups":[{"enabled":true,"weight":0.25}],"roleIds":[1,2]}
@@ -433,23 +431,3 @@ foreach ($batch->items as $config) {
 ```
 
 第二行的权重 `-1` 使 `validate()` 抛出 `ParamValidateFail`，路径为 `items[1].backups[0].weight`，规则为 `rule.Min`。此时第一行也未保存。改为 `0.5` 后，两行都通过才进入保存循环。空批次和 101 条配置分别在 `items` 上触发 `MinLength` 和 `MaxLength`。保存过程需要回滚时，由业务层管理事务。
-
-### 直接提供 Context 字段和 DI 服务
-
-下面的调用独立于控制器。即使原 HTTP 声明使用 Context 和 DI，业务数组也只查属性名。服务和租户由调用方提供。
-
-```php
-final class MerchantTask extends AbstractDto
-{
-    #[Param(from: ParamFrom::CONTEXT, key: 'tenant', validate: [new Min(1)])]
-    public int $tenantId;
-
-    #[Param(from: ParamFrom::DI, key: 'merchantService')]
-    public MerchantService $service;
-}
-
-$service = new MerchantService();
-$task = MerchantTask::validate(['tenantId' => '7', 'service' => $service]);
-$task->tenantId;              // 7
-$task->service === $service;  // true
-```

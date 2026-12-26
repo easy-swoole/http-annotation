@@ -4,7 +4,7 @@
 
 **运行环境**　PHP 8.2+、Swoole 6.2+、Composer。注解组件 5.x 依赖 EasySwoole HTTP 4.x。
 
-第一次使用请从[第 1 章安装](docs/guide/install.md)开始，完成第 2 章就能在浏览器里查询订单。已有 EasySwoole 项目请先看[版本要求与接入方式](docs/guide/install.md#existing)。从 4.x 升级前，请阅读 [5.0.0 的不兼容变更](CHANGELOG.md#breaking)。
+第一次使用请从[第 1 章安装](docs/guide/install.md)开始，完成第 2 章就能在浏览器里查询订单。EasySwoole 4.x 主框架尚未正式集成注解组件 5.x，已有项目请先查看[版本要求与接入方式](docs/guide/install.md#existing)。
 
 <a id="guide"></a>
 ## 入门教程
@@ -22,7 +22,7 @@
 
 ## 使用手册
 
-- **请求参数**　[参数来源和校验](docs/guide/validation.md) · [嵌套对象](docs/rfc/binding.md#objects) · [列表](docs/rfc/binding.md#lists) · [文件上传](docs/rfc/sources.md#mixed) · [验证规则表](docs/rfc/validation.md#rules)
+- **请求参数**　[参数来源和校验](docs/guide/validation.md) · [嵌套对象](docs/rfc/binding.md#objects) · [列表](docs/rfc/binding.md#lists) · [文件上传](docs/rfc/sources.md#mixed) · [验证规则表](docs/rfc/validation.md#rules) · [自定义校验与列表判空](docs/rfc/validation.md#extensions)
 - **业务开发**　[复用 DTO](docs/guide/reference.md#restore) · [预处理](docs/guide/reference.md#handler) · [鉴权继承](docs/rfc/controller.md#inheritance) · [常驻进程](docs/guide/reference.md#worker)
 - **接口文档**　[项目、分组与接口说明](docs/guide/reference.md#description) · [响应结构](docs/rfc/document.md#response) · [在线调试](docs/guide/reference.md#debug)
 - **遇到问题**　[安装与启动](docs/guide/faq.md) · [HTTP 错误码](docs/guide/faq.md#api) · [文档与调试](docs/guide/faq.md#docs)

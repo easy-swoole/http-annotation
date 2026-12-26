@@ -131,7 +131,7 @@ final readonly class FieldDefinition
             if ($source === ParamFrom::FILE && $this->type !== UploadFile::class) {
                 throw new Annotation('Expected UploadFile for FILE');
             }
-            if ($this->preHandler !== null && ($source->isInjected() || $source === ParamFrom::FILE || $source === ParamFrom::RAW_POST)) {
+            if ($this->preHandler !== null && ($source === ParamFrom::FILE || $source === ParamFrom::RAW_POST)) {
                 throw new Annotation("Invalid preHandler for $source->name");
             }
         }
@@ -204,29 +204,10 @@ final readonly class FieldDefinition
             $this->assertObject($value);
             return $value;
         }
-        return $this->checkDirectValue($value);
-    }
-
-    public function checkDirectValue(mixed $value): mixed
-    {
-        $type = $this->type;
-        return match ($type) {
-            'int' => is_int($value) ? $value : throw new ConversionFailure('type.int'),
-            'string' => is_string($value) ? $value : throw new ConversionFailure('type.string'),
-            'bool' => is_bool($value) ? $value : throw new ConversionFailure('type.bool'),
-            'float' => (is_int($value) || is_float($value)) && is_finite($value)
-                ? (float) $value : throw new ConversionFailure('type.float'),
-            'array' => is_array($value)
-                ? $value : throw new ConversionFailure('type.array'),
-            default => $value instanceof $type ? $value
-                : throw new ConversionFailure($this->enumClass ? 'type.enum' : 'type.object'),
-        };
-    }
-
-    public function sourcesDirect(): bool
-    {
-        $source = $this->sources[0] ?? null;
-        return $source === ParamFrom::FILE || $source?->isInjected() === true;
+        if ($this->type === 'array') {
+            return is_array($value) ? $value : throw new ConversionFailure('type.array');
+        }
+        return $value instanceof UploadFile ? $value : throw new ConversionFailure('type.object');
     }
 
     public function assertList(mixed $value): void

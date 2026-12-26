@@ -8,14 +8,13 @@ use EasySwoole\Http\Message\{Stream, UploadFile};
 use EasySwoole\Http\{Request, Response};
 use EasySwoole\HttpAnnotation\AnnotationController;
 use EasySwoole\HttpAnnotation\Attributes\{Api, ListItems, OnRequest, Param, PreCall};
-use EasySwoole\HttpAnnotation\Attributes\Property\Context;
 use EasySwoole\HttpAnnotation\Attributes\Xml\{XmlItem, XmlAttribute, XmlText};
 use EasySwoole\HttpAnnotation\Bean\AbstractDto;
 use EasySwoole\HttpAnnotation\Document\RequestSchema;
 use EasySwoole\HttpAnnotation\Enum\{HttpMethod as M, ParamFrom as F, ParamType};
 use EasySwoole\HttpAnnotation\Exception\{ParamValidateFail, RequestMethodNotAllow};
 use EasySwoole\HttpAnnotation\Schema\ControllerSchema;
-use EasySwoole\HttpAnnotation\Validator\{Required, RequiredIf, IsObject, IsList};
+use EasySwoole\HttpAnnotation\Validator\{Required, RequiredIf, IsObject, IsList, MaxLength};
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
@@ -42,7 +41,7 @@ final class Amount extends AbstractDto
 
 final class Order extends AbstractDto
 {
-    #[Param]
+    #[Param(validate: [new MaxLength(100)])]
     #[ListItems(Item::class)]
     #[XmlItem('product')]
     public array $products = [];
@@ -52,6 +51,12 @@ final class Order extends AbstractDto
 
     #[Param(validate: [new IsObject()])]
     public array $config;
+}
+
+final class Attachment extends AbstractDto
+{
+    #[Param(F::FILE, 'file')]
+    public UploadFile $attachment;
 }
 
 abstract class Guard extends AnnotationController
@@ -93,9 +98,6 @@ abstract class Guard extends AnnotationController
 #[PreCall([Endpoints::class, 'before'])]
 final class Endpoints extends Guard
 {
-    #[Context('test-tenant')]
-    protected ?int $tenantId;
-
     public static function before(string $action, Request $request, Response $response): bool
     {
         return !$request->hasHeader('abort');
@@ -141,16 +143,22 @@ final class Endpoints extends Guard
         #[Param] Item $item,
         #[Param(validate: [new IsList()])] array $tags,
         #[Param(F::RAW_POST)] string $raw,
-        #[Param(F::CONTEXT, 'test-tenant')] ?int $tenant,
+        #[Param(F::COOKIE)] ?string $locale,
         #[Param] #[ListItems(ParamType::BOOL)] array $enabled = [],
     ): void {
-        $this->result = [$this->tenantId, $id, $title, $item->productId, $tags, $raw, $tenant, $enabled];
+        $this->result = [$id, $title, $item->productId, $tags, $raw, $locale, $enabled];
     }
 
     #[Api(M::POST, ignoreOnRequest: ['login'])]
     public function upload(#[Param(F::FILE)] ?UploadFile $file): void
     {
         $this->result = $file;
+    }
+
+    #[Api(M::POST, ignoreOnRequest: ['login'])]
+    public function attach(Attachment $input): void
+    {
+        $this->result = $input;
     }
 
     #[Api(M::POST, ignoreOnRequest: ['login'])]
@@ -168,10 +176,7 @@ final class HttpTest extends TestCase
         $request = clone $request;
         $request->withBody(new Stream($body));
         $controller = new Endpoints($request, new Response(), $action);
-        \Swoole\Coroutine\run(static function () use ($controller): void {
-            \EasySwoole\Component\Context\ContextManager::getInstance()->set('test-tenant', 4);
-            $controller->__hook();
-        });
+        $controller->__hook();
         return $controller;
     }
 
@@ -202,14 +207,30 @@ final class HttpTest extends TestCase
         self::assertSame($s->actions['save']->onRequests[0], $s->actions['edit']->onRequests[0]);
     }
 
+    public function testListLimitIsCheckedBeforeBindingChildDtos(): void
+    {
+        $request = (new Request())->withMethod('POST')->withHeader('token', 'ok');
+        $products = array_fill(0, 101, ['id' => 'bad']);
+        $body = static fn(array $items) => json_encode(['products' => $items, 'config' => new \stdClass()], JSON_THROW_ON_ERROR);
+        $error = $this->dispatch('save', $body($products), $request)->error;
+        self::assertSame('products', $error->getFieldPath());
+        self::assertSame('rule.MaxLength', $error->getMessageKey());
+
+        array_pop($products);
+        $error = $this->dispatch('save', $body($products), $request)->error;
+        self::assertSame('products[0].id', $error->getFieldPath());
+        self::assertSame('type.int', $error->getMessageKey());
+    }
+
     public function testMixedParameters(): void
     {
         $req = (new Request())->withMethod('POST')->withQueryParams(['id' => 9, 'a.b' => null]);
+        $req->withCookieParams(['locale' => 'zh']);
         $req->setRouteParams(['id' => '3']);
         $body = '{"a.b":"fallback","item":{"id":"8"},"tags":[],"enabled":["TRUE",0]}';
         $c = $this->dispatch('edit', $body, $req);
         self::assertNull($c->error);
-        self::assertSame([4, 3, null, 8, [], $body, 4, [true, false]], $c->result);
+        self::assertSame([3, null, 8, [], $body, 'zh', [true, false]], $c->result);
     }
 
     public function testLiteralKeyAndFirstHit(): void
@@ -235,6 +256,26 @@ final class HttpTest extends TestCase
         $c = $this->dispatch('upload', '', $req->withUploadedFiles(['file' => new UploadFile('', 0, UPLOAD_ERR_NO_FILE)]));
         self::assertNull($c->error);
         self::assertNull($c->result);
+    }
+
+    public function testUploadDtoKeepsTheFileInstanceAndChecksItsType(): void
+    {
+        $file = new UploadFile('', 0, UPLOAD_ERR_OK);
+        $req = (new Request())->withMethod('POST')->withUploadedFiles(['file' => $file]);
+        $controller = $this->dispatch('attach', '', $req);
+        self::assertNull($controller->error);
+        self::assertSame($file, $controller->result->attachment);
+        self::assertSame($file, Attachment::validate(['attachment' => $file])->attachment);
+        self::assertSame($file, (new Attachment(['attachment' => $file]))->attachment);
+        try {
+            Attachment::validate(['attachment' => new \stdClass()]);
+            self::fail('Expected an upload file');
+        } catch (ParamValidateFail $error) {
+            self::assertSame('attachment', $error->getFieldPath());
+            self::assertSame('type.object', $error->getMessageKey());
+        }
+        $this->expectException(\InvalidArgumentException::class);
+        new Attachment(['attachment' => 'file.txt']);
     }
 
     public function testXml(): void

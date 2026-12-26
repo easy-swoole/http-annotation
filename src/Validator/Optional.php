@@ -15,6 +15,7 @@ final class Optional implements SkipConditionInterface
 
     public function shouldSkip(ValidateRequest $request): bool
     {
-        return $request->value() === null;
+        // 已提交的非 null 值无需展开。缺键时仍需判断默认值。
+        return !$request->hasSet() && $request->value() === null;
     }
 }

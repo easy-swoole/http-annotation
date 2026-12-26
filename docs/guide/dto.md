@@ -68,6 +68,8 @@ final class Router implements RouterInterface
 }
 ```
 
+请求 `POST /orders/42?id=7` 时，控制器里调用 `$this->request()->getRouteParam('id')` 会得到路径中的字符串 `'42'`。注解从同一份路由参数读取并转换，`$input->orderId` 得到整数 `42`。查询串里的 `id=7` 不会覆盖路径参数。
+
 ## 4.3 在控制器接收 DTO
 
 打开之前的 `App/HttpController/Order.php`，在文件顶部其他 `use` 旁边追加两行。

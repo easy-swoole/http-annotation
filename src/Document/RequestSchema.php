@@ -62,9 +62,6 @@ final class RequestSchema
         $entries = [];
         foreach ($fields as $name => $field) {
             $sources = $parentSources ?? $field->sources;
-            if ($sources[0]->isInjected()) {
-                continue;
-            }
             try {
                 $target = $ref instanceof ReflectionClass ? $ref->getProperty($name) : new ReflectionParameter([$ref->class, $ref->name], $name);
                 $doc = FieldScanner::attribute($target, ParamDoc::class);

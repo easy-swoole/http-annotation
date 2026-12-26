@@ -9,7 +9,7 @@ use EasySwoole\HttpAnnotation\Exception\Annotation;
 enum ParamFrom
 {
     case GET; case POST; case JSON; case XML; case COOKIE; case HEADER;
-    case ROUTE; case RAW_POST; case FILE; case DI; case CONTEXT;
+    case ROUTE; case RAW_POST; case FILE;
 
     public function allowsMethodDefault(): bool
     {
@@ -22,14 +22,9 @@ enum ParamFrom
     public function isExclusive(): bool
     {
         return match ($this) {
-            self::ROUTE, self::RAW_POST, self::FILE, self::DI, self::CONTEXT => true,
+            self::ROUTE, self::RAW_POST, self::FILE => true,
             default => false,
         };
-    }
-
-    public function isInjected(): bool
-    {
-        return $this === self::DI || $this === self::CONTEXT;
     }
 
     public function isBodySource(): bool

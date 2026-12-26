@@ -90,7 +90,7 @@ HTTP 已经选定具体控制器，首次使用时扫描该类的全部运行时
 
 | 定义 | 扫描时决定的事项 | 运行时的使用者 |
 | --- | --- | --- |
-| [ControllerSchema](src/Schema/ControllerSchema.php) | 类级 `PreCall`、注入属性、实际可调用的 API | 控制器按 action 名查找 |
+| [ControllerSchema](src/Schema/ControllerSchema.php) | 类级 `PreCall`、实际可调用的 API | 控制器按 action 名查找 |
 | [ActionDefinition](src/Schema/ActionDefinition.php) | API、有效前置方法、方法级 `PreCall`、合并后的请求体来源 | 分发、来源冲突检查与文档 |
 | [MethodDefinition](src/Schema/MethodDefinition.php) | 方法名、字段集合、是否组装根 DTO | 绑定器决定如何生成形参列表 |
 | [FieldDefinition](src/Schema/FieldDefinition.php) | PHP 名、外部键、类型、来源、默认值、列表项与规则 | 取值、转换、校验、文档说明 |
@@ -110,7 +110,7 @@ EasySwoole HTTP 4.x 的 `Controller::__hook()` 负责异常处理和收尾。[An
 flowchart TD
     A{"找到同名 API？"} -->|否| N["actionNotFound"]
     A -->|是| C["类级 PreCall"]
-    C --> M["核对 HTTP 方法，注入控制器属性"]
+    C --> M["核对 HTTP 方法"]
     M --> H{"还有有效的 OnRequest？"}
     H -->|有| B["绑定并调用下一项"]
     B -->|通过| H
@@ -124,7 +124,7 @@ flowchart TD
     O --> End
 ```
 
-类级 `PreCall` 运行时还没有检查 HTTP 方法或注入控制器属性。需要读取已验证参数的鉴权逻辑可以放在 `#[OnRequest]` 方法。方法级 `PreCall` 运行时 action 参数已准备好，此时中断也已经付出了绑定成本。
+类级 `PreCall` 运行时还没有检查 HTTP 方法。需要读取已验证参数的鉴权逻辑可以放在 `#[OnRequest]` 方法。方法级 `PreCall` 运行时 action 参数已准备好，此时中断也已经付出了绑定成本。
 
 只要已经进入 `__hook()`，找不到接口、前置方法中断或 action 抛出异常都会执行 `afterAction()`。收尾本身抛出的异常也交给 `onException()`。
 
@@ -182,7 +182,6 @@ flowchart TD
 | XML | [XmlInput](src/Binding/XmlInput.php) 按字段声明读取节点 | 缺少节点和空文本有不同含义 |
 | RAW_POST | 读取完整请求体字符串 | 空报文得到空字符串 |
 | FILE | 检查单个 `UploadFile` 的上传结果 | 无文件按缺失处理，其他上传错误报告 `input.upload` |
-| DI、CONTEXT | 用外部键从对应容器取值 | `null` 按缺失处理。与 FILE 一样，直接核对类型，仍执行规则 |
 
 扫描时，组件合并 action 和未豁免前置方法的请求体来源。GET、HEAD 禁止声明请求体来源。JSON、XML、表单三种解析方式只能选一种，表单允许 POST 与 FILE 共用。RAW_POST 可与 JSON 等一起读取，但不能和 FILE 共用。字段来源能否组合由 [ParamFrom](src/Enum/ParamFrom.php) 规定。
 
@@ -248,7 +247,7 @@ flowchart TD
 | --- | --- | --- | --- | --- |
 | `isMissing()` | 是否缺失 | 是 | 否 | 否 |
 | [Required](src/Validator/Required.php) 是否通过 | `hasSet()`，已提交且值非 null | 否 | 否 | 是 |
-| [Optional](src/Validator/Optional.php) 是否跳过 | 校验值是否为 null | 否 | 是 | 否 |
+| [Optional](src/Validator/Optional.php) 是否跳过 | 校验值是否严格为 `null` | 否 | 是 | 否 |
 | 成功构造后 `hasProvided()` | 是否已提交 | 否 | 是 | 是 |
 
 表中各判断独立展示。可空类型决定能否接收 `null`，规则决定是否放行，提交状态决定局部更新能否选中这个字段。
@@ -269,6 +268,8 @@ flowchart TD
     B -->|子组通过或跳过| N
     B -->|子组失败| Fail
 ```
+
+[验证上下文](docs/rfc/validation.md#extensions)的 `isEmpty($field)` 只判断解析值是否为 `null`、空串或空数组。`length()` 只取当前数组的顶层元素数，或字符串、整数和浮点数转成字符串后的字节数，其他类型返回 `null`。两者都无需递归展开 DTO 列表。需要完整校验值时仍用 `value()`。
 
 `WhenIn` 检查当前字段，`WhenFieldIn` 通过 [ValidateRequest](src/Validator/ValidateRequest.php) 读取同层 PHP 字段名。假如分支内的 `Optional` 命中，外层排在分支之后的规则仍然执行。外层跳过则整组结束。两种情况都不会撤销提交、跳过类型转换或放宽 PHP 形参要求。具体条件组合见 [RFC · 规则组与分支](docs/rfc/validation.md#groups)。
 
@@ -358,11 +359,11 @@ sequenceDiagram
 | Worker 进程 | 按类名索引的定义、注解实例、已编译规则组 | 随已扫描类的数量增长。变更声明后需要让 Worker 加载新代码 |
 | 一次 `__executeAction()` | `RequestInput`、按需解析的 JSON 或 XML、`ArgumentBinder`、`ValidationMessage` | 同一次执行中的前置方法与 action 共用，下一次执行重新创建 |
 | 当前绑定层 | `FieldValue`、`ValidateRequest`、转换值和错误路径 | 交付后 DTO 只写入属性和提交记录 |
-| 业务持有 | 控制器属性、DTO、DI 服务、Context 中的对象 | 生命周期由控制器、容器或业务代码决定 |
+| 业务持有 | 控制器实例属性、DTO、显式获取的服务 | 每次分发创建控制器实例。业务自行管理服务生命周期 |
 
 **缓存定义也会共享其中的对象。** `readonly` 无法阻止对象内部修改属性。自定义验证器、`Func`、`preHandler` 和 `PreCall` 可以有状态。若把当前用户或请求对象存入共享实例，后续请求可能读到旧值，长期引用也会阻止释放。需要跨请求保留的状态由开发者管理，请求级数据优先使用方法局部变量或当前控制器实例。
 
-[RequestIsolationTest](tests/Binding/RequestIsolationTest.php) 在读取第一个 JSON 字段时主动让出执行权，交错运行四个请求，分别检查订单、租户上下文和错误消息。[CacheTest](tests/Schema/CacheTest.php) 单独验证首次发布的对象身份。两者分别覆盖请求值隔离与声明共享。
+[RequestIsolationTest](tests/Binding/RequestIsolationTest.php) 在读取第一个 JSON 字段时主动让出执行权，交错运行多个请求，分别检查订单、控制器保存的租户编号和错误消息。[CacheTest](tests/Schema/CacheTest.php) 单独验证首次发布的对象身份。两者分别覆盖请求值隔离与声明共享。
 
 ### XML 错误缓冲区的边界
 
@@ -388,7 +389,7 @@ flowchart TD
 
 | 信息 | 生成依据 | 边界 |
 | --- | --- | --- |
-| 请求字段 | [RequestSchema](src/Document/RequestSchema.php)、`ParamDoc`、有效前置方法与 action | 隐藏 DI 和 Context。区分必填、可选、条件必填和受规则约束 |
+| 请求字段 | [RequestSchema](src/Document/RequestSchema.php)、`ParamDoc`、有效前置方法与 action | 区分必填、可选、条件必填和受规则约束 |
 | 规则说明 | [RuleDescription](src/Document/RuleDescription.php) 与可配置模板 | 解释约束。失败时给调用方的消息由 [ValidationMessage](src/Binding/ValidationMessage.php) 负责 |
 | 响应结构 | [ApiResponse](src/Attributes/ApiResponse.php)、[ResponseField](src/Attributes/ResponseField.php) 与 [ResponseSchema](src/Document/ResponseSchema.php) | 描述状态、头、正文及列表项。控制器自行决定实际报文结构 |
 | 具体报文 | 可重复的 [ApiExample](src/Attributes/ApiExample.php) | 同一个接口可分别展示成功与失败，示例可单独给出请求或响应 |

@@ -53,10 +53,6 @@ final class FieldValue
         if (is_array($this->preparedValue)) {
             return array_is_list($this->preparedValue) ? 'list' : 'object';
         }
-        if ($this->preparedValue instanceof \stdClass) {
-            // 直接交付的服务实例始终原样保留，输入对象的校验值只能是 null 或数组。
-            return $this->validationValue === $this->preparedValue ? null : 'object';
-        }
-        return null;
+        return $this->preparedValue instanceof \stdClass ? 'object' : null;
     }
 }

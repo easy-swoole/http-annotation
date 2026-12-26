@@ -13,6 +13,11 @@ use EasySwoole\HttpAnnotation\Validator\AbstractInterface\SkipConditionInterface
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
+enum Label: string
+{
+    case BLANK = '';
+}
+
 final class RuleTest extends TestCase
 {
     private static function request(mixed $value, mixed $other = 2, bool $missing = false): V\ValidateRequest
@@ -104,6 +109,64 @@ final class RuleTest extends TestCase
         $method = $rule instanceof SkipConditionInterface ? 'shouldSkip' : 'validate';
         self::assertTrue($rule->$method(self::request($pass, $other)));
         self::assertFalse($rule->$method(self::request($fail, $other)));
+    }
+
+    public function testPresenceAndLengthRulesLeaveNestedValuesLazy(): void
+    {
+        $row = (object) ['sku' => 'A'];
+        $values = [
+            'items' => new FieldValue([], 'items', false, [$row, null], null),
+            'note' => new FieldValue([], 'note', true, null, null),
+        ];
+        $items = new V\ValidateRequest($values, 'items');
+        self::assertFalse((new V\Optional())->shouldSkip($items));
+        self::assertFalse((new V\SkipIfEmpty())->shouldSkip($items));
+        self::assertTrue((new V\NotEmpty())->validate($items));
+        foreach ([new V\Length(2), new V\MinLength(2), new V\MaxLength(2), new V\BetweenLength(2, 2)] as $rule) {
+            self::assertTrue($rule->validate($items), $rule::ruleName());
+        }
+
+        $note = new V\ValidateRequest($values, 'note');
+        self::assertFalse((new V\RequiredWith(['items']))->validate($note));
+        self::assertTrue((new V\RequiredWithout(['items']))->validate($note));
+
+        // 首次读取完整值才应生成数组。如果上述规则提前递归并缓存，这里仍会读到 A。
+        $row->sku = 'B';
+        self::assertSame([['sku' => 'B'], null], $note->value('items'));
+    }
+
+    public function testEmptyObjectHasZeroLengthAndKeepsItsShape(): void
+    {
+        $input = new V\ValidateRequest(['x' => new FieldValue([], 'x', false, new \stdClass(), null)], 'x');
+        self::assertTrue($input->isEmpty());
+        self::assertSame(0, $input->length());
+        self::assertSame([], $input->value());
+        self::assertSame('object', $input->containerType());
+    }
+
+    public function testPresenceAndLengthUseDefaultsAndEnumBackingValues(): void
+    {
+        $values = [
+            'count' => new FieldValue([], 'count', true, 10, 10),
+            'label' => new FieldValue([], 'label', false, Label::BLANK, Label::BLANK->value),
+            'note' => new FieldValue([], 'note', true, null, null),
+        ];
+        $count = new V\ValidateRequest($values, 'count');
+        self::assertFalse((new V\Optional())->shouldSkip($count));
+        self::assertSame(2, $count->length());
+        self::assertTrue($count->isEmpty('label'));
+        self::assertSame(0, (new V\ValidateRequest($values, 'label'))->length());
+        $note = new V\ValidateRequest($values, 'note');
+        self::assertTrue((new V\RequiredWith(['count', 'label']))->validate($note));
+        self::assertFalse((new V\RequiredWithout(['count']))->validate($note));
+        self::assertNull($note->length());
+    }
+
+    public function testLengthDistinguishesNumbersFromBooleans(): void
+    {
+        self::assertSame(4, self::request(-1.5)->length());
+        self::assertNull(self::request(false)->length());
+        self::assertFalse(self::request(false)->isEmpty());
     }
 
     public function testDatesCompareMicrosecondsAcrossOffsets(): void

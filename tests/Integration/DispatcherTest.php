@@ -41,6 +41,7 @@ final class DispatcherTest extends TestCase
         $this->dispatcher()->dispatch($request, $response);
         self::assertSame($status, $response->getStatusCode());
         if ($method !== 'HEAD') {
+            self::assertSame(['id' => '42'], $request->getRouteParams());
             $json = json_decode((string) $response->getBody(), true, flags: JSON_THROW_ON_ERROR);
             self::assertSame($result, $json['result']);
         }

@@ -15,7 +15,6 @@ final class SkipIfEmpty implements SkipConditionInterface
 
     public function shouldSkip(ValidateRequest $request): bool
     {
-        $v = $request->value();
-        return in_array($v, [null, '', []], true);
+        return $request->isEmpty();
     }
 }

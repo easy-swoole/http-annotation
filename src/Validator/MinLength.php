@@ -26,12 +26,7 @@ final class MinLength extends AbstractValidator
 
     public function validate(ValidateRequest $request): bool
     {
-        $v = $request->value();
-        $size = match (true) {
-            is_array($v) => count($v),
-            is_string($v), is_int($v), is_float($v) => strlen((string) $v),
-            default => null,
-        };
+        $size = $request->length();
         return $size !== null && $size >= $this->min;
     }
 }

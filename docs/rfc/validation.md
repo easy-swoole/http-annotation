@@ -52,16 +52,20 @@ public function range(
 
 ### ValidateRequest 的只读查询
 
-内置验证器、`Func` 和自定义跳过条件使用同一份 `ValidateRequest`。以下查询只读本次绑定中已准备的 `FieldValue`。前三个方法省略 `$field` 或传 `null` 时查询当前字段，指定名称时只允许当前层已映射的 PHP 字段名。`containerType()` 无参数，只查询当前字段或当前列表元素。
+内置验证器、`Func` 和自定义跳过条件使用同一份 `ValidateRequest`。以下查询只读本次绑定中已准备的 `FieldValue`。带 `$field` 的方法省略 `$field` 或传 `null` 时查询当前字段，指定名称时只允许当前层已映射的 PHP 字段名。`length()` 和 `containerType()` 无参数，只查询当前字段或当前列表元素。
 
 | 查询 | 结果 |
 | --- | --- |
 | `value(?string $field = null): mixed` | 解析值，含已补入的默认值。枚举返回底层值，枚举列表返回底层值列表。嵌套 DTO 和 DTO 列表按需返回当前输入容器的数组形式或 `null`，子字段尚未预处理、补默认值或转换类型 |
 | `isMissing(?string $field = null): bool` | 有效缺失状态 `fieldMissing` |
 | `hasSet(?string $field = null): bool` | 有效提交且解析值非 `null`。结果等价于 `!isMissing($field) && value($field) !== null`，无需调用 `value()` |
+| `isEmpty(?string $field = null): bool` | 解析值为 `null`、`''` 或 `[]` 时返回 `true`，包含空对象 `{}`。`0`、`'0'` 和 `false` 均为非空 |
+| `length(): ?int` | 数组和对象按顶层元素数计算，字符串按字节计算，整数和浮点数转为字符串后按字节计算，其他值返回 `null`。枚举按底层值计算 |
 | `containerType(): ?string` | 当前有效容器为对象时返回 `'object'`，列表返回 `'list'`，其余值返回 `null`。不暴露内部容器或 `FieldValue` |
 
 上述自引用限制只针对声明式跨字段规则。`Func` 等自定义回调仍可读取当前值，动态引用在执行时检查。查询按 PHP 名精确匹配，不解析外部别名或跨层路径。找不到定义时抛出 `InvalidArgumentException`，不当成缺键。列表的 `ListItems::$validate` 只能查询当前元素，元素下标始终存在，包括默认列表中的下标。元素的 `isMissing()` 始终为 `false`，`hasSet()` 只看该项是否非 `null`，不继承列表字段的缺失状态。上下文不提供原始输入、HTTP 请求、控制器、已构造的当前 DTO 或写入接口。
+
+`NotEmpty`、`SkipIfEmpty`、`RequiredWith`、`RequiredWithout` 和四条普通长度规则只检查容器顶层。`Optional` 遇到已提交的非 `null` 值时直接继续校验，缺键时仍检查补入的默认值。对 DTO 列表执行这些检查时无需递归转换子项。例如在[整批导入](examples.md#service)中，101 条配置超过 `MaxLength(100)`，直接在 `items` 报错，子字段规则不会执行。
 
 父层通过 `value()` 或 `value($field)` 读取嵌套容器时，数组保留当前入口的键名。HTTP 按外部键或 XML 位置组织，`validate()` 按 PHP 属性名组织。父层处理器若替换了容器，以返回的内容为准。父层读取只将容器转成数组，不重命名子键。需要依赖映射及转换结果的子字段规则应声明在子 DTO 上。
 
@@ -131,7 +135,7 @@ class PreferencesController extends AnnotationController
 
 ### 自定义规则与跳过条件
 
-只用一次的判断可直接使用上面的 `Func`。需要复用规则名或消息时，普通规则继承 `Validator\AbstractInterface\AbstractValidator`，跳过条件实现同目录的 `SkipConditionInterface`。`ValidateRequest` 位于 `Validator`，提供本节列出的四个只读查询。下面两个业务类不计入内置规则数量。
+只用一次的判断可直接使用上面的 `Func`。需要复用规则名或消息时，普通规则继承 `Validator\AbstractInterface\AbstractValidator`，跳过条件实现同目录的 `SkipConditionInterface`。`ValidateRequest` 位于 `Validator`，提供本节列出的只读查询。下面两个业务类不计入内置规则数量。
 
 **自定义验证器的构造约定。** 没有额外配置时直接继承父类构造器。自行声明构造器时，开发者须调用 `parent::__construct($errorMsg)` 初始化消息属性，即使未提供文案也传入 `null`。与 `Func` 回调一样，扩展实现由开发者负责。框架不检查属性是否已初始化，不补写消息，也不把扩展实现错误转换为参数校验失败。
 
@@ -173,23 +177,20 @@ final class MerchantAccount extends AbstractValidator
     }
 }
 
-final class SkipImportedAccount implements SkipConditionInterface
+final class SkipMissingAccount implements SkipConditionInterface
 {
-    public static function ruleName(): string { return 'SkipImportedAccount'; }
+    public static function ruleName(): string { return 'SkipMissingAccount'; }
 
     public function shouldSkip(ValidateRequest $request): bool
     {
-        return $request->value('imported') === true && $request->isMissing();
+        return $request->isMissing();
     }
 }
 
 class MerchantAccountInput extends AbstractDto
 {
-    #[Param(from: ParamFrom::CONTEXT, key: 'imported')]
-    public bool $imported = false;
-
     #[Param(validate: [
-        new SkipImportedAccount(),
+        new SkipMissingAccount(),
         new MerchantAccount(errorMsg: '商户账号应为 M 加六位数字'),
     ])]
     public ?string $account = null;
@@ -198,7 +199,7 @@ class MerchantAccountInput extends AbstractDto
 
 </details>
 
-在 JSON 接口中使用 `MerchantAccountInput`。Context 的 `imported` 为 `true` 且缺少 `account` 时跳过本组，交付 `null` 且未提交。显式 `null` 仍校验。普通请求缺键、显式 `null` 或传 `"A1"` 时均报告 `rule.MerchantAccount`，使用示例中的显式文案。`"M123456"` 通过。去掉显式文案时按[绑定错误](binding.md#errors)查模板。两种扩展均须满足同组规则名唯一的要求，跳过条件也参与互斥检查。执行骨架见[绑定器设计](../../design.md#binding)。
+在商户资料更新接口中使用 `MerchantAccountInput`。不传 `account` 表示保留原账号，此时跳过本组，属性为 `null`，`hasProvided('account')` 返回 `false`。显式传 `null` 或 `"A1"` 均报告 `rule.MerchantAccount`，使用示例中的显式文案。`"M123456"` 通过。去掉显式文案时按[绑定错误](binding.md#errors)查模板。两种扩展均须满足同组规则名唯一的要求，跳过条件也参与互斥检查。执行骨架见[绑定器设计](../../design.md#binding)。
 
 <a id="presence"></a>
 ## 必填与跳过
@@ -806,7 +807,7 @@ public int $timestamp;
 
 **业务数组校验的空对象。** `SomeDto::validate($data)` 在预处理和空值匹配后，若嵌套 DTO 属性或 DTO 列表中的单个元素仍为 `[]`，按空对象进入子层。嵌套 DTO 字段的 `IsObject()` 为真、`IsList()` 为假，普通规则仍看到 `[]`，`NotEmpty()` 仍失败。非空连续列表不能代替对象。普通 `array` 和整个 `ListItems` 的 `[]` 仍是空列表。HTTP 中未被输入处理替换的 JSON `[]` 始终按列表识别。
 
-普通业务规则使用解析值。JSON 对象和列表在 `Func` 的校验上下文中均为 PHP 数组，普通长度规则按当前层的元素个数计算。标量、`null`、直接交付的文件和服务实例的 `containerType()` 均为 `null`，两条结构规则都失败。缺键且即将自动创建的子 DTO 在父层规则中仍为 `null`。下表以 `#[Param] public array $extra;` 为例，各规则独立执行。
+普通业务规则使用解析值。JSON 对象和列表在 `Func` 的校验上下文中均为 PHP 数组，普通长度规则按当前层的元素个数计算。标量、`null`、上传文件的 `containerType()` 均为 `null`，两条结构规则都失败。缺键且即将自动创建的子 DTO 在父层规则中仍为 `null`。下表以 `#[Param] public array $extra;` 为例，各规则独立执行。
 
 | 字段输入 | `value()` | `containerType()` | `NotEmpty()` | `Length(1)` | `IsObject()` | `IsList()` |
 | --- | --- | --- | --- | --- | --- | --- |

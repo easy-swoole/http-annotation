@@ -47,7 +47,7 @@ mkdir -p App/HttpController App/Dto public
 
 ## 1.4 安装依赖
 
-`^5.0` 允许安装从 5.0.0 开始的 5.x 正式版。Composer 会同时安装 `easyswoole/http` 4.x。请先确认使用的 Composer 源已提供 5.x 正式版，再在 `order-demo/` 下执行以下命令。
+`^5.0` 允许安装符合约束的 5.x 正式版。Composer 会同时安装 `easyswoole/http` 4.x。请先确认使用的 Composer 源已提供 5.x 正式版，再在 `order-demo/` 下执行以下命令。
 
 ```bash
 composer install
@@ -70,7 +70,7 @@ composer show easyswoole/http
 
 本教程使用注解组件 5.x 和 HTTP 4.x。若项目依赖的主框架仍要求注解组件 `^4.0`，请保留现有依赖，另建目录体验 5.x。使用 4.x 时可参考官网的[注解控制器教程](https://www.easyswoole.com/Http/AnnotationController/index.md)。
 
-从 4.x 升级前，先核对[不兼容变更](../../CHANGELOG.md#breaking)。确认项目依赖兼容后执行以下命令。若遇到版本冲突，可用 `composer why-not easyswoole/http-annotation 5.0.0` 定位限制版本的包。
+确认项目依赖兼容后执行以下命令。若遇到版本冲突，可用 `composer why-not easyswoole/http-annotation 5.0.1` 定位限制版本的包。
 
 ```bash
 composer require "easyswoole/http-annotation:^5.0"

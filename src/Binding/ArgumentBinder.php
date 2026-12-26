@@ -175,12 +175,10 @@ final class ArgumentBinder
             }
         }
 
-        $direct = $this->requestInput !== null && $field->sourcesDirect();
         try {
             $preparedValue = match (true) {
                 $missing => $field->defaultValue,
                 $value === null => null,
-                $direct => $field->checkDirectValue($value),
                 $field->dtoClass && $value === [] && !$this->requestInput => new stdClass(),
                 !$field->isList && $field->type === 'array' && $value instanceof stdClass => $value,
                 default => $field->prepare($value, false),
@@ -193,7 +191,7 @@ final class ArgumentBinder
         }
         $validationValue = match (true) {
             $field->enumClass !== null => $field->enumValues($preparedValue),
-            $missing || $direct || $field->scalarType !== null => $preparedValue,
+            $missing || $field->scalarType !== null => $preparedValue,
             $field->type === 'array' || $field->dtoClass !== null => null,
             default => $preparedValue,
         };

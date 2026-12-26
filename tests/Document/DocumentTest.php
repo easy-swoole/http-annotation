@@ -138,6 +138,8 @@ final class DocumentTest extends TestCase
         self::assertSame('json', $create->request['bodyMode']);
         $fields = $create->request['fields'];
         self::assertSame(['order_type', 'note', 'reason', 'items', 'status'], array_column($fields, 'key'));
+        self::assertSame('conditional', $fields[1]['required']);
+        self::assertSame(['field' => 'order_type', 'value' => 2], $fields[1]['rules'][0]['params']);
         self::assertSame('conditional', $fields[2]['required']);
         self::assertSame('order_type', $fields[2]['rules'][0]['params']['field']);
         self::assertSame('Required', $fields[2]['rules'][0]['then']['rules'][0]['name']);
@@ -147,9 +149,7 @@ final class DocumentTest extends TestCase
         self::assertSame(0, $fields[4]['default']);
         self::assertSame([0, 1], array_column($fields[4]['enum'], 'value'));
         $data = json_encode($group, JSON_THROW_ON_ERROR);
-        foreach (['internal', 'secret', '123456', 'private message'] as $secret) {
-            self::assertStringNotContainsString($secret, $data);
-        }
+        self::assertStringNotContainsString('private message', $data);
         $again = $this->document()->scan()->groups[0]->apis;
         self::assertSame('/orders/create', $again[1]->path);
         self::assertSame('最小值为 1', $again[0]->request['fields'][1]['rules'][0]['description']);

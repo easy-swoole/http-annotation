@@ -53,7 +53,6 @@
 | `COOKIE` | 展示 Cookie 名及其来源优先级。在线调试使用浏览器随请求实际发送的 Cookie，不提供覆盖其值的输入框 |
 | `FILE` | 每个字段提供一个单文件选择框 |
 | `RAW_POST` | 单独使用时编辑原文。与结构化来源共用时只提交一份正文，不额外生成 `body` 字段 |
-| `DI`、`CONTEXT` | 不列为客户端参数，不提供输入框。非可空且无默认值时仍须由服务端提供 |
 
 **调试正文。** 文档生成时直接读取[来源优先级](sources.md#priority)已检查的 `ActionDefinition::$bodySources`，确定下表的发送方式。无需增加注解，调试的发送方式不改变服务端取值或校验。
 
@@ -122,8 +121,6 @@ HTTP Router 决定 URL 是否匹配，字段必填只描述进入控制器后的
 
 规则说明按同级 PHP 字段名定位目标，按[外部键](sources.md#keys)展示目标的外部位置。同层有同名键时加上来源限定，多来源按候选顺序分别展示。例如，XML 同名属性与子元素分别写作 `@id`、`id`，当前节点文本写作 `#text`，其他来源仍用普通外部键。嵌套引用限于当前对象或列表元素。展示路径不改变取值方式或规则声明。
 
-若条件引用不可见的 `DI` 或 `CONTEXT` 字段，展示“满足服务端条件时必填”等对应约束，不输出内部键、比较值或输入框。比较规则可写为“必须大于服务端提供的值”。具体业务含义由字段 `description` 补充。
-
 `Func` 和未配置说明的自定义规则显示“自定义校验”，自定义跳过条件显示“满足自定义条件时跳过本组”。业务可在字段说明中解释用途，复用规则可按 `ruleName()` 配置文档模板。生成结果不包含回调名、规则对象或内部状态。模板见[规则说明模板](#templates)。
 
 只有内置比较规则的 `strict: false` 自动追加“宽松比较”。自定义规则和跳过条件的同名属性由业务定义，文档生成器不主动读取它来推断比较方式。
@@ -133,7 +130,7 @@ HTTP Router 决定 URL 是否匹配，字段必填只描述进入控制器后的
 
 `RuleDescription::MAP` 按 `ruleName()` 保存内置说明，例如 `Min` 对应“最小值为 {min}”。内置规则按默认模板的占位符确定可公开的 `params`。对内置规则，`Config::setRuleDescriptions(array $templates)` 只替换当前文档的展示文案，省略占位符仍保留对应参数，新增占位符也不扩大公开范围。自定义规则按用户配置的模板提取参数，无需实现文档接口。
 
-只读取上述占位符引用的 `public readonly` 配置，不访问私有属性。`errorMsg`、回调和子组不作为模板参数。动态时间阈值保留声明的表达式。同级引用按[请求文档](#request)展示，先隐藏服务端条件再提取参数或生成说明。
+只读取上述占位符引用的 `public readonly` 配置，不访问私有属性。`errorMsg`、回调和子组不作为模板参数。动态时间阈值保留声明的表达式。同级引用按[请求文档](#request)展示外部键。
 
 字段示例沿用 `normalizeExamples()` 和 `text()`。公开的规则比较值、`treatAsMissing` 和 `treatAsNull` 使用 `matchValue()`。`params` 保留结构化值，模板插入对应的展示文本。HTML 直接使用生成的文本，避免前端把 `0.0` 显示为 `0`。
 
@@ -550,7 +547,7 @@ $result = $document->scan();
 
 1. 复用[声明检查](scanning.md#discovery)的 `ControllerScanner::classes()` 发现指定目录或文件内的具体注解控制器。文档入口不再自行加载目录中的文件。
 2. 仅对自身声明 `#[ApiGroup]` 的控制器调用 `ControllerSchema::get()`。按[接口准入与重写](controller.md#api)收录该类最终生效的 `#[Api]`，无需额外遍历父类。入选控制器的声明错误直接抛出。
-3. 从 `ControllerSchema::get($class)->actions` 读取每个接口的 `onRequests` 和 `method`，依次展开各方法的 `fields`，嵌套结构复用 `DtoSchema`。`RequestSchema` 只对文档可见的字段按 PHP 名定位最终方法的 `ReflectionParameter` 或所属 DTO 的 `ReflectionProperty`，按需实例化 `ParamDoc`。继承未重写时沿用原声明，重写后只读新声明。豁免方法与 `DI`、`CONTEXT` 字段不读取字段文档。无需重新解析绑定规则或计算豁免。生成文档不实例化控制器，不触发 `__hook`，也不初始化 Router。
+3. 从 `ControllerSchema::get($class)->actions` 读取每个接口的 `onRequests` 和 `method`，依次展开各方法的 `fields`，嵌套结构复用 `DtoSchema`。`RequestSchema` 按 PHP 名定位最终方法的 `ReflectionParameter` 或所属 DTO 的 `ReflectionProperty`，按需实例化 `ParamDoc`。继承未重写时沿用原声明，重写后只读新声明。已豁免的前置方法不参与当前接口的字段文档生成。无需重新解析绑定规则或计算豁免。生成文档不实例化控制器，不触发 `__hook`，也不初始化 Router。
 4. 通过具体控制器的反射按 action 原名取得最终方法，分别遍历 `getAttributes(ApiResponse::class)` 与 `getAttributes(ApiExample::class)`，在文档生成时调用 `newInstance()`。用 `ResponseSchema` 展开结构，用示例自身的方法读取正文。只处理入选接口，失败时指出控制器、方法和对应的声明或字段位置，保留原始异常。
 
 例如[前置方法示例](controller.md#hooks) `FormOrders::list` 展示会话 `admin_session`、页码 `page` 和关键字 `q`，不展示 PHP 形参名 `session`、`keyword` 或控制器属性 `who`。
@@ -796,7 +793,7 @@ $match['text'];  // [OrderStatus::Paid, 1, "1", "OrderStatus::Paid"]
 - `bodyMode` 对应[请求文档](#request)的正文发送方式。`none`、`form`、`multipart`、`json`、`json-raw`、`xml`、`raw` 依次表示无正文、表单、含文件字段、JSON、JSON 与原文共用、XML、仅原文。
 - `request.fields` 按方法执行顺序和字段顺序展开。`method` 是所属 PHP 方法名，`key` 是外部键，`sources` 为按[来源优先级](sources.md#priority)解析后的有序候选，包含从当前方法继承的来源。嵌套对象使用 `fields`，列表的 `items` 保存元素 `type`、`skipRules`、`rules` 与 `fields`，没有元素类型时 `type` 为 `null`。`xml` 有标记时记录 `kind`（`attribute`、`text`、`item`），包装列表另有 `name`。同一输入允许多组方法约束，调试界面仍只提交一次。
 - 显式声明或推断出的枚举（含根响应）使用底层 `type`，附带 `enum` 成员列表，按 `cases()` 的声明顺序输出 `name`、`value` 和 `text`。请求和响应列表将 `type` 与 `enum` 写在 `items` 中。请求与响应复用 `FieldFormat::enumCases`，普通字段省略 `enum`。请求枚举默认值按 `FieldDefinition::enumValues` 导出。成员表示类型允许的全集，接口的 `InArray` 等限制另列在规则中，调试按[请求文档](#request)发送实际填写的原始值。
-- `required` 取 `required`、`optional`、`conditional` 或 `constrained`，分别对应必填、可省略、条件必填、受规则限制。自动创建单列。规则项保留 `name`、`description` 和可公开的 `params`，分支的 `then`、`else` 各含 `skipRules`、`rules`。按[请求文档](#request)隐藏服务端条件，不导出不可见字段名或内部比较值。
+- `required` 取 `required`、`optional`、`conditional` 或 `constrained`，分别对应必填、可省略、条件必填、受规则限制。自动创建单列。规则项保留 `name`、`description` 和可公开的 `params`，分支的 `then`、`else` 各含 `skipRules`、`rules`。
 - 响应字段按 `name`、`type`、`nullable`、`description`、`examples`、`deprecated`、`fields` 和 `items` 读取。根和字段的列表外层均为 `type: array`、`fields: []`。非列表的 `items` 为 `null`。字段示例和整份报文示例仍各自读取 `examples`。
 
 `ResponseSchema::resolveClass` 供根 `schema`、字段 `type`、PHP 类类型推断和列表元素共用。具体 `BackedEnum` 直接返回底层 `type`、`enum` 和空 `fields`，不检查 `ResponseField`。响应 DTO 按[响应结构](#response)展开，只沿当前分支的 `$path` 检查重复类。`resolveItems` 遇到类名时传递同一展开路径，遇到 `ResponseType` 时只接受四种标量。这里只描述一层元素，元素 DTO 内的列表字段继续按各自声明处理。
@@ -902,14 +899,14 @@ foreach ($api->request['fields'] as $field) {
 | 根和字段分别使用 `items: ResponseType::BOOL`、`FLOAT`，字段用 `?array` 声明 | 分别得到元素类型 `bool`、`float`，外层均为 `array`，字段的 `nullable` 为 `true`，元素不带 `nullable`。标量元素的 `fields` 为空，不生成 `enum` |
 | `items` 分别填 `ResponseType::ARRAY`、`OBJECT`、`'int'`、无值枚举或无映射属性的类。字段另测 `items` 分别与 `type: OrderStatus::class`、`type: ResponseType::ARRAY` 并存 | 仅生成文档时抛 `Annotation`，能定位到接口和冲突声明。`AnnotationChecker` 不读取响应注解 |
 | [前置方法示例](controller.md#hooks)继承的 `checkLogin`、豁免它的 `login`，再重写前置方法且只保留运行时注解 | 继承时 `admin_session` 展示“后台登录会话”，豁免时整个输入消失。重写后仍有字段与约束，说明为空。DTO 同名属性重写同样只看最终声明 |
-| 只在辅助属性声明 `ParamDoc`，给 `DI`、`CONTEXT` 字段加示例，另在公开字段用 `Text` 指向不存在的文件 | 辅助属性与注入值都不出现在请求文档。公开字段只在生成文档时报告读取失败，HTTP 扫描、`AnnotationChecker` 和绑定均不读取文件 |
+| 在未标记 `Param` 的辅助属性上声明 `ParamDoc`，另在请求字段用 `Text` 指向不存在的文件 | 辅助属性不出现在请求文档。请求字段只在生成文档时报告读取失败，HTTP 扫描、`AnnotationChecker` 和绑定均不读取文件 |
 | 将[响应文档](#description)订单明细的 `quantity` 示例改为 `0`，接口 Markdown 同时列出损坏的 JSON 和结构不同的失败响应 | 文档保留 `0`、`Min(1)` 约束及两段原文。实际下单时，其余输入合法但 `items[0].quantity` 为 `0`，仍报 `Min`。另测损坏的 JSON，仍报 `parse.json` |
 | [绑定错误](binding.md#errors) `PaymentRequest` 先改写 `Min` 的 `errorMsg`，再将文档模板覆盖为不含占位符的“金额不得低于下限” | 前者只改变失败消息，后者只改变规则说明。两次生成的 `Min` 规则的 `params` 均为 `{"min":1}`，字段描述、上界和消息键均不变 |
 | [规则组](validation.md#groups)两种 `mode=0` 的条件必填、`RateLimitRequest` 的分支内跳过 | 文档区分实际设置与补入默认值。`mode=1` 且值为 `1001` 时仅跳过分支内的 `Max(500)`，外层 `Max(1000)` 仍展示且运行时失败 |
 | 同级引用 | `range` 仍展示 `min-price`。[外部键](sources.md#keys)的 `GET.id` 和 `HEADER.id` 同层存在时，分别引用两者的比较规则应展示对应的来源和键。两处实际读取键仍为 `id` |
 | 同一字段按 `[XML, GET]` 读取 `XmlAttribute` 标注的 `id`，另测 `[GET, XML]` 读取 `XmlText` 标注的 `amount` | 字段标题分别为 `XML.@id → GET.id`、`GET.amount → XML.#text`。仅 XML 时显示 `@id`、`#text`。查询串始终使用普通键 |
 | [来源验收](sources.md#cases) `merchant` 的同名属性和子元素分别作为同级条件目标。另在[XML 字段映射](sources.md#xml) `XmlAmount` 的 `currency` 上用 `RequiredWith(['value'])` 引用文本字段 | 两个 `id` 分别展示 `XML.@id`、`XML.id`。`value` 展示为 `#text`，完整位置为 `amount.#text`。规则仍按 PHP 名定位 |
-| 服务端条件和自定义规则 | `RequiredIf` 引用 `CONTEXT` 时不输出内部键或匹配值。`MerchantAccountInput` 只展示 `account`。使用[自定义规则说明模板](#templates)时，`MerchantAccount` 的 `params` 为 `{"prefix":"M"}`，不含 `errorMsg`。跳过条件保持独立 |
+| 同级条件和自定义规则 | `RequiredIf('type', 2)` 引用外部键为 `order_type` 的字段，导出 `params` 为 `{"field":"order_type","value":2}`。`MerchantAccountInput` 只展示 `account`。使用[自定义规则说明模板](#templates)时，`MerchantAccount` 的 `params` 为 `{"prefix":"M"}`，不含 `errorMsg`。跳过条件保持独立 |
 | 自定义规则有 `strict = false` 或实现 `__isset()`，同组另有 `InArray([0], strict: false)` | 仅 `InArray` 追加“宽松比较”。不探测自定义规则的 `strict`，不触发其 `__isset()` |
 | [字段预处理](binding.md#handler) `BatchIds`、[响应文档](#description)订单及[更新验收](dto.md#updates)局部更新 | `ids` 标明已配置预处理，分别保留原串 `"1,2"` 与字符串数组 `["1","2"]`，元素约束单列，不输出处理器名称。[来源验收](sources.md#cases)的 `permissions` 示例仍为字符串，交付类型为 `array`。未填写 `quantity` 时不代传 `1` 或 `2`。用 JSON 更新请求分别验证省略、显式 `null` 和 `0`，提交状态与手写请求一致 |
 | [订单响应示例](#orders)的 `rows`、`wrapped` 和[响应结构](#response)内联的 `result` 字段 | 分别展示 `[].id`、含 `code` 和 `msg` 的 `result[].id`、仅有 `result[].id` 的根对象。无隐式包装 |

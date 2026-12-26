@@ -100,39 +100,22 @@ final class RuleDescription
     {
         $name = $rule::ruleName();
         $skip = $rule instanceof SkipConditionInterface;
-        $branch = $rule instanceof WhenIn || $rule instanceof WhenFieldIn;
         $names = [];
-        $hidden = false;
         foreach (RuleGroup::references($rule) as $ref) {
             $target = $fields[$ref];
-            $sources = $parentSources ?? $target->sources;
-            if ($sources[0]->isInjected()) {
-                $hidden = true;
-                break;
-            }
-            $names[] = $this->label($target, $fields, $sources);
+            $names[] = $this->label($target, $fields, $parentSources ?? $target->sources);
         }
-        if ($hidden) {
-            $description = match (true) {
-                $skip => '满足服务端条件时跳过本组',
-                $branch => '按服务端条件选择分支',
-                str_starts_with($name, 'Required') => '满足服务端条件时必填',
-                default => strtr(self::MAP[$name], ['{field}' => '服务端提供的值', '{seconds}' => (string) ($rule->seconds ?? '')]),
-            };
-            $params = [];
-        } else {
-            $template = $this->templates[$name] ?? self::MAP[$name]
-                ?? ($skip ? '满足自定义条件时跳过本组' : '自定义校验');
-            [$params, $tokens] = $this->parameters($rule, self::MAP[$name] ?? $template, $names);
-            $description = strtr($template, $tokens);
-            // 仅内置规则约定 strict 表示比较方式，不能探测扩展对象的同名属性。
-            $builtIn = isset(self::MAP[$name]) && $rule::class === 'EasySwoole\\HttpAnnotation\\Validator\\' . $name;
-            if ($builtIn && ($rule->strict ?? true) === false) {
-                $description .= '（宽松比较）';
-            }
+        $template = $this->templates[$name] ?? self::MAP[$name]
+            ?? ($skip ? '满足自定义条件时跳过本组' : '自定义校验');
+        [$params, $tokens] = $this->parameters($rule, self::MAP[$name] ?? $template, $names);
+        $description = strtr($template, $tokens);
+        // 仅内置规则约定 strict 表示比较方式，不能探测扩展对象的同名属性。
+        $builtIn = isset(self::MAP[$name]) && $rule::class === 'EasySwoole\\HttpAnnotation\\Validator\\' . $name;
+        if ($builtIn && ($rule->strict ?? true) === false) {
+            $description .= '（宽松比较）';
         }
         $result = compact('name', 'description', 'params');
-        if ($branch) {
+        if ($rule instanceof WhenIn || $rule instanceof WhenFieldIn) {
             $result['then'] = $this->describe($rule->then, $fields, $parentSources);
             $result['else'] = $this->describe($rule->else, $fields, $parentSources);
         }
@@ -168,8 +151,9 @@ final class RuleDescription
     {
         $qualify = count($sources) > 1;
         foreach ($fields as $other) {
-            if ($target !== $other && $target->key === $other->key && !($other->sources ?? $sources)[0]->isInjected()) {
+            if ($target !== $other && $target->key === $other->key) {
                 $qualify = true;
+                break;
             }
         }
         $names = [];

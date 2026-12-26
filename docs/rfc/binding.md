@@ -34,7 +34,7 @@
 
 HTTP 绑定时，普通形参和根 DTO 的 `#[Param]` 属性先按[请求来源](sources.md#defaults)确定来源，再判断 PHP 声明类型。两者共用以下交付规则。
 
-1. `FILE`、`DI`、`CONTEXT` 直接交付来源提供的值，仍须满足显式校验规则和声明类型。即使 `DI` 或 `CONTEXT` 的声明类型继承 `AbstractDto`，也直接接收兼容实例，不递归校验其属性。来源缺失时不自动创建。例如 `#[Param(from: ParamFrom::DI)] public UserServiceInterface $service;` 可以接收实现该接口的实例。
+1. `FILE` 字段直接接收上传文件实例，仍须满足声明类型和显式校验规则。缺失时不自动创建文件。
 2. 其他来源的标量和普通数组按声明类型处理。具体 `BackedEnum` 按[类型转换](#conversion)作为单值转换，不展开子字段，也不在缺键时自动创建。普通形参和 DTO 属性声明为具体请求 DTO 时，从字段的外部键读取对象，按[DTO](dto.md#fields)递归绑定。`ListItems::$type` 指定的元素 DTO 逐项绑定。两种情况下子字段均不得显式指定 `from`。
 3. 需要框架从外部输入构造对象时，接口（包括 `BackedEnum` 本身）、抽象类、无底层值的枚举、`DateTimeInterface` 及其实现类、没有有效请求字段的普通类均在扫描时抛出 `Annotation`，指出字段路径、目标类及原因。这些场景可先接收标量，再由业务代码映射。
 
@@ -125,7 +125,7 @@ class SavePreferences extends AbstractDto
 
 普通 `#[Param] array` 允许关联数组。普通形参和 DTO 属性都可在 `array` 或 `?array` 上附加一次 `#[ListItems]`，其他类型在扫描时抛 `Annotation`。即使不传配置，`#[ListItems]` 也要求非 `null` 值为从下标 0 开始的连续列表。PHP 的 `array` 类型只约束容器，框架按以下声明保证每个元素的最终类型。PHPDoc 仅用于 IDE 提示。
 
-普通形参和根 DTO 的列表来源遵循[方法默认来源](sources.md#defaults)，嵌套列表沿用所属对象的数据。若 Context 已提供 `['1', '2']`，用 `#[Param(from: ParamFrom::CONTEXT)] public array $ids;` 接收，元素仍为字符串。注入数组的元素约束由提供方负责，框架只检查声明的字段类型和显式字段规则。
+普通形参和根 DTO 的列表来源遵循[方法默认来源](sources.md#defaults)，嵌套列表沿用所属对象的数据。
 
 `Param::$validate` 校验整个列表，可以与任一合法的元素声明组合。`ListItems::$validate` 只校验当前元素。框架不从验证器或 PHPDoc 推断元素类型。下表各项均指 `ListItems` 的构造参数。
 
@@ -277,9 +277,7 @@ public function quote(
 
 `#[Param]` 从 PHP 形参或属性类型确定转换目标。`?T` 与 `T` 对非 `null` 输入使用相同规则。HTTP 普通请求数据与 `SomeDto::validate($data)` 的标量按[绑定顺序](#order)处理原始输入后应用下表。直接从业务数组恢复按[DTO 构造](dto.md#construction)处理缺键和 `null`，其余标量及有类型的列表元素沿用本节转换。枚举按下文的底层类型处理。
 
-**直接提供的值。** HTTP 绑定 `FILE`、`DI`、`CONTEXT` 时按声明类型检查。`DI` 和 `CONTEXT` 提供整数给 `float` 或 `?float` 时，按 PHP 的类型兼容规则在[绑定顺序](#order)第 5 步转为浮点数，规则、同级引用和最终交付均使用该浮点值。其他标量不做隐式转换，尤其不解析数字字符串。浮点值须有限。控制器的属性注入单独遵循[控制器属性](controller.md#sharing)。具体枚举从 HTTP 的 `DI` 或 `CONTEXT` 直接注入时只接受目标实例，不把注入的整数或字符串转换成枚举。
-
-`SomeDto::validate($data)` 不查找这些来源。即使属性声明 `from: ParamFrom::CONTEXT`，数组中的 `'123'` 也可转换为整数 `123`。服务、文件等直接交付的对象仍须符合属性类型并通过显式规则。
+**文件字段。** HTTP 从 `FILE` 获取上传文件。`SomeDto::validate($data)` 只按 PHP 属性名读取业务数组，文件由调用方提供。两者均检查上传文件的声明类型和显式规则。
 
 | PHP 类型 | 接受的输入 | 拒绝示例 |
 | --- | --- | --- |
@@ -322,7 +320,7 @@ class UpdateMetricsRequest extends AbstractDto
 
 **非 `null` 值转换失败立即停止当前操作。** 适用于标量和枚举的单值及列表元素。直接构造的错误见[DTO 构造](dto.md#construction)。HTTP 绑定和业务数组校验失败时抛出带字段路径的 `ParamValidateFail`，不把失败的原值传给规则、同级引用或 `Func`。例如 JSON 数字 `1e999` 可能被解码为 `INF`，转换到 `float` 时立即失败。直接提供的浮点值也须有限。非法默认值按[形参顺序与默认值](controller.md#defaults)在扫描时拒绝。
 
-**可空类型、默认值和跳过规则各自独立。** `?string` 允许交付 `null`，`= null` 在缺键时提供默认值，`Optional()` 在解析值为 `null` 时跳过本组。框架不从类型或默认值推导 `Optional`。只有 `Optional` 而没有其他规则可跳过时，可以省略它。`?string $name = null` 仅声明 `MinLength(3)` 时，缺键仍会校验失败。加上 `Optional()` 才会跳过长度检查。两种写法都按[绑定顺序](#order)区分缺键和显式清空。
+**可空类型、默认值和跳过规则各自独立。** `?string` 允许交付 `null`，`= null` 在缺键时提供默认值，`Optional()` 仅在解析值严格为 `null` 时跳过本组。框架不从类型或默认值推导 `Optional`。只有 `Optional` 而没有其他规则可跳过时，可以省略它。`?string $name = null` 仅声明 `MinLength(3)` 时，缺键仍会校验失败。加上 `Optional()` 才会跳过长度检查。两种写法都按[绑定顺序](#order)区分缺键和显式清空。
 
 优先用 PHP 类型约束交付值。`int $page = 1` 只需 `Min(1)` 限制下界。`Integer`、`IsFloat`、`IsNumeric`、`IsBool` 和 `AllDigital` 可用于检查其他交付类型的格式，例如 `string` 配合 `AllDigital()` 保留编号 `'0012'` 的前导零。`string` 配合 `Integer()` 可验证整数字符串并保留字符串类型。框架不自动增删验证器，也不借用验证器消息报告转换错误。
 
@@ -393,7 +391,7 @@ public function search(
 
 绑定时遵循以下约定。
 
-- 支持 action 和 `#[OnRequest]` 的普通形参、根 DTO 和子 DTO 的映射属性，包括数组、嵌套对象和列表。`RAW_POST`、`FILE`、`DI`、`CONTEXT` 禁止配置，扫描时拒绝。
+- 支持 action 和 `#[OnRequest]` 的普通形参、根 DTO 和子 DTO 的映射属性，包括数组、嵌套对象和列表。`RAW_POST`、`FILE` 禁止配置，扫描时拒绝。
 - 每次绑定一个字段时最多调用一次，唯一实参为来源命中的非 `null` 值，严格调用，不预先强转或按函数名猜测参数类型。[XML 字段映射](sources.md#xml)的 XML 映射和[JSON 容器形态](#json)的 JSON 解码均以 `stdClass` 传入对象、以连续 PHP 数组传入列表。整份列表只调用一次，`ListItems::$validate` 不触发预处理。对象列表中每个 DTO 的子字段仍按各自声明处理。
 - 回调只处理本字段，以返回值提供处理结果。为保证两个方法读取同一 JSON 或 XML 字段时都从原值开始，开发者应避免原地修改共享来源对象或按引用写回。处理器不接收控制器、请求或同级字段。
 - 处理器返回的 `null`、`false`、`0`、空串、空数组均为有效处理结果，随后按[绑定顺序](#order)匹配和转换。返回值本身没有“失败”或“跳过校验”的含义。业务要拒绝非法输入时可抛出异常。
@@ -530,7 +528,7 @@ HTTP 绑定的普通形参、根 DTO 和各嵌套层使用同一流程。`SomeDt
 
 ### 空值策略只匹配一次
 
-下面展示普通标量字段的第 3～5 步。`$fieldMissing` 初始表示来源缺键，`$value` 是第 2 步的结果，缺键时为 `null`。两组匹配值来自当前字段定义。`prepare()` 统一处理补值和本层类型准备。直接注入值与容器形态的处理见[绑定器设计](../../design.md#binding)。
+下面展示普通标量字段的第 3～5 步。`$fieldMissing` 初始表示来源缺键，`$value` 是第 2 步的结果，缺键时为 `null`。两组匹配值来自当前字段定义。`prepare()` 统一处理补值和本层类型准备。上传文件与容器形态的处理见[绑定器设计](../../design.md#binding)。
 
 ```php
 if (!$fieldMissing) {
@@ -574,7 +572,7 @@ class EditNote extends AbstractDto
 <a id="values"></a>
 ### 同一输入在各阶段的值
 
-`FieldValue` 只记录本次绑定状态。`preparedValue` 在准备结束时确定，`validationValue()` 对内提供规则和同级引用读取的值。校验数组可以延迟生成，标量转换、枚举匹配和当前层结构检查仍在第 5 步完成。`bindFields` 仅在 `deliverField` 成功后写入一次 `deliveredValue`。DTO 构造器读取交付值和缺失标记后不保留字段状态。普通形参只取交付值。
+`FieldValue` 只记录本次绑定状态。`preparedValue` 在准备结束时确定，`validationValue()` 对内提供规则和同级引用读取的值。[验证上下文](validation.md#extensions)调用 `isEmpty()` 和 `length()` 时只读取容器顶层，`value()` 仍按需返回完整校验值。标量转换、枚举匹配和当前层结构检查仍在第 5 步完成。`bindFields` 仅在 `deliverField` 成功后写入一次 `deliveredValue`。DTO 构造器读取交付值和缺失标记后不保留字段状态。普通形参只取交付值。
 
 | 字段及输入 | `preparedValue` | `validationValue()`（读取时） | `deliveredValue`（交付通过后） |
 | --- | --- | --- | --- |
@@ -586,7 +584,7 @@ class EditNote extends AbstractDto
 | `SettingsDto` 收到 JSON `{"language":"en"}` | 保留形态的对象 | `['language' => 'en']` | 绑定后的 `SettingsDto` |
 | 缺键且自动创建的 `SettingsDto` | `null` | `null` | 以空输入绑定的独立实例 |
 | 可空字段显式提交 `null`，无输入策略 | `null` | `null` | `null` |
-| 直接注入服务 | 服务实例 | 同一实例 | 同一实例 |
+| `FILE` 收到上传文件 | `UploadFile` 实例 | 同一实例 | 同一实例 |
 
 ### 预处理异常的边界
 
@@ -598,7 +596,7 @@ class EditNote extends AbstractDto
 
 ### 容器检查与错误顺序
 
-经预处理和空值匹配后，第 5 步按[规则对照表](validation.md#rules)检查当前层非 `null` 输入的容器形态。普通数组只要求是数组，允许 JSON 对象和列表。嵌套 DTO 要求对象，`ListItems` 要求列表，不重排下标。HTTP 从 `FILE`、`DI`、`CONTEXT` 直接取得的非 `null` 值按声明类型检查，仅允许[类型转换](#conversion)规定的整数转浮点数，不展开服务对象。下表为 HTTP 输入，业务数组校验对空数组的处理见[规则对照表](validation.md#rules)。
+经预处理和空值匹配后，第 5 步按[规则对照表](validation.md#rules)检查当前层非 `null` 输入的容器形态。普通数组只要求是数组，允许 JSON 对象和列表。嵌套 DTO 要求对象，`ListItems` 要求列表，不重排下标。下表为 HTTP 输入，业务数组校验对空数组的处理见[规则对照表](validation.md#rules)。
 
 | 声明与输入 | 首个结果 |
 | --- | --- |
@@ -682,7 +680,7 @@ class LimitRequest extends AbstractDto
 
 `#[Param] ?string $name` 即使未声明 PHP 默认值，缺键时也显式传入 `null`。`#[Param(validate: [new Optional()])] string $name` 即使跳过本组校验，缺键时仍无合法交付值。
 
-**统一绑定异常。** 所有参数来源共用同一条失败路径。缺键后无法交付、类型或结构不符、显式校验失败，均抛出 `ParamValidateFail`。HTTP 绑定失败不调用当前方法，按[外部键](sources.md#keys)标明方法、来源、外部字段路径和失败原因。`DI`、`CONTEXT` 同样适用。读取来源或调用业务代码本身抛出的异常按[失败边界](../../RFC.md#boundary)原样传播。HTTP 状态码由业务决定。
+**统一绑定异常。** 所有参数来源共用同一条失败路径。缺键后无法交付、类型或结构不符、显式校验失败，均抛出 `ParamValidateFail`。HTTP 绑定失败不调用当前方法，按[外部键](sources.md#keys)标明方法、来源、外部字段路径和失败原因。读取来源或调用业务代码本身抛出的异常按[失败边界](../../RFC.md#boundary)原样传播。HTTP 状态码由业务决定。
 
 只在发生类型转换或结构检查的具体步骤报告该步骤的错误。不得在整段递归绑定或 DTO 构造外统一捕获 `InvalidArgumentException` 或 `TypeError`。例如子 DTO 的 `initialize()` 抛出 `InvalidArgumentException`，三个入口都传播原异常。`preHandler` 的异常仍按[绑定顺序](#order)单独处理。
 
@@ -747,7 +745,7 @@ class PaymentRequest extends AbstractDto
 | `input.upload` | 文件上传失败 | `文件 {field} 上传失败` |
 | `input.preHandler` | 字段预处理失败 | `参数 {field} 在预处理阶段失败` |
 | `type.int`、`type.float`、`type.string`、`type.bool` | 标量无法交付 | `type.int` 对应 `{field} 必须为整数` |
-| `type.enum` | 底层值没有对应成员、传入其他枚举成员，或 HTTP 直接注入的非空值不是目标枚举实例 | `{field} 不是有效的枚举值` |
+| `type.enum` | 底层值没有对应成员或传入其他枚举成员 | `{field} 不是有效的枚举值` |
 | `type.array`、`type.list`、`type.object` | 数组、列表或对象类型与形态错误 | `type.list` 对应 `{field} 必须为列表` |
 | `field.missing`、`field.null` | 缺失后无法交付、显式空值不允许 | `缺少参数 {field}`、`{field} 不允许为 null` |
 
@@ -830,7 +828,6 @@ protected function onException(\Throwable $throwable): void
 | 普通形参和 DTO 属性分别用 `ListItems(OrderStatus::class)`、`ListItems(type: OrderStatus::class)`，另以 `OrderItemDto::class` 和 `ParamType::INT` 重测 | 位置参数与具名参数得到相同的字段定义和交付结果。枚举与整数元素可加 `validate`。`type: 'int'`、无值枚举、`BackedEnum` 接口和普通非 DTO 类均在扫描时拒绝 |
 | `x-channel: alipay`，查询 `status=1` 或省略 `status` | 前置方法收到 `PayChannel::Alipay`。放行后 action 分别收到 `Paid`、`Pending`。改为 `Alipay` 则前置绑定报 `type.enum`，两个方法都未调用 |
 | 整数枚举输入 `' 1 '`、`'+1'`、`'01'`、`false`、`99` | 前两项得到 `Paid`，中间两项报 `type.int`，最后一项报 `type.enum`。失败时规则名为 `null`，本层 `Func` 调用次数为 0 |
-| `OrderStatus` 来自 `CONTEXT`，分别注入 `OrderStatus::Paid` 和整数 `1` | HTTP 只接受前者，规则读到 `1`，后者在准备阶段报 `type.enum`。同一 DTO 用 `validate()` 从业务数组读取整数 `1` 时可正常转换 |
 | 字符串枚举成员值为 `'1'`、`''`，分别传整数 `1`、空串、`false` | 前两项匹配对应成员，最后一项报 `type.string`。空串若先命中 `treatAsMissing` 则走缺键流程 |
 | 同一有限浮点数分别传给普通 `string` 字段和字符串枚举字段 | 枚举按普通字段转换得到的字符串匹配。测试使用当前 PHP `precision` 下的转换结果，不写死小数位数 |
 | `?OrderStatus $status = null`，分别缺键、传 `null`、传 `'0'` | `FILTER_PROVIDED` 分别导出 `[]`、`['status' => null]`、`['status' => 0]`。若改为 `OrderStatus $status = OrderStatus::Pending`，缺键时同级规则读到 `0`，`hasSet()` 仍为 `false`。非可空且无默认值、无规则时，前两种分别报 `field.missing`、`field.null` |

@@ -8,8 +8,6 @@ use EasySwoole\HttpAnnotation\AnnotationController;
 use EasySwoole\HttpAnnotation\Attributes\Api;
 use EasySwoole\HttpAnnotation\Attributes\OnRequest;
 use EasySwoole\HttpAnnotation\Attributes\PreCall;
-use EasySwoole\HttpAnnotation\Attributes\Property\Context;
-use EasySwoole\HttpAnnotation\Attributes\Property\Di;
 use EasySwoole\HttpAnnotation\Attributes\Xml\XmlAttribute;
 use EasySwoole\HttpAnnotation\Attributes\Xml\XmlText;
 use EasySwoole\HttpAnnotation\Bean\AbstractDto;
@@ -32,7 +30,6 @@ final class ControllerSchema
     private function __construct(
         public readonly string $class,
         public readonly ?PreCall $preCall,
-        public readonly array $properties,
         public readonly array $actions,
     ) {}
 
@@ -84,7 +81,7 @@ final class ControllerSchema
                 $actions[$name] = new ActionDefinition($api, $definition, array_values($remaining), $body,
                     FieldScanner::attribute($method, PreCall::class));
             }
-            return new self($class, FieldScanner::attribute($ref, PreCall::class), self::properties($ref), $actions);
+            return new self($class, FieldScanner::attribute($ref, PreCall::class), $actions);
         } catch (Throwable $e) {
             if ($e instanceof Annotation && str_starts_with($e->getMessage(), $class . '::')) {
                 throw $e;
@@ -98,25 +95,6 @@ final class ControllerSchema
         return $method->isStatic() || str_starts_with($method->name, '__')
             || method_exists(AnnotationController::class, $method->name)
             || method_exists(Controller::class, $method->name);
-    }
-
-    private static function properties(ReflectionClass $class): array
-    {
-        $properties = [];
-        foreach ($class->getProperties() as $property) {
-            $di = FieldScanner::attribute($property, Di::class);
-            $context = FieldScanner::attribute($property, Context::class);
-            if (!$di && !$context) {
-                continue;
-            }
-            $cannotSet = PHP_VERSION_ID >= 80400 && ($property->isPrivateSet()
-                || ($property->isVirtual() && !$property->hasHook(\PropertyHookType::Set)));
-            if (($di && $context) || $property->isStatic() || $property->isReadOnly() || $property->isPrivate() || $cannotSet) {
-                throw new Annotation("Invalid injection property $property->name");
-            }
-            $properties[$property->name] = $di ?? $context;
-        }
-        return $properties;
     }
 
     /** @return array<string, MethodDefinition> */

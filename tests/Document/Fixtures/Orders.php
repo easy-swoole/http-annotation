@@ -63,9 +63,8 @@ final class Orders extends AnnotationController
     #[ApiExample('跳转到支付页', response: new ResponseExample(statusCode: 302))]
     #[ApiExample('业务失败', response: new ResponseExample('fail', statusCode: 200))]
     public function create(
-        #[Param(ParamFrom::CONTEXT, 'secret')] int $internal,
         #[Param(key: 'order_type')] int $type,
-        #[Param(validate: [new RequiredIf('internal', 123456)])] ?string $note,
+        #[Param(validate: [new RequiredIf('type', 2)])] ?string $note,
         #[Param(validate: [new WhenFieldIn('type', [1], then: [new Required()])])] ?string $reason,
         #[Param] #[ListItems(Line::class)] array $items,
         #[Param] Status $status = Status::Pending,

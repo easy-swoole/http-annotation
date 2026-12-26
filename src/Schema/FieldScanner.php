@@ -87,7 +87,6 @@ final class FieldScanner
             }
             $php = $type->getName();
             $sources = $param->from === null ? null : ParamFrom::normalize($param->from, $name);
-            $direct = ($sources[0] ?? null)?->isInjected();
             $scalar = $enum = $dto = $item = null;
             if ($list && $php !== 'array') {
                 throw new Annotation('ListItems requires array');
@@ -118,13 +117,11 @@ final class FieldScanner
                 };
             } elseif (enum_exists($php) && is_a($php, BackedEnum::class, true)) {
                 $enum = $php;
-            } elseif (!$direct && !in_array(ParamFrom::FILE, $sources ?? [], true)) {
+            } elseif ($sources !== [ParamFrom::FILE]) {
                 if (!is_subclass_of($php, AbstractDto::class)) {
                     throw new Annotation("Expected a request DTO, got $php");
                 }
                 $dto = $php;
-            } elseif (!class_exists($php) && !interface_exists($php)) {
-                throw new Annotation("Unknown type $php");
             }
             if ($enum !== null) {
                 $scalar = (new ReflectionEnum($enum))->getBackingType()->getName() === 'int'

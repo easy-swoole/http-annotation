@@ -98,7 +98,7 @@ final class Update extends AbstractDto
     #[ListItems(ParamType::INT, validate: [new Min(1)])]
     public array $numbers = [];
 
-    #[Param(from: ParamFrom::CONTEXT)]
+    #[Param(from: ParamFrom::COOKIE, key: 'provided_flag')]
     public bool $provided = false;
 }
 

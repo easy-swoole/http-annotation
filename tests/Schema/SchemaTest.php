@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace EasySwoole\HttpAnnotation\Tests\Schema;
 
+use EasySwoole\Http\Message\UploadFile;
 use EasySwoole\HttpAnnotation\AnnotationController;
 use EasySwoole\HttpAnnotation\Attributes\{Api, ListItems, OnRequest, Param, PreCall};
 use EasySwoole\HttpAnnotation\Attributes\Xml\{XmlText, XmlItem};
@@ -33,6 +34,12 @@ final class HeaderDto extends AbstractDto
 {
     #[Param(F::HEADER)]
     public int $id;
+}
+
+final class InvalidServiceDto extends AbstractDto
+{
+    #[Param]
+    public \stdClass $service;
 }
 
 final class RecursiveDto extends AbstractDto
@@ -277,6 +284,13 @@ final class SchemaTest extends TestCase
         DtoSchema::get(RecursiveDto::class);
     }
 
+    public function testDtoCannotDeclareAnArbitraryObjectField(): void
+    {
+        $this->expectException(Annotation::class);
+        $this->expectExceptionMessage('InvalidServiceDto.service');
+        DtoSchema::get(InvalidServiceDto::class);
+    }
+
     public static function invalidParameters(): iterable
     {
         yield [static fn(#[Param(F::HEADER)] #[ListItems(ParamType::INT)] array $ids) => null];
@@ -284,8 +298,11 @@ final class SchemaTest extends TestCase
         yield [static fn(#[Param] int &$value) => null];
         yield [static fn(#[Param] int ...$value) => null];
         yield [static fn(#[Param] \DateTime $value) => null];
-        yield [static fn(#[Param(F::DI, preHandler: 'trim')] string $value) => null];
-        yield [static fn(#[Param([F::GET, F::DI])] string $value) => null];
+        yield [static fn(#[Param(F::GET)] \Stringable $service) => null];
+        yield [static fn(#[Param] UploadFile $file) => null];
+        yield [static fn(#[Param(F::FILE)] \stdClass $file) => null];
+        yield [static fn(#[Param(F::FILE, preHandler: 'trim')] UploadFile $file) => null];
+        yield [static fn(#[Param([F::GET, F::ROUTE])] string $value) => null];
         yield [static fn(#[Param([F::GET, F::GET])] string $value) => null];
         yield [static fn(#[Param(preHandler: DynamicHandler::class . '::clean')] string $value) => null];
         yield [static fn(#[Param(preHandler: [DynamicHandler::class, 'typo'])] string $value) => null];

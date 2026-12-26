@@ -4,7 +4,6 @@ declare(strict_types=1);
 
 namespace EasySwoole\HttpAnnotation;
 
-use EasySwoole\HttpAnnotation\Attributes\Property\Di;
 use EasySwoole\HttpAnnotation\Binding\ArgumentBinder;
 use EasySwoole\HttpAnnotation\Binding\RequestInput;
 use EasySwoole\HttpAnnotation\Binding\ValidationMessage;
@@ -34,7 +33,6 @@ abstract class AnnotationController extends Controller
             return;
         }
         $this->checkRequestMethod($definition->api->allowMethod);
-        $this->injectProperties($schema);
 
         $messages = new ValidationMessage($this->validationMessages(...));
         $binder = new ArgumentBinder(new RequestInput($this->request(), $messages), $messages);
@@ -61,15 +59,6 @@ abstract class AnnotationController extends Controller
         $actual = $this->request()->getMethod();
         if ($actual !== $allowed->name) {
             throw new RequestMethodNotAllow("$actual not allowed, expected $allowed->name", 405);
-        }
-    }
-
-    private function injectProperties(ControllerSchema $schema): void
-    {
-        foreach ($schema->properties as $name => $attribute) {
-            $this->{$name} = $attribute instanceof Di
-                ? \EasySwoole\Component\Di::getInstance()->get($attribute->key)
-                : \EasySwoole\Component\Context\ContextManager::getInstance()->get($attribute->key);
         }
     }
 
