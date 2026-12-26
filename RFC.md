@@ -1,10 +1,10 @@
 # RFC-0001 · HTTP Annotation 5.x
 
-**Revision 66 · 已实现**　[快速上手](README.md) · [设计与执行流程](design.md) · [完整调用示例](docs/rfc/examples.md)
+**Revision 67 · 已实现**　[快速上手](README.md) · [设计与执行流程](design.md) · [完整调用示例](docs/rfc/examples.md)
 
 5.x 用 PHP 方法签名声明请求结构，用字段注解选择来源和约束。控制器决定鉴权、业务处理和响应，组件负责把声明的输入转换成可直接调用的方法参数。
 
-本版将请求绑定限定为 HTTP 输入。业务代码显式获取服务，在 `#[OnRequest]` 中验证身份，通过[控制器实例属性](docs/rfc/controller.md#sharing)共享登录结果。[验证上下文](docs/rfc/validation.md#extensions)提供独立的判空和长度查询。
+请求绑定只读取 HTTP 输入。业务代码显式获取服务，在 `#[OnRequest]` 中验证身份，通过[控制器实例属性](docs/rfc/controller.md#sharing)共享登录结果。[验证上下文](docs/rfc/validation.md#extensions)提供独立的判空和长度查询。
 
 <a id="index"></a>
 ## 按业务问题查阅

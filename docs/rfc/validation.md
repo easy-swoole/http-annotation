@@ -34,7 +34,7 @@ public function range(
 
 ### 规则组的扫描与执行
 
-字段的 `Param::$validate`、列表的 `ListItems::$validate`、每个 `WhenIn` 和 `WhenFieldIn` 的 `then`、`else` 各自成组。扫描时检查所有组，包括运行时可能永远不会命中的分支。声明错误抛出 `Annotation`，指出字段、规则组及相关规则。
+字段的 `Param::$validate`、列表的 `ListItems::$validate`、每个 `WhenIn` 和 `WhenFieldIn` 的 `then`、`else` 各自成组。扫描时检查所有组，包括运行时可能永远不会命中的分支。规则重复或冲突时抛出 `Annotation`，指出字段及相关规则。
 
 扫描通过后，按 `SkipConditionInterface` 将每组分成 `skipRules` 和 `rules`，各自保留声明顺序。分支节点保留在 `rules` 的原位置，`then`、`else` 分别构建自己的 `RuleGroup`。例如 `[Min(10), Optional(), Max(100), SkipIfIn([0], strict: true)]` 先检查 `Optional → SkipIfIn`，均未命中时才执行 `Min → Max`。不把分支内的跳过条件提到外层。
 

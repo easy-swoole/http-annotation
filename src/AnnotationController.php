@@ -37,8 +37,7 @@ abstract class AnnotationController extends Controller
         $messages = new ValidationMessage($this->validationMessages(...));
         $binder = new ArgumentBinder(new RequestInput($this->request(), $messages), $messages);
         foreach ($definition->onRequests as $method) {
-            $args = $binder->arguments($method);
-            if ($this->{$method->name}(...$args) === false) {
+            if ($this->{$method->name}(...$binder->arguments($method)) === false) {
                 return;
             }
         }
@@ -48,6 +47,8 @@ abstract class AnnotationController extends Controller
 
         $method = $definition->method;
         $args = $binder->arguments($method);
+        // 参数绑定结束后，PreCall 和 action 不再需要解析后的 JSON 或 XML。
+        unset($binder);
         if (!$this->runMethodPreCall($definition)) {
             return;
         }

@@ -126,10 +126,11 @@ final class ValidationMessage
                 }
             }
             if ($sources && $useDefault) {
-                $from = implode('|', array_column($sources, 'name'));
-                $label = $from . ($path === null || str_starts_with($path, '[') ? '' : '.') . $path;
-                $template = "[$method] " . ($path === null ? "$label " : '') . $template;
-                $params['{field}'] = $label;
+                $template = "[$method] " . $template;
+                if ($path !== null) {
+                    $from = implode('|', array_column($sources, 'name'));
+                    $params['{field}'] = $from . (str_starts_with($path, '[') ? '' : '.') . $path;
+                }
             }
             $message = strtr($template, $params);
         }

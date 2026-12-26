@@ -23,7 +23,9 @@ final class XmlInput
     public function read(FieldDefinition $field, string $method): mixed
     {
         $root = $this->root ??= $this->parse($method);
-        if (!$field->xml instanceof XmlText && !$field->xml instanceof XmlAttribute && trim(self::text($root)) !== '') {
+        // parse() 已检查带子元素的根节点是否混有文本。
+        if ($root->firstElementChild === null && !$field->xml instanceof XmlText
+            && !$field->xml instanceof XmlAttribute && trim(self::text($root)) !== '') {
             $this->fail($method, null, 'parse.xml');
         }
         return $this->extract($root, $field, $method, ArgumentBinder::path('', $field->xmlKey()));

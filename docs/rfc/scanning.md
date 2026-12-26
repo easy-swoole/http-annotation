@@ -131,8 +131,10 @@ assert($dto->hasProvided('ids'));
 | DTO 声明 | `DtoSchema` 按具体类读取本层映射属性 | 只缓存已检查的本层声明。入口来源、嵌套用途、展开路径和外部错误路径不回写 |
 | 生效字段与规则组 | `MethodDefinition` 保存生效字段，字段持有已分类的规则组和规则实例 | 框架不把本次输入、跳过结果或失败原因写回定义。内置动态时间规则只保存阈值表达式 |
 | 预处理和消息 | `FieldDefinition` 缓存已检查的处理器。每次 HTTP 分发或 `validate()` 各自建立 `ValidationMessage` | 控制器闭包、业务模板、当前语言及渲染结果只属于本次调用 |
-| `RequestInput` | HTTP 方法检查通过后为本次分发创建 | 按需复用解析结果。`XmlInput` 和 DOM 不进入定义缓存 |
+| `RequestInput` 和 `ArgumentBinder` | HTTP 方法检查通过后为本次分发创建 | 前置方法与 action 绑定期间按需复用 JSON 和 XML 解析结果。action 参数绑定完成后、方法级 `PreCall` 前释放绑定器，解析结果不进入定义缓存 |
 | `FieldValue` 和提交集合 | `FieldValue` 及其数组视图只属于当前方法本次绑定或一次业务数组校验。DTO 构造器按[DTO 构造](dto.md#construction)登记本层提交键 | 每个 DTO 独立持有私有集合。已有子实例被复用时保留它自己的记录 |
+
+前置方法返回后，框架不再保留该次调用的临时实参。业务主动保存到控制器实例属性的对象仍可使用。见[参数生命周期测试](../../tests/Binding/ArgumentLifetimeTest.php)。
 
 ### 常驻 Worker 中的扩展对象
 

@@ -105,6 +105,9 @@ final class Update extends AbstractDto
 final class BatchValues extends AbstractDto
 {
     #[Param]
+    public array $extra = [];
+
+    #[Param]
     #[ListItems]
     public array $raw = [];
 
@@ -189,6 +192,18 @@ final class DtoTest extends TestCase
         $dto->ids[0] = 9;
         self::assertSame([1, 2], BatchValues::validate([])->ids);
         self::assertSame([3, 4], BatchValues::validate(['ids' => ['3', '4']])->ids);
+    }
+
+    public function testPlainArrayPreservesNestedKeysAndScalarTypes(): void
+    {
+        $channel = (object) ['code' => '007', 'enabled' => false, 'limit' => 0];
+        $extra = (object) ['channels' => [7 => $channel, '08' => null], 'rates' => [0.5, 1]];
+        $dto = BatchValues::validate(['extra' => $extra]);
+        self::assertSame([
+            'channels' => [7 => ['code' => '007', 'enabled' => false, 'limit' => 0], '08' => null],
+            'rates' => [0.5, 1],
+        ], $dto->extra);
+        self::assertSame($channel, $extra->channels[7]);
     }
 
     public function testElementChecksRetainIndexAndRunAfterSkip(): void

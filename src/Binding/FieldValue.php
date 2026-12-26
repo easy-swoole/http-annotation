@@ -39,12 +39,15 @@ final class FieldValue
         return $this->validationValue ??= self::normalizeArray($this->preparedValue);
     }
 
-    private static function normalizeArray(mixed $value): mixed
+    private static function normalizeArray(array|\stdClass $value): array
     {
-        if ($value instanceof \stdClass) {
-            $value = (array) $value;
+        $value = (array) $value;
+        foreach ($value as $key => $item) {
+            if (is_array($item) || $item instanceof \stdClass) {
+                $value[$key] = self::normalizeArray($item);
+            }
         }
-        return is_array($value) ? array_map(self::normalizeArray(...), $value) : $value;
+        return $value;
     }
 
     /** @return 'object'|'list'|null */

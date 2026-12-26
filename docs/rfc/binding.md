@@ -700,7 +700,7 @@ class LimitRequest extends AbstractDto
 
 HTTP 来源按本次读取确定。显式 `null`、命中 `treatAsMissing` 或 `treatAsNull` 仍能定位最先命中的来源。嵌套字段和列表元素沿用根字段的来源，包括在自动创建的对象中检查必填子字段时。若根字段在多个候选中均缺失，根与自动创建的子字段均返回 `getSource() === null`，路径按[外部键](sources.md#keys)使用普通外部键。单一 XML 来源缺键仍按 XML 位置定位。来源自身抛出的异常仍按[失败边界](../../RFC.md#boundary)原样传播。多个候选均缺键时，候选列表只用于默认诊断。嵌套字段与列表项沿用父字段的有效来源，`getSource()` 始终只返回单个来源或 `null`。
 
-框架不为类型错误创建验证器，不提供字段级 `typeErrorMsg`。默认消息不回显实参值，包括密码、会话、私钥及原始报文。以下用例分别断言字段路径、规则名、消息键和最终文案。
+框架不为类型错误创建验证器，不提供字段级 `typeErrorMsg`。默认消息不回显实参值，包括密码、会话、私钥及原始报文。以下用例假设 `pay` 方法从 JSON 绑定 `PaymentRequest`，分别断言字段路径、规则名、消息键和最终文案。
 
 ```php
 class PaymentRequest extends AbstractDto
@@ -718,10 +718,10 @@ class PaymentRequest extends AbstractDto
 | JSON 输入 | `getFieldPath()` | `getRuleName()` | `getMessageKey()` | `getMessage()` |
 | --- | --- | --- | --- | --- |
 | `{}` 或 `{"amount":null}` | `amount` | `Required` | `rule.Required` | 请输入订单金额 |
-| `{"amount":"abc"}` | `amount` | `null` | `type.int` | amount 必须为整数 |
+| `{"amount":"abc"}` | `amount` | `null` | `type.int` | `[pay] JSON.amount 必须为整数` |
 | `{"amount":"0"}` | `amount` | `Min` | `rule.Min` | 订单金额必须大于 0 |
 | `{"amount":10001}` | `amount` | `Max` | `rule.Max` | 订单金额不能超过 10000 |
-| `{` | `null` | `null` | `parse.json` | JSON 格式错误 |
+| `{` | `null` | `null` | `parse.json` | `[pay] JSON 格式错误` |
 
 去掉 `amount` 全部规则后，缺键和显式 `null` 均在交付时失败，`getRuleName()` 均为 `null`，消息键分别为 `field.missing` 和 `field.null`。
 
@@ -733,9 +733,12 @@ class PaymentRequest extends AbstractDto
 | 仅 XML，字段缺失 | `[XML]` | `XML` | 保留子字段的 XML 位置 |
 | GET、JSON 都缺键 | `[GET, JSON]` | `null` | 按声明顺序列出候选，子字段用普通外部键 |
 | `validate()` | `[]` | `null` | 仅有 PHP 属性路径，无 HTTP 来源 |
+
 ### 默认消息与语言选择
 
 运行时只在失败时解析错误消息。`ValidationMessage::MAP` 按失败原因提供默认模板。先取实际失败规则显式声明的 `errorMsg`，直接返回原文，不替换占位符。没有显式文案时，优先取业务为该键提供的模板，缺少该键才取框架默认模板。解析、预处理、转换、结构和最终交付错误直接从模板开始查找。文案选择不改变 `getMessageKey()`，键中不含来源、字段路径、状态码或输入值。
+
+HTTP 默认消息以 `[方法名]` 开头。字段错误在 `{field}` 中标明来源和路径。整份正文解析失败时只显示一次格式名，例如 `[pay] XML 格式错误`。业务模板和显式 `errorMsg` 不自动添加这些标记。
 
 | 消息键 | 场景 | 默认模板示例 |
 | --- | --- | --- |
@@ -745,7 +748,7 @@ class PaymentRequest extends AbstractDto
 | `input.upload` | 文件上传失败 | `文件 {field} 上传失败` |
 | `input.preHandler` | 字段预处理失败 | `参数 {field} 在预处理阶段失败` |
 | `type.int`、`type.float`、`type.string`、`type.bool` | 标量无法交付 | `type.int` 对应 `{field} 必须为整数` |
-| `type.enum` | 底层值没有对应成员或传入其他枚举成员 | `{field} 不是有效的枚举值` |
+| `type.enum` | 底层值没有对应成员或传入其他枚举成员 | `{field} 必须为有效的枚举值` |
 | `type.array`、`type.list`、`type.object` | 数组、列表或对象类型与形态错误 | `type.list` 对应 `{field} 必须为列表` |
 | `field.missing`、`field.null` | 缺失后无法交付、显式空值不允许 | `缺少参数 {field}`、`{field} 不允许为 null` |
 

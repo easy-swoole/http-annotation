@@ -11,6 +11,13 @@ use PHPUnit\Framework\TestCase;
 
 final class ValidationMessageTest extends TestCase
 {
+    public function testCustomParseMessageHasNoAutomaticPrefix(): void
+    {
+        $messages = new ValidationMessage(static fn() => ['parse.json' => '请检查报文格式']);
+        $error = $messages->failure('save', [ParamFrom::JSON], null, 'parse.json');
+        self::assertSame('请检查报文格式', $error->getMessage());
+    }
+
     public function testRuleArgumentsPreserveNumericTypes(): void
     {
         $state = new FieldValue([], 'status', false, 7, 7);

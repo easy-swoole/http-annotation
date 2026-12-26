@@ -128,6 +128,12 @@ final class Endpoints extends Guard
         $this->result = $body;
     }
 
+    #[Api(M::POST, F::XML, ignoreOnRequest: ['login'])]
+    public function xmlAmount(Amount $amount): void
+    {
+        $this->result = $amount;
+    }
+
     #[Api(M::POST, ignoreOnRequest: ['login'])]
     public function xmlLookup(
         #[Param([F::XML, F::GET], 'id', validate: [new Required()])] #[XmlAttribute] int $merchantId,
@@ -190,6 +196,7 @@ final class HttpTest extends TestCase
         $c = $this->dispatch('save', '{', $request);
         self::assertSame(['tenant', 'ok', 'native', 'after'], $c->events);
         self::assertSame('parse.json', $c->error->getMessageKey());
+        self::assertSame('[save] JSON 格式错误', $c->error->getMessage());
         $c = $this->dispatch('save', '{"config":{}}', $request);
         self::assertNull($c->error);
         self::assertNull($c->result);
@@ -220,6 +227,7 @@ final class HttpTest extends TestCase
         $error = $this->dispatch('save', $body($products), $request)->error;
         self::assertSame('products[0].id', $error->getFieldPath());
         self::assertSame('type.int', $error->getMessageKey());
+        self::assertSame('[save] JSON.products[0].id 必须为整数', $error->getMessage());
     }
 
     public function testMixedParameters(): void
@@ -294,6 +302,18 @@ final class HttpTest extends TestCase
         self::assertSame('0', $c->result->amount->value);
         $c = $this->dispatch('xmlOrder', '<r><amount/><config/></r>');
         self::assertSame('', $c->result->amount->value);
+    }
+
+    public function testXmlRootTextAllowsTextAndAttributeBindingsButNotChildFields(): void
+    {
+        $body = '<r id="2" currency="EUR"><![CDATA[19.90]]></r>';
+        self::assertSame(2, $this->dispatch('xmlLookup', $body)->result);
+        self::assertSame(['value' => '19.90', 'currency' => 'EUR'], $this->dispatch('xmlAmount', $body)->result->toArray());
+
+        $error = $this->dispatch('xmlOrder', $body)->error;
+        self::assertSame('parse.xml', $error->getMessageKey());
+        self::assertNull($error->getFieldPath());
+        self::assertSame('[xmlOrder] XML 格式错误', $error->getMessage());
     }
 
     public function testXmlAttributeAndQueryUseSourceSpecificKeys(): void

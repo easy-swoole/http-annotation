@@ -14,7 +14,7 @@ use EasySwoole\HttpAnnotation\Enum\{ParamFrom, ParamType};
 use EasySwoole\HttpAnnotation\Exception\ParamValidateFail;
 use EasySwoole\HttpAnnotation\Schema\{ControllerSchema, DtoSchema};
 use EasySwoole\HttpAnnotation\Validator\AbstractInterface\AbstractValidator;
-use EasySwoole\HttpAnnotation\Validator\{Different, Equal, InArray, Min, RequiredIf, RuleGroup, ValidateRequest};
+use EasySwoole\HttpAnnotation\Validator\{Different, Equal, InArray, IsFile, IsUrl, Min, RequiredIf, RuleGroup, ValidateRequest};
 use PHPUnit\Framework\TestCase;
 
 final class HeaderFilter extends AbstractDto
@@ -114,6 +114,32 @@ final class RequestSchemaTest extends TestCase
             ['商品编码格式检查', '自定义校验', '允许值为 [0, 0.0]（宽松比较）'],
             array_column($descriptions->describe($group, [])['rules'], 'description'),
         );
+    }
+
+    public function testUnlimitedRuleOptionsOnlyAffectDefaultDescriptions(): void
+    {
+        $doc = new RuleDescription();
+        $group = RuleGroup::compile([new IsFile(), new IsUrl(), new Equal(null), new InArray([])]);
+        $rules = $doc->describe($group, [])['rules'];
+        self::assertSame([
+            '上传成功，最大字节数 不限，扩展名 不限',
+            '必须为有效 URL，协议不限',
+            '必须等于 null',
+            '允许值为 []',
+        ], array_column($rules, 'description'));
+        self::assertSame(['maxSize' => null, 'allowExt' => []], $rules[0]['params']);
+        self::assertSame(['schemes' => []], $rules[1]['params']);
+
+        $custom = new RuleDescription(['IsFile' => '{maxSize}/{allowExt}', 'IsUrl' => '{schemes}']);
+        $overrides = $custom->describe($group, [])['rules'];
+        self::assertSame('null/[]', $overrides[0]['description']);
+        self::assertSame('[]', $overrides[1]['description']);
+
+        $limited = RuleGroup::compile([new IsFile(0), new IsUrl(['https'])]);
+        self::assertSame(['上传成功，最大字节数 0，扩展名 不限', '必须为有效 URL，协议限制 ["https"]'],
+            array_column($doc->describe($limited, [])['rules'], 'description'));
+        $extension = RuleGroup::compile([new IsFile(allowExt: ['JPG'])]);
+        self::assertSame('上传成功，最大字节数 不限，扩展名 ["jpg"]', $doc->describe($extension, [])['rules'][0]['description']);
     }
 
     public function testHeaderDecodingPreservesChildKeysAndListSemantics(): void

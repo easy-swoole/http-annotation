@@ -65,7 +65,16 @@ final class FilterInput extends AbstractDto
 final class Dashboard extends AnnotationController
 {
     #[Api]
-    public function overview(): void {}
+    public function overview(#[Param] array $ids): void {}
+
+    #[Api(HttpMethod::POST, ParamFrom::POST)]
+    public function export(#[Param] array $columns): void {}
+
+    #[Api(HttpMethod::POST, ParamFrom::JSON)]
+    public function saveFilter(
+        #[Param] FilterInput $filter,
+        #[Param(treatAsMissing: [''])] ?array $settings = null,
+    ): void {}
 
     #[Api(HttpMethod::POST)]
     public function filter(

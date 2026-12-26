@@ -441,7 +441,7 @@ function fieldInput(section, field, from, keys, path) {
     const input = el(multiline ? 'textarea' : 'input');
     if (!multiline) input.type = from === 'FILE' ? 'file' : 'text';
     input.setAttribute('aria-label', title);
-    const structured = !field.preHandler && (field.items || field.fields.length);
+    const structured = !field.preHandler && (field.type === 'array' || field.type === 'object');
     input.placeholder = structured ? 'JSON 数组或对象' : '原始输入';
     if (from === 'ROUTE') input.placeholder = '替换 {' + field.key + '}，手写实际路径时取消勾选';
     const format = el('select');

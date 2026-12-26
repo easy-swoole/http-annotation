@@ -235,6 +235,36 @@ async function checkPage() {
     await find('.debug .primary').onclick();
     checks.multi = sent.url.pathname.endsWith('/42') && sent.url.searchParams.get('filter') === query.value
         && sent.init.body.get('filter') === post.value;
+    // Plain arrays have no ListItems metadata. Exercise the generated controls through fetch.
+    function fill(label, value) {
+        const field = find('textarea[aria-label="' + label + '"]');
+        field.value = value;
+        field.dispatchEvent(new Event('input'));
+    }
+    open('overview');
+    find('.try-open').click();
+    fill('GET · ids', '[1,2]');
+    await find('.debug .primary').onclick();
+    checks.queryArray = sent.init.method === 'GET' && sent.url.searchParams.get('ids[0]') === '1'
+        && sent.url.searchParams.get('ids[1]') === '2';
+    open('export');
+    find('.try-open').click();
+    fill('POST · columns', '["id","name"]');
+    await find('.debug .primary').onclick();
+    checks.formArray = sent.init.body.get('columns[0]') === 'id' && sent.init.body.get('columns[1]') === 'name';
+    open('saveFilter');
+    find('.try-open').click();
+    fill('JSON · filter', '{"id":7}');
+    fill('JSON · settings', '{"compact":false}');
+    await find('.debug .primary').onclick();
+    const data = JSON.parse(sent.init.body);
+    checks.jsonObject = data.filter.id === 7 && data.settings.compact === false;
+    const settingsFormat = find('select[aria-label="JSON · settings 格式"]');
+    settingsFormat.value = '文本';
+    settingsFormat.dispatchEvent(new Event('change'));
+    fill('JSON · settings', '');
+    await find('.debug .primary').onclick();
+    checks.arrayAsText = JSON.parse(sent.init.body).settings === '';
     open('create');
     const badges = all('.example summary .status');
     checks.status = badges.map(b => b.textContent).join() ===

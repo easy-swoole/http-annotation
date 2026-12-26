@@ -9,6 +9,8 @@ use EasySwoole\HttpAnnotation\Binding\ArgumentBinder;
 use EasySwoole\HttpAnnotation\Enum\ParamFrom;
 use EasySwoole\HttpAnnotation\Schema\FieldDefinition;
 use EasySwoole\HttpAnnotation\Validator\AbstractInterface\SkipConditionInterface;
+use EasySwoole\HttpAnnotation\Validator\IsFile;
+use EasySwoole\HttpAnnotation\Validator\IsUrl;
 use EasySwoole\HttpAnnotation\Validator\RuleGroup;
 use EasySwoole\HttpAnnotation\Validator\WhenFieldIn;
 use EasySwoole\HttpAnnotation\Validator\WhenIn;
@@ -108,6 +110,18 @@ final class RuleDescription
         $template = $this->templates[$name] ?? self::MAP[$name]
             ?? ($skip ? '满足自定义条件时跳过本组' : '自定义校验');
         [$params, $tokens] = $this->parameters($rule, self::MAP[$name] ?? $template, $names);
+        if (!isset($this->templates[$name])) {
+            if ($rule instanceof IsFile) {
+                if ($rule->maxSize === null) {
+                    $tokens['{maxSize}'] = '不限';
+                }
+                if ($rule->allowExt === []) {
+                    $tokens['{allowExt}'] = '不限';
+                }
+            } elseif ($rule instanceof IsUrl && $rule->schemes === []) {
+                $template = '必须为有效 URL，协议不限';
+            }
+        }
         $description = strtr($template, $tokens);
         // 仅内置规则约定 strict 表示比较方式，不能探测扩展对象的同名属性。
         $builtIn = isset(self::MAP[$name]) && $rule::class === 'EasySwoole\\HttpAnnotation\\Validator\\' . $name;
