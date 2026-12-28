@@ -67,7 +67,7 @@ final class RuleTest extends TestCase
             [new V\Alpha(), 'ABC', 'A1'],
             [new V\AlphaNum(), 'a1', 'a-'],
             [new V\AlphaDash(), 'a_b-c', 'a_1'],
-            [new V\IsPhoneNumber(), '13800138000', '123'],
+            [new V\IsPhoneNumber(), '13800138000', '12800138000'],
             [new V\Regex('/^a$/'), 'a', 'b'],
             [new V\IsEmail(), 'foo@example.org', 'foo'],
             [new V\IsUrl(['https']), 'https://example.org', 'http://example.org'],
@@ -101,6 +101,7 @@ final class RuleTest extends TestCase
         foreach ($rules as $args) {
             yield $args[0]::ruleName() => $args;
         }
+        yield 'IsPhoneNumber length' => [new V\IsPhoneNumber(), '19800138000', '123'];
     }
 
     #[DataProvider('samples')]
@@ -139,6 +140,8 @@ final class RuleTest extends TestCase
     {
         $input = new V\ValidateRequest(['x' => new FieldValue([], 'x', false, new \stdClass(), null)], 'x');
         self::assertTrue($input->isEmpty());
+        self::assertFalse((new V\NotEmpty())->validate($input));
+        self::assertTrue((new V\SkipIfEmpty())->shouldSkip($input));
         self::assertSame(0, $input->length());
         self::assertSame([], $input->value());
         self::assertSame('object', $input->containerType());

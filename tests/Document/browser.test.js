@@ -241,6 +241,9 @@ async function checkPage() {
         field.value = value;
         field.dispatchEvent(new Event('input'));
     }
+    open('notify');
+    checks.rawBody = find('.request .tag').textContent === '受规则限制'
+        && find('.request .notes').textContent.includes('空正文按空字符串处理');
     open('overview');
     find('.try-open').click();
     fill('GET · ids', '[1,2]');

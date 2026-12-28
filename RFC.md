@@ -1,6 +1,6 @@
 # RFC-0001 · HTTP Annotation 5.x
 
-**Revision 68 · 已实现**　[快速上手](README.md) · [设计与执行流程](design.md) · [完整调用示例](docs/rfc/examples.md)
+**Revision 71 · 已实现**　[快速上手](README.md) · [设计与执行流程](design.md) · [完整调用示例](docs/rfc/examples.md)
 
 5.x 用 PHP 方法签名声明请求结构，用字段注解选择来源和约束。控制器决定鉴权、业务处理和响应，组件负责把声明的输入转换成可直接调用的方法参数。
 
@@ -14,9 +14,9 @@
 | 父类鉴权如何继承，登录接口怎样部分豁免 | [控制器、前置处理与分发](docs/rfc/controller.md) | [HTTP 绑定](tests/Binding/HttpTest.php) |
 | 路由和查询串同名时取谁，如何接收 XML、上传与回调 | [请求来源与报文映射](docs/rfc/sources.md) | [分发集成](tests/Integration/DispatcherTest.php) |
 | 数据库恢复、队列校验、局部更新如何复用 DTO | [DTO 构造、提交与导出](docs/rfc/dto.md) | [DTO](tests/Binding/DtoTest.php) |
-| 空值、默认值、对象、列表和枚举怎样交付 | [字段绑定、类型与异常](docs/rfc/binding.md) | [绑定顺序](tests/Binding/BindingOrderTest.php) |
+| 空值、默认值、对象、列表和枚举怎样交付 | [字段绑定、类型与异常](docs/rfc/binding.md) | [绑定顺序](tests/Binding/BindingOrderTest.php) · [错误消息](tests/Binding/ParamValidateFailTest.php) |
 | 哪条规则命中，分支跳过是否影响外层 | [验证器、条件分支与扩展](docs/rfc/validation.md) | [规则样例](tests/Validator/RuleTest.php) · [边界](tests/Validator/BoundaryTest.php) · [模板](tests/Validator/TemplateTest.php) |
-| 如何声明不同响应、生成文档和在线调试 | [接口文档、响应与示例](docs/rfc/document.md) | [文档生成](tests/Document/DocumentTest.php) |
+| 如何声明不同响应、生成文档和在线调试 | [接口文档、响应与示例](docs/rfc/document.md) | [文档生成](tests/Document/DocumentTest.php) · [规则说明](tests/Document/RequestSchemaTest.php) |
 | 扫描在哪里失败，哪些状态可以跨请求共享 | [声明检查、缓存与隔离](docs/rfc/scanning.md) | [缓存](tests/Schema/CacheTest.php) · [协程隔离](tests/Binding/RequestIsolationTest.php) |
 | 如何接入分发器，串联登录、订单和服务调用 | [从路由到业务调用](docs/rfc/examples.md) | [订单控制器](tests/Integration/HttpController/Order.php) |
 
@@ -73,15 +73,17 @@
 <a id="binding"></a>
 ## 3. 同层字段按什么顺序处理
 
+HTTP 普通形参和根 DTO 使用当前方法解析好的字段来源。嵌套 DTO 和列表中的 DTO 只读取当前对象，沿用父字段命中的来源。`Dto::validate()` 在各层按 PHP 属性名读取业务数据。三者共用[逐层绑定流程](docs/rfc/binding.md#order)。
+
 | 阶段 | 做什么 | 失败时 |
 | --- | --- | --- |
 | 准备 | 每个字段依次取值、预处理、匹配空值策略，再准备类型。缺键使用已检查的默认值 | 转换失败立即停止，尚未执行本层业务规则 |
 | 校验 | 按声明顺序执行字段规则。同级引用可读取已准备好的其他字段 | 首条失败即停止，保留实际失败的规则 |
-| 交付 | 检查可空性，逐项处理列表，递归绑定子 DTO，组装最终参数 | 当前方法不调用，已执行的业务副作用不回滚 |
+| 交付 | 检查可空性和列表元素约束，递归绑定子 DTO，组装最终参数 | 当前方法不调用，已执行的业务副作用不回滚 |
 
 `preHandler` 只对已命中的非 `null` 值调用一次。随后对处理结果按严格比较先匹配 `treatAsMissing`，再匹配 `treatAsNull`，最多命中一项。原始 `null` 也参加匹配。默认值不重复预处理，转换出的 `null` 不回头匹配。
 
-PHP 类型决定交付要求。普通数组允许关联键，`#[ListItems]` 要求连续列表并可声明元素类型。`BackedEnum` 按底层类型转换，规则读取底层值，业务收到枚举实例。非可空子 DTO 缺失且父层规则放行时，以空输入递归绑定，子字段仍需通过校验。显式 `null` 不触发自动创建。
+PHP 类型决定交付要求。普通数组允许关联键，`#[ListItems]` 要求连续列表并可声明元素类型。`BackedEnum` 按底层类型转换，规则按需读取底层值，业务收到枚举实例。非可空子 DTO 缺失且父层规则放行时，以空输入递归绑定，子字段仍需通过校验。显式 `null` 不触发自动创建。
 
 [类型转换表](docs/rfc/binding.md#conversion) · [列表和默认值](docs/rfc/binding.md#lists) · [首个错误、消息键与语言选择](docs/rfc/binding.md#errors)
 
@@ -151,7 +153,7 @@ final class UpdateProfile extends AbstractDto
 
 | 需求 | 入口 |
 | --- | --- |
-| 说明接口、字段及规则 | `ApiGroup`、`Api`、`ParamDoc`、`ResponseField` 和[规则说明模板](docs/rfc/document.md#templates)。`RULES` 独立于校验消息 `MESSAGES`，两者默认使用英文 |
+| 说明接口、字段及规则 | `ApiGroup`、`Api`、`ParamDoc`、`ResponseField` 和[规则说明模板](docs/rfc/document.md#templates)。`RULES` 与校验消息 `MESSAGES` 独立配置，默认英文。缺少某条内置规则说明时，整条说明回退英文 |
 | 描述不同状态、响应头、正文或列表项 | 可重复的 `ApiResponse`，允许同一状态码有多种结构 |
 | 展示某个业务情景的具体请求和响应 | 可重复的 `ApiExample`，允许单侧示例和原始报文 |
 | 生成文档 | `Document::scan()` 返回文档对象，`scan2Html()` 生成独立页面。只收录具体类自身带 `#[ApiGroup]` 的控制器 |

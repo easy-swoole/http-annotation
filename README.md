@@ -24,7 +24,7 @@
 
 - **请求参数**　[参数来源和校验](docs/guide/validation.md) · [嵌套对象](docs/rfc/binding.md#objects) · [列表](docs/rfc/binding.md#lists) · [文件上传](docs/rfc/sources.md#mixed) · [验证规则表](docs/rfc/validation.md#rules) · [自定义校验与列表判空](docs/rfc/validation.md#extensions)
 - **业务开发**　[复用 DTO](docs/guide/reference.md#restore) · [预处理](docs/guide/reference.md#handler) · [鉴权继承](docs/rfc/controller.md#inheritance) · [常驻进程](docs/guide/reference.md#worker)
-- **接口文档**　[项目、分组与接口说明](docs/guide/reference.md#description) · [响应结构](docs/rfc/document.md#response) · [在线调试](docs/guide/reference.md#debug)
+- **接口文档**　[项目、分组与接口说明](docs/guide/reference.md#description) · [必填判断与空正文](docs/rfc/document.md#request) · [响应结构](docs/rfc/document.md#response) · [在线调试](docs/guide/reference.md#debug)
 - **遇到问题**　[安装与启动](docs/guide/faq.md) · [HTTP 错误码](docs/guide/faq.md#api) · [文档与调试](docs/guide/faq.md#docs)
 
 ## 使用中文提示
@@ -43,7 +43,9 @@ try {
 }
 ```
 
-在[第 6 章](docs/guide/document.md)的文档生成脚本中导入 `ChineseMap`，扫描前调用 `$document->getConfig()->setRuleDescriptions(ChineseMap::RULES)`。两处可以分别配置，详见[错误定位与消息](docs/rfc/binding.md#errors)和[规则说明模板](docs/rfc/document.md#templates)。
+比较失败时，提示会保留配置值的类型。`Equal('0')` 显示“必须等于 `"0"`”，`Equal(0)` 显示“必须等于 `0`”，`Equal('')` 显示“必须等于 `""`”。也可以[自定义错误消息](docs/rfc/binding.md#placeholders)。
+
+文档的语言单独配置。在[第 6 章](docs/guide/document.md)的生成脚本中导入 `ChineseMap`，扫描前调用 `$document->getConfig()->setRuleDescriptions(ChineseMap::RULES)`。自定义语言表缺少某条内置规则说明时，该条说明连同“宽松比较”等辅助词一起回退英文。详见[规则说明模板](docs/rfc/document.md#templates)。
 
 ## 组件开发
 

@@ -10,7 +10,8 @@ use EasySwoole\HttpAnnotation\Enum\{ParamFrom, ParamType};
 use EasySwoole\HttpAnnotation\Exception\ParamValidateFail;
 use EasySwoole\HttpAnnotation\Language\ChineseMap;
 use EasySwoole\HttpAnnotation\Validator\AbstractInterface\AbstractValidator;
-use EasySwoole\HttpAnnotation\Validator\{InArray, IsFile, Min, ValidateRequest, WhenIn};
+use EasySwoole\HttpAnnotation\Validator\{Different, Equal, InArray, IsFile, Min, RequiredIf, ValidateRequest, WhenIn};
+use PHPUnit\Framework\Attributes\RequiresPhp;
 use PHPUnit\Framework\TestCase;
 
 final class Amounts extends AbstractDto
@@ -67,14 +68,46 @@ final class ParamValidateFailTest extends TestCase
         ]));
     }
 
+    public function testComparisonValuesKeepTheirTypesInMessages(): void
+    {
+        foreach ([
+            ['', '""'], ['0', '"0"'], [0, '0'], [0.0, '0.0'],
+            ['null', '"null"'], [null, 'null'], [false, 'false'],
+        ] as [$value, $expected]) {
+            $error = new ParamValidateFail('validate', [], 'status', new Equal($value));
+            self::assertSame("status must equal $expected", $error->getMessage());
+            self::assertSame("status 必须等于 $expected", $error->formatMessage(ChineseMap::MESSAGES));
+            self::assertSame($value, $error->ruleParams['compare']);
+        }
+
+        $error = new ParamValidateFail('validate', [], 'code', new Different('0'));
+        self::assertSame('code 不能等于 "0"', $error->formatMessage(ChineseMap::MESSAGES));
+        $error = new ParamValidateFail('validate', [], 'id', new RequiredIf('type', '会员'));
+        self::assertSame('type 已设置且等于 "会员" 时，id 必填', $error->formatMessage(ChineseMap::MESSAGES));
+        self::assertSame('type = "会员"', $error->formatMessage(['rule.RequiredIf' => '{field} = {value}']));
+    }
+
+    #[RequiresPhp('>= 8.4.0')]
+    public function testCollectingRuleParametersDoesNotReadUnrelatedGetters(): void
+    {
+        $rule = require __DIR__ . '/Fixtures/HookedRule.inc';
+        $error = new ParamValidateFail('save', [ParamFrom::JSON], 'code', $rule);
+        self::assertSame('Invalid code', $error->getMessage());
+        self::assertSame(['limit' => 4], $error->ruleParams);
+    }
+
     public function testCustomRuleExposesOnlyReadonlyData(): void
     {
         $rule = new class(12, new \stdClass()) extends AbstractValidator {
             public int $calls = 1;
             public readonly array $handlers;
 
-            public function __construct(public readonly int $limit, public readonly object $service)
-            {
+            public function __construct(
+                public readonly int $limit,
+                public readonly object $service,
+                private readonly string $secret = 'private',
+                public readonly string $value = '0',
+            ) {
                 parent::__construct();
                 $this->handlers = [['callback' => static fn() => true]];
             }
@@ -84,10 +117,11 @@ final class ParamValidateFailTest extends TestCase
         };
         $error = new ParamValidateFail('save', [ParamFrom::GET], 'count', $rule);
         self::assertSame($rule::class, $error->ruleClass);
-        self::assertSame(['limit' => 12], $error->ruleParams);
+        self::assertSame(['limit' => 12, 'value' => '0'], $error->ruleParams);
         self::assertSame('[save] GET.count failed validation', $error->getMessage());
         self::assertSame('count 校验失败', $error->formatMessage(ChineseMap::MESSAGES));
         self::assertSame('count 超出额度 12', $error->formatMessage(['rule.Quota' => '{path} 超出额度 {limit}']));
+        self::assertSame('count != "0"', $error->formatMessage(['rule.Quota' => '{path} != {value}']));
     }
 
     public function testUnencodableOptionsKeepFailureLocationAndRule(): void

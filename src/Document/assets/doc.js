@@ -189,6 +189,7 @@ const presenceLabels = {required:'必填', optional:'可省略', conditional:'�
 const presenceText = field => field.autoCreate && field.required === 'optional' ? '自动创建' : presenceLabels[field.required];
 
 function fieldNotes(info, field) {
+    if (field.sources?.includes('RAW_POST')) info.append(muted('读取完整请求体，空正文按空字符串处理。'));
     if (field.autoCreate) info.append(muted('缺键时自动创建，仍校验子字段'));
     if (field.hasDefault) info.append(el('code', '默认 ' + field.defaultText), ' ');
     if (field.xml?.kind === 'item') info.append(el('code', 'XML 子元素 ' + field.xml.name), ' ');

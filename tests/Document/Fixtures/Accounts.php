@@ -67,6 +67,9 @@ final class Dashboard extends AnnotationController
     #[Api]
     public function overview(#[Param] array $ids): void {}
 
+    #[Api(HttpMethod::POST)]
+    public function notify(#[Param(ParamFrom::RAW_POST, treatAsNull: [''])] string $body): void {}
+
     #[Api(HttpMethod::POST, ParamFrom::POST)]
     public function export(#[Param] array $columns): void {}
 

@@ -86,7 +86,7 @@
 
 HTTP Router 决定 URL 是否匹配，字段必填只描述进入控制器后的绑定要求。仅替换最终 URL 路径中的 `{key}`，同名占位符全部替换。按路径段编码输入值，保留后缀。查询串和片段不参与替换。勾选的 ROUTE 键未匹配路径占位符时，提示修改地址或取消勾选，停止发送。同名 GET 字段单独生成查询串。即使 `ROUTE` 字段有默认值，模板中缺少必填路径值时也要提示填写并停止发送。`0` 和 `"0"` 均为有效路径值。
 
-分开展示**缺键时的交付值、PHP 类型是否可空、必填条件和其他校验规则**。可空或有默认值只说明类型允许的交付方式，仍需满足业务校验。下表适用于按键读取的字段。`RAW_POST` 遇到空请求体时读到空字符串，是否允许空报文取决于输入处理和校验规则。
+分开展示**缺键时的交付值、PHP 类型是否可空、必填条件和其他校验规则**。可空或有默认值只说明类型允许的交付方式，仍需满足业务校验。下表适用于按键读取的字段。
 
 | 声明或条件 | 展示 |
 | --- | --- |
@@ -100,7 +100,15 @@ HTTP Router 决定 URL 是否匹配，字段必填只描述进入控制器后的
 | `NotEmpty` | 标明非空要求，结合默认值说明缺键时的值 |
 | 其他规则可能拒绝缺键后的值或显式 `null` | 保留规则及执行条件。无法静态确定能否通过时标注“受校验规则限制” |
 
-例如下列字段没有额外的跳过条件。右列是运行时验收结果，文档生成器只读取声明，不试跑验证器、调用 `Func`、构造 DTO 或读取容器。
+**`RAW_POST` 读取完整请求体，空正文按 `''` 处理。** HTML 在字段旁提示这一点。没有普通校验规则时，以下三种情况标为“可省略”，其余标为“受规则限制”。有普通校验规则时统一标为“受规则限制”，例如 `Required` 允许空串，`NotEmpty` 拒绝空串。文档生成时不试跑规则。
+
+| 空串匹配的输入策略 | 可省略的条件 | 空正文示例 |
+| --- | --- | --- |
+| `treatAsMissing: ['']` | 有默认值或类型可空 | `int $body = 42` 交付 `42`。无默认值的 `string $body` 报 `field.missing` |
+| `treatAsNull: ['']` | 类型可空 | `?int $body = 42` 交付 `null`。`string $body = 'default'` 报 `field.null` |
+| 均未命中 | `string` 或 `?string` | `string $body` 交付 `''`。`?int $body = null` 仍报 `type.int` |
+
+**按键读取的字段示例。** 右列是运行时验收结果。文档生成器只读取声明，不试跑验证器、调用 `Func`、构造 DTO 或读取容器。
 
 | 字段与规则 | 文档展示 | 缺键时的实际结果 |
 | --- | --- | --- |
@@ -132,7 +140,11 @@ HTTP Router 决定 URL 是否匹配，字段必填只描述进入控制器后的
 <a id="templates"></a>
 ### 规则说明模板
 
-`Config::setRuleDescriptions(array $map = EnglishMap::RULES, array $overrides = []): void` 只设置当前文档的规则说明。按 `ruleName()` 依次查找业务覆盖、指定语言表和英文同名条目。仍未命中时，普通规则使用 `default`，跳过条件使用 `default.skip`。`getRuleDescriptions()` 返回配置好的 `RuleDescription` 实例。切换语言不改变 HTML 界面、字段描述或接口错误响应。
+`Config::setRuleDescriptions(array $map = EnglishMap::RULES, array $overrides = []): void` 只设置当前文档的规则说明。`getRuleDescriptions()` 返回配置好的 `RuleDescription` 实例。切换语言不改变 HTML 界面、字段描述或接口错误响应。
+
+按 `ruleName()` 优先使用业务覆盖，其次使用指定语言表。两者都没有某条内置规则时，这条说明连同辅助词一起使用 `EnglishMap::RULES`，其他规则仍用原语言。业务覆盖或指定语言表已提供主模板时，使用当前语言的辅助词，缺少哪个就用对应的英文词。
+
+`RULES` 中以 `@` 开头的键由框架保留。`@default` 和 `@default.skip` 分别用于没有说明的自定义验证器和跳过条件，`@loose` 表示宽松比较，`@unlimited` 表示不限，`@separator` 连接多个关联字段。校验失败消息表 `MESSAGES` 仍用 `default` 作为通用提示。
 
 内置规则按 `EnglishMap::RULES` 的占位符确定可公开的 `params`。例如 `Min` 的英文模板是 `Must be at least {min}`，中文模板是“最小值为 {min}”。覆盖说明时省略 `{min}` 仍保留下限，新增占位符也不扩大公开范围。自定义规则按实际采用的模板提取参数，无需实现文档接口。
 
@@ -918,6 +930,8 @@ foreach ($api->request['fields'] as $field) {
 | 同一字段按 `[XML, GET]` 读取 `XmlAttribute` 标注的 `id`，另测 `[GET, XML]` 读取 `XmlText` 标注的 `amount` | 字段标题分别为 `XML.@id → GET.id`、`GET.amount → XML.#text`。仅 XML 时显示 `@id`、`#text`。查询串始终使用普通键 |
 | [来源验收](sources.md#cases) `merchant` 的同名属性和子元素分别作为同级条件目标。另在[XML 字段映射](sources.md#xml) `XmlAmount` 的 `currency` 上用 `RequiredWith(['value'])` 引用文本字段 | 两个 `id` 分别展示 `XML.@id`、`XML.id`。`value` 展示为 `#text`，完整位置为 `amount.#text`。规则仍按 PHP 名定位 |
 | 同级条件和自定义规则 | `RequiredIf('type', 2)` 引用外部键为 `order_type` 的字段，导出 `params` 为 `{"field":"order_type","value":2}`。`MerchantAccountInput` 只展示 `account`。使用[自定义规则说明模板](#templates)时，`MerchantAccount` 的 `params` 为 `{"prefix":"M"}`，不含 `errorMsg`。跳过条件保持独立 |
+| 从 `ChineseMap::RULES` 去掉 `Equal`、`IsFile`、`IsUrl`、`RequiredWith` | 这四条说明的宽松比较后缀、不限提示、字段分隔符均随主模板回退英文，`Min` 仍为中文。业务覆盖 `Equal` 后，`strict: false` 恢复中文后缀。结构化 `params` 不变 |
+| 自定义 `ruleName()` 返回 `separator` | 未配置时显示通用说明。覆盖该规则后显示业务文案，`RequiredWith` 仍用 `@separator` 连接字段 |
 | 使用 `ChineseMap::RULES`，自定义规则有 `strict = false` 或实现 `__isset()`，同组另有 `InArray([0], strict: false)` | 仅 `InArray` 追加“宽松比较”。不探测自定义规则的 `strict`，不触发其 `__isset()` |
 | [字段预处理](binding.md#handler) `BatchIds`、[响应文档](#description)订单及[更新验收](dto.md#updates)局部更新 | `ids` 标明已配置预处理，分别保留原串 `"1,2"` 与字符串数组 `["1","2"]`，元素约束单列，不输出处理器名称。[来源验收](sources.md#cases)的 `permissions` 示例仍为字符串，交付类型为 `array`。未填写 `quantity` 时不代传 `1` 或 `2`。用 JSON 更新请求分别验证省略、显式 `null` 和 `0`，提交状态与手写请求一致 |
 | [订单响应示例](#orders)的 `rows`、`wrapped` 和[响应结构](#response)内联的 `result` 字段 | 分别展示 `[].id`、含 `code` 和 `msg` 的 `result[].id`、仅有 `result[].id` 的根对象。无隐式包装 |

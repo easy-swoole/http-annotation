@@ -8,6 +8,7 @@ use EasySwoole\HttpAnnotation\Enum\ParamFrom;
 use EasySwoole\HttpAnnotation\Language\EnglishMap;
 use EasySwoole\HttpAnnotation\Validator\AbstractInterface\AbstractValidator;
 use JsonException;
+use ReflectionClass;
 use ReflectionProperty;
 use RuntimeException;
 use Throwable;
@@ -61,7 +62,8 @@ final class ParamValidateFail extends RuntimeException
             foreach ($this->ruleParams as $name => $value) {
                 $token = '{' . $name . '}';
                 if ($name !== 'path' && str_contains($template, $token)) {
-                    $tokens[$token] = is_string($value) ? $value
+                    $plainText = is_string($value) && !in_array($name, ['compare', 'value'], true);
+                    $tokens[$token] = $plainText ? $value
                         : json_encode($value, JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION | JSON_THROW_ON_ERROR);
                 }
             }
@@ -75,9 +77,15 @@ final class ParamValidateFail extends RuntimeException
     private static function parameters(AbstractValidator $rule): array
     {
         $params = [];
-        foreach (get_object_vars($rule) as $name => $value) {
-            if ($name !== 'errorMsg' && (new ReflectionProperty($rule, $name))->isReadOnly() && self::isData($value)) {
-                $params[$name] = $value;
+        // 先筛选再取值，避免触发与规则配置无关的属性钩子。
+        $reflection = new ReflectionClass($rule);
+        foreach ($reflection->getProperties(ReflectionProperty::IS_READONLY) as $property) {
+            if (!$property->isPublic() || $property->name === 'errorMsg') {
+                continue;
+            }
+            $value = $property->getValue($rule);
+            if (self::isData($value)) {
+                $params[$property->name] = $value;
             }
         }
         return $params;

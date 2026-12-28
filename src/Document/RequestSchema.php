@@ -113,11 +113,17 @@ final class RequestSchema
     private function presence(FieldDefinition $field, array $group): array
     {
         $rules = array_column($group['rules'], 'name');
+        if ($field->sources === [ParamFrom::RAW_POST]) {
+            // 空正文也会命中来源，只有显式匹配缺失策略时才会使用默认值。
+            $optional = !$rules && match (true) {
+                in_array('', $field->treatAsMissing, true) => $field->hasDefault || $field->nullable,
+                in_array('', $field->treatAsNull, true) => $field->nullable,
+                default => $field->type === 'string',
+            };
+            return [$optional ? 'optional' : 'constrained', false];
+        }
         $skip = array_column($group['skipRules'], 'name');
         $auto = $field->shouldAutoCreate(true);
-        if ($field->sources === [ParamFrom::RAW_POST]) {
-            return [$rules ? 'constrained' : 'optional', false];
-        }
         if (in_array('Required', $rules, true) || (!$field->nullable && !$field->hasDefault && !$auto)
             || ($auto && in_array('NotEmpty', $rules, true))) {
             return ['required', false];

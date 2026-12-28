@@ -277,6 +277,7 @@ class NameInput extends AbstractDto
 | 比较类型 | 对照[规则对照表](validation.md#rules)用整数、浮点数、字符串、枚举和列表分别验证省略 `strict` 与显式 `true` 等价。单条改为 `false` 不改变其他规则或两组输入匹配 |
 | `InArray([0, 0.0, '0'])` 失败，再将选项改为含 `INF` 的数组 | 前者展示 `[0,0.0,"0"]`。后者在模板引用 `{values}` 时显示通用失败消息，消息键仍为 `rule.InArray`。默认诊断编码失败时 `getPrevious()` 为 `JsonException`。显式文案或不引用选项的模板照常使用 |
 | 错误消息 | 按[绑定错误](binding.md#errors)的 `PaymentRequest` 核对路径、`ruleClass`、`ruleParams` 和提示。密码或会话失败时默认消息不含原值。分支内报告 `MinLength::class` 等实际失败规则。类型失败时两项分别为 `null`、`[]` |
+| PHP 8.4 及以上版本，验证器另有读取时会抛异常的公开计算属性 | 规则返回 `false` 时仍抛 `ParamValidateFail`，保留显式 `errorMsg`。`ruleParams` 只包含公开只读的数据配置，不触发无关的 getter |
 | 模板与隔离 | 同一缓存定义并发处理两种语言，消息键相同且提示互不影响。显式 `errorMsg` 中的 `{path}` 原样保留。捕获后用业务表覆盖 `type.int`，未覆盖的 `field.null` 回退英文。多次格式化不改变默认诊断、消息键或异常链。文档规则说明独立配置 |
 | 读取阶段的消息 | 分别为 `parse.json`、`parse.xml`、`input.xml` 和 `input.upload` 触发失败，捕获后指定业务模板。核对方法、实际来源、路径、消息键与文案。前置方法已读 XML，action 映射另一字段失败时，错误属于 action。正文流自身抛出的异常原样传播 |
 | 自定义规则 | [规则组](validation.md#groups) `MerchantAccount` 使用默认前缀和自定义前缀分别验证。传入显式文案时原样返回，传入 `null` 时按 `rule.MerchantAccount` 查模板 |

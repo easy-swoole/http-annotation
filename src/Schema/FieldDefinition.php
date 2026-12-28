@@ -150,12 +150,8 @@ final readonly class FieldDefinition
         }
         self::checkDefault($value, $this->enumClass, $this->isList);
         $value = $this->prepareInput($value);
-        if ($this->isList && $this->scalarType !== null) {
-            foreach ($value as $i => $item) {
-                if ($item === null) {
-                    throw new ConversionFailure('field.null', $i);
-                }
-            }
+        if ($this->isList) {
+            $this->assertNoNullItems($value);
         }
         return $value;
     }
@@ -221,6 +217,13 @@ final readonly class FieldDefinition
     {
         if (!$value instanceof stdClass && !(is_array($value) && !array_is_list($value))) {
             throw new ConversionFailure('type.object');
+        }
+    }
+
+    public function assertNoNullItems(array $items): void
+    {
+        if ($this->scalarType !== null && ($index = array_search(null, $items, true)) !== false) {
+            throw new ConversionFailure('field.null', $index);
         }
     }
 

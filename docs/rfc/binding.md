@@ -159,6 +159,8 @@ class SavePreferences extends AbstractDto
 
 **HTTP 运行时。** 使用默认值时仍执行适用的列表规则和元素规则。元素规则通过或跳过后仍需检查交付类型。可空的 `?array` 允许整个列表为 `null`，声明了标量类型、枚举或 DTO 类的元素仍不能为 `null`。请求输入不合法时抛出 `ParamValidateFail`，路径保留下标和子字段外部键。
 
+HTTP 和 `Dto::validate()` 在同层转换与字段规则通过后才检查元素能否交付。没有元素规则的标量或枚举列表一次查找首个 `null`，保留下标 `0`，不把 `false`、`0` 或 `''` 当作 `null`。有元素规则时，逐项执行规则并检查当前项能否交付，再进入下一项。直接 `new` 跳过规则，仍按类型检查列表。
+
 ```php
 class BatchUpdateRequest extends AbstractDto
 {
@@ -228,6 +230,8 @@ public function quote(
 | 附加规则 | 原始 `ids` | 验收结果 |
 | --- | --- | --- |
 | `new DistinctInArray(strict: true)` | `[1, "1"]` | 列表规则读到 `[1, 1]`，拒绝重复值 |
+| 无元素规则，`ListItems(ParamType::INT)` | `[null, null]`、`[null, "abc"]` | 分别报 `ids[0]` 的 `field.null`、`ids[1]` 的 `type.int` |
+| `MaxLength(2)`，`ListItems(ParamType::INT)` | `[null, 1, 2]` | 整个列表先报 `MaxLength`，尚未检查元素能否交付 |
 | `new SkipIfIn([[0]], strict: true)` | `["0"]` | 命中并跳过列表这组规则，仍交付 `[0]` |
 | 上行规则和 `ListItems(type: ParamType::INT, validate: [new Min(1)])` | `["0"]` | 仍检查元素，在 `ids[0]` 报错 |
 | `ListItems(type: ParamType::INT, validate: [new Integer()])` | `["abc"]` | `ListItems::$type` 转换先失败，路径为 `ids[0]`，不执行 `Integer` |
@@ -514,7 +518,7 @@ class FileSearch extends AnnotationController
 
 HTTP 绑定的普通形参、根 DTO 和各嵌套层使用同一流程。`SomeDto::validate($data)` 在第 1 步按[DTO 构造](dto.md#construction)从业务数组取值，第 2～7 步共用以下顺序。直接 `new` 不进入规则流程。`treatAsMissing` 和 `treatAsNull` 默认为空数组，按 `in_array($value, $values, true)` 严格匹配。两组配置含严格相同的值时扫描抛出 `Annotation`，指出字段与冲突值。
 
-1. **读取字段。** HTTP 按[来源优先级](sources.md#priority)确定原始输入或缺键状态。只在需要该来源时解析正文。[JSON 容器形态](#json)的 JSON 错误、[XML 字段映射](sources.md#xml)的 XML 解析或映射失败和上传错误立即抛出 `ParamValidateFail`，不能回退到其他来源，也不能用 `Optional` 跳过。
+1. **读取字段。** HTTP 普通形参和根 DTO 按当前方法的[来源优先级](sources.md#priority)取值。子 DTO 和列表中的 DTO 只在当前对象内查找外部键，缺键时不回到请求顶层查找。业务数组校验在各层只查 PHP 属性名。只在需要对应来源时解析正文。[JSON 容器形态](#json)的 JSON 错误、[XML 字段映射](sources.md#xml)的 XML 解析或映射失败和上传错误立即抛出 `ParamValidateFail`，不能回退到其他来源，也不能用 `Optional` 跳过。
 2. **预处理。** 缺键和显式 `null` 跳过处理器。其他值（含 `''`、`0`、`false`、数组和对象）若声明 `preHandler` 则调用一次，以返回值继续。未声明时原样继续。无论结果如何都不再查下一来源。
 3. **只匹配一次。** 缺键不匹配。显式 `null` 和处理器返回的 `null` 在这里同样匹配。先检查 `treatAsMissing`，命中即视为缺键。否则检查 `treatAsNull`，命中则保留键并改为 `null`。这一步产生的 `null` 不再匹配 `treatAsMissing`。匹配使用处理后的实际值，按类型严格比较。目标枚举实例也先经过已声明的处理器和输入匹配，此时不自动取 `->value`。
 4. **确定提交状态并补默认值。** 保留有效缺失标记 `fieldMissing`，DTO 构造时据此登记本层提交键。缺失时直接取[形参顺序与默认值](controller.md#defaults)缓存的默认值，无默认值取 `null`。不对默认值执行预处理、空值匹配或重复转换。形参即使缺失也保留参数位置。
@@ -586,6 +590,8 @@ class EditNote extends AbstractDto
 | 可空字段显式提交 `null`，无输入策略 | `null` | `null` | `null` |
 | `FILE` 收到上传文件 | `UploadFile` 实例 | 同一实例 | 同一实例 |
 
+枚举列表只做判空、计数或逐项校验时，无需构造完整的底层值列表。元素规则直接读取当前成员的底层值。列表规则或同级规则首次通过 `value()` 读取整列时才生成数组，本次绑定内复用。例如同级字段通过 `EqualToField('statuses')` 与上表状态列表严格比较时，`[0, 1]` 通过，`['0', '1']` 失败。`toArray()` 按 DTO 当前属性导出底层值。
+
 ### 预处理异常的边界
 
 只捕获调用处理器时抛出的异常。`Swoole\Coroutine\CanceledException`、`Swoole\Coroutine\TimeoutException`、`Swoole\ExitException` 原样传播。其他 `Throwable`（包括参数类型错误、返回类型错误和函数体抛出的异常）统一包装为 `ParamValidateFail`。保留[绑定错误](#errors)定义的方法、来源和字段路径，`messageKey` 为 `input.preHandler`，`ruleClass` 为 `null`，`getPrevious()` 返回原异常。默认消息不拼入原异常文本。
@@ -608,6 +614,15 @@ class EditNote extends AbstractDto
 | `#[Param] SettingsDto $settings` 收到 `{}` 或缺键 | 本层规则通过后才进入子字段。缺键时自动创建，提交空对象时 `fieldMissing` 为 `false`，仅父 DTO 登记 `settings` |
 | `#[Param(validate: [new Required()])] ?SettingsDto $settings` 显式提交 `null` | 保留 `null` 参加校验，报告 `Required` 失败 |
 | `#[Param] #[ListItems(UserDto::class)] array $users` 收到 `[123]` | 本层列表合法，列表规则通过后在 `users[0]` 报元素结构错误 |
+
+[批量订单验收](../../tests/Binding/HttpTest.php)使用同一个 `OrderBatch` 检查两个入口。HTTP 方法默认读 JSON，`tenant` 显式读 GET 的 `tenant_id`，`rows` 映射 `orders`，商品的 `productId` 映射 `id`。
+
+| 输入 | 结果 |
+| --- | --- |
+| 查询串 `tenant_id=7`，JSON 顶层 `tenant_id` 为 `99`，首笔订单商品的 `id` 为 `"8"` | `tenant` 为 `7`，`rows[0].products[0].productId` 为整数 `8` |
+| 两笔订单的 `config` 分别为 `{}` 和 `{"0":"x"}`。第一笔传 `"amount":{}`，第二笔缺键 | 两个 `config` 均通过对象检查。只有第一笔的 `hasProvided('amount')` 为 `true`。第二笔自动创建的 `amount.value` 取默认值 `'0'`，不读取顶层 `value` |
+| 第二笔订单传 `"amount":[]` | 报 `type.object`，来源为 `JSON`，路径为 `orders[1].amount` |
+| `OrderBatch::validate()` 传入 `tenant`、`rows`，商品按 `productId` 提供编号 | 各层按 PHP 属性名取值，执行相同的转换和校验。缺失的 `amount` 自动创建，保留未提交状态 |
 
 ### 提交状态与跳过规则
 
@@ -777,7 +792,15 @@ try {
 | `{field}` | 规则配置的单个关联字段 PHP 名，如 `minAmount` | 关联字段的外部位置，如 `min_amount` |
 | `{fields}` | 多个关联字段 PHP 名，按 JSON 数组展示 | 多个关联字段的外部位置，按语言表的分隔符连接 |
 
-其他配置按属性名引用，如 `{min}`、`{max}`。失败消息只格式化模板实际引用的配置。字符串原样插入，数字、布尔值、`null` 和数组按 JSON 展示，保留 `0` 与 `0.0` 的区别。编码失败时改用当前表的 `default`，缺少时使用英文通用提示。生成默认诊断时若没有更早的异常，`getPrevious()` 保留该 `JsonException`。捕获后再选模板不改变异常链。
+其他配置按属性名引用，如 `{min}`、`{max}`。失败消息只格式化模板实际引用的配置。`{compare}` 和 `{value}` 表示比较值，按 JSON 展示，包括字符串。自定义规则使用这两个名字时也遵循此约定。其他字符串原样插入，如字段名、正则和日期格式。数字、布尔值、`null` 和数组按 JSON 展示，保留 `0` 与 `0.0` 的区别。
+
+| 规则声明 | 中文提示 |
+| --- | --- |
+| `Equal('')` | `status 必须等于 ""` |
+| `Equal('0')` 与 `Equal(0)` | 分别为 `status 必须等于 "0"` 和 `status 必须等于 0` |
+| `RequiredIf('type', 'vip')` | `type 已设置且等于 "vip" 时，id 必填` |
+
+编码失败时改用当前表的 `default`，缺少时使用英文通用提示。生成默认诊断时若没有更早的异常，`getPrevious()` 保留该 `JsonException`。捕获后再选模板不改变异常链。
 
 文档使用独立的 `RULES`，修改 `errorMsg` 或 `MESSAGES` 均不改变规则说明。在线调试展示服务器实际返回的响应。
 

@@ -13,7 +13,7 @@ use EasySwoole\HttpAnnotation\Binding\{ArgumentBinder, RequestInput};
 use EasySwoole\HttpAnnotation\Enum\{HttpMethod, ParamFrom, ParamType};
 use EasySwoole\HttpAnnotation\Exception\ParamValidateFail;
 use EasySwoole\HttpAnnotation\Schema\{ControllerSchema, DtoSchema};
-use EasySwoole\HttpAnnotation\Validator\{IsList, IsObject, Min, Optional, Required, WhenFieldIn};
+use EasySwoole\HttpAnnotation\Validator\{EqualToField, IsList, IsObject, MaxLength, Min, NotEmpty, Optional, Required, WhenFieldIn};
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
@@ -100,6 +100,16 @@ final class Update extends AbstractDto
 
     #[Param(from: ParamFrom::COOKIE, key: 'provided_flag')]
     public bool $provided = false;
+}
+
+final class StateBatch extends AbstractDto
+{
+    #[Param(validate: [new NotEmpty(), new MaxLength(2)])]
+    #[ListItems(State::class)]
+    public array $states = ['0', 1];
+
+    #[Param(validate: [new Optional(), new EqualToField('states')])]
+    public ?array $expected;
 }
 
 final class BatchValues extends AbstractDto
@@ -191,6 +201,59 @@ final class DtoTest extends TestCase
         $dto->ids[0] = 9;
         self::assertSame([1, 2], BatchValues::validate([])->ids);
         self::assertSame([3, 4], BatchValues::validate(['ids' => ['3', '4']])->ids);
+    }
+
+    public function testEnumListExposesBackingValuesOnlyToRulesAndExport(): void
+    {
+        $dto = StateBatch::validate(['states' => ['1', State::Off]]);
+        self::assertSame([State::On, State::Off], $dto->states);
+        self::assertSame([1, 0], $dto->toArray()['states']);
+
+        $checked = StateBatch::validate(['states' => ['1', '0'], 'expected' => [1, 0]]);
+        self::assertSame($dto->states, $checked->states);
+        $checked->states[0] = State::Off;
+        self::assertSame([0, 0], $checked->toArray()['states']);
+        $default = StateBatch::validate(['expected' => [0, 1]]);
+        self::assertFalse($default->hasProvided('states'));
+        self::assertSame([State::Off, State::On], $default->states);
+    }
+
+    public function testListNullChecksKeepConversionAndRuleOrder(): void
+    {
+        foreach ([
+            [BatchValues::class, ['ids' => [null, null]], 'ids[0]', 'field.null'],
+            [BatchValues::class, ['ids' => [0, null]], 'ids[1]', 'field.null'],
+            [BatchValues::class, ['ids' => [null, 'bad']], 'ids[1]', 'type.int'],
+            [StateBatch::class, ['states' => [null, 1, 0]], 'states', 'rule.MaxLength'],
+            [StateBatch::class, ['states' => [0, null], 'expected' => [0, null]], 'states[1]', 'field.null'],
+            [StateBatch::class, ['states' => [null, 9]], 'states[1]', 'type.enum'],
+            [StateBatch::class, ['expected' => ['0', '1']], 'expected', 'rule.EqualToField'],
+            [Update::class, ['numbers' => [0, null]], 'numbers[0]', 'rule.Min'],
+        ] as [$class, $data, $path, $key]) {
+            try {
+                $class::validate($data);
+                self::fail('Expected list failure');
+            } catch (ParamValidateFail $e) {
+                self::assertSame($path, $e->fieldPath);
+                self::assertSame($key, $e->messageKey);
+            }
+        }
+    }
+
+    public function testRestoreChecksOnlyTypedListsAndReportsFirstNull(): void
+    {
+        self::assertSame([false, 0, '', null], (new BatchValues(['raw' => [false, 0, '', null]]))->raw);
+        foreach ([
+            [BatchValues::class, ['ids' => [null, 0]], 'ids[0]'],
+            [StateBatch::class, ['states' => [0, null, null]], 'states[1]'],
+        ] as [$class, $data, $path]) {
+            try {
+                new $class($data);
+                self::fail('Expected null element failure');
+            } catch (\InvalidArgumentException $e) {
+                self::assertSame("$class.$path (field.null)", $e->getMessage());
+            }
+        }
     }
 
     public function testPlainArrayPreservesNestedKeysAndScalarTypes(): void

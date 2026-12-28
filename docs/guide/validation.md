@@ -103,6 +103,8 @@ curl -i 'http://127.0.0.1:9501/order/detail?id=0'
 
 上表中的枚举位于 `EasySwoole\HttpAnnotation\Enum\ParamFrom`。`HEADER`、`ROUTE`、`FILE` 和 `RAW_POST` 需要写在具体字段的 `#[Param(from: ...)]` 上。
 
+`RAW_POST` 读取完整请求体。客户端没有发送正文时，`string $body` 默认收到 `''`。只有配置 `treatAsMissing: ['']`，空正文才会触发字段默认值。验签回调要求正文非空时，用 `#[Param(from: ParamFrom::RAW_POST, validate: [new NotEmpty()])]`。单独使用 `Required` 允许空字符串。
+
 例如 `#[Param(from: [ParamFrom::GET, ParamFrom::POST])]` 先查查询串，缺键才查表单。空串也算已传，命中后即使转换或校验失败也不会改读表单。详细搭配见[参数来源与正文组合](../rfc/sources.md#priority)。
 
 下一章会让同一个 POST 接口同时使用两种来源，从路径读取订单编号，从 JSON 正文读取改动。

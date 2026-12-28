@@ -54,6 +54,16 @@ final class Order extends AbstractDto
     public array $config;
 }
 
+final class OrderBatch extends AbstractDto
+{
+    #[Param(F::GET, 'tenant_id')]
+    public int $tenant;
+
+    #[Param(key: 'orders')]
+    #[ListItems(Order::class)]
+    public array $rows;
+}
+
 final class Attachment extends AbstractDto
 {
     #[Param(F::FILE, 'file')]
@@ -123,6 +133,12 @@ final class Endpoints extends Guard
         $this->result = $body;
     }
 
+    #[Api(M::POST, F::JSON, ignoreOnRequest: ['login'])]
+    public function batch(OrderBatch $batch): void
+    {
+        $this->result = $batch;
+    }
+
     #[Api(M::POST, F::XML, ignoreOnRequest: ['LOGIN', 'login'])]
     public function xmlOrder(Order $body): void
     {
@@ -151,9 +167,10 @@ final class Endpoints extends Guard
         #[Param(validate: [new IsList()])] array $tags,
         #[Param(F::RAW_POST)] string $raw,
         #[Param(F::COOKIE)] ?string $locale,
+        #[Param] bool $publish,
         #[Param] #[ListItems(ParamType::BOOL)] array $enabled = [],
     ): void {
-        $this->result = [$id, $title, $item->productId, $tags, $raw, $locale, $enabled];
+        $this->result = [$id, $title, $item->productId, $tags, $raw, $locale, $publish, $enabled];
     }
 
     #[Api(M::POST, ignoreOnRequest: ['login'])]
@@ -233,15 +250,56 @@ final class HttpTest extends TestCase
         self::assertSame('products[0].id 必须为整数', $error->formatMessage(ChineseMap::MESSAGES));
     }
 
+    public function testRootSourcesAndNestedObjectShapesSurviveListBinding(): void
+    {
+        $request = (new Request())->withMethod('POST')->withQueryParams(['tenant_id' => '7']);
+        $body = <<<'JSON'
+            {
+                "tenant_id": 99,
+                "value": "top",
+                "orders": [
+                    {"config": {}, "amount": {}, "products": [{"id": "8"}]},
+                    {"config": {"0": "x"}}
+                ]
+            }
+            JSON;
+        $controller = $this->dispatch('batch', $body, $request);
+        self::assertNull($controller->error);
+        $batch = $controller->result;
+        self::assertSame(7, $batch->tenant);
+        self::assertSame(8, $batch->rows[0]->products[0]->productId);
+        self::assertTrue($batch->rows[0]->hasProvided('amount'));
+        self::assertFalse($batch->rows[1]->hasProvided('amount'));
+        self::assertSame(['x'], $batch->rows[1]->config);
+        self::assertSame('0', $batch->rows[1]->amount->value);
+
+        $error = $this->dispatch('batch', '{"orders":[{"config":{}},{"config":{},"amount":[]}]}', $request)->error;
+        self::assertInstanceOf(ParamValidateFail::class, $error);
+        self::assertSame('type.object', $error->messageKey);
+        self::assertSame('orders[1].amount', $error->fieldPath);
+        self::assertSame(F::JSON, $error->source);
+    }
+
+    public function testBusinessArrayUsesPropertyNamesAtEveryLevel(): void
+    {
+        $batch = OrderBatch::validate([
+            'tenant' => '7',
+            'rows' => [['config' => ['ok' => true], 'products' => [['productId' => '8']]]],
+        ]);
+        self::assertSame(7, $batch->tenant);
+        self::assertSame(8, $batch->rows[0]->products[0]->productId);
+        self::assertFalse($batch->rows[0]->hasProvided('amount'));
+    }
+
     public function testMixedParameters(): void
     {
         $req = (new Request())->withMethod('POST')->withQueryParams(['id' => 9, 'a.b' => null]);
         $req->withCookieParams(['locale' => 'zh']);
         $req->setRouteParams(['id' => '3']);
-        $body = '{"a.b":"fallback","item":{"id":"8"},"tags":[],"enabled":["TRUE",0]}';
+        $body = '{"a.b":"fallback","item":{"id":"8"},"tags":[],"publish":false,"enabled":["TRUE",0]}';
         $c = $this->dispatch('edit', $body, $req);
         self::assertNull($c->error);
-        self::assertSame([3, null, 8, [], $body, 'zh', [true, false]], $c->result);
+        self::assertSame([3, null, 8, [], $body, 'zh', false, [true, false]], $c->result);
     }
 
     public function testLiteralKeyAndFirstHit(): void

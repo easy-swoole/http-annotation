@@ -10,12 +10,12 @@ use EasySwoole\HttpAnnotation\Attributes\{Api, ApiResponse, ListItems, Param};
 use EasySwoole\HttpAnnotation\Bean\AbstractDto;
 use EasySwoole\HttpAnnotation\Binding\{ArgumentBinder, RequestInput};
 use EasySwoole\HttpAnnotation\Document\{RequestSchema, ResponseSchema, RuleDescription};
-use EasySwoole\HttpAnnotation\Enum\{ParamFrom, ParamType};
+use EasySwoole\HttpAnnotation\Enum\{HttpMethod, ParamFrom, ParamType};
 use EasySwoole\HttpAnnotation\Exception\ParamValidateFail;
 use EasySwoole\HttpAnnotation\Language\{ChineseMap, EnglishMap};
 use EasySwoole\HttpAnnotation\Schema\{ControllerSchema, DtoSchema};
 use EasySwoole\HttpAnnotation\Validator\AbstractInterface\{AbstractValidator, SkipConditionInterface};
-use EasySwoole\HttpAnnotation\Validator\{Different, Equal, InArray, IsFile, IsUrl, Min, RequiredIf, RequiredWith, RuleGroup, ValidateRequest};
+use EasySwoole\HttpAnnotation\Validator\{Different, Equal, InArray, IsFile, IsUrl, Min, NotEmpty, Required, RequiredIf, RequiredWith, RuleGroup, ValidateRequest};
 use PHPUnit\Framework\TestCase;
 
 final class HeaderFilter extends AbstractDto
@@ -47,6 +47,33 @@ final class ListApi extends AnnotationController
         #[Param] #[ListItems(ParamType::INT, [new Min(1)])] ?array $nullable = null,
         #[Param] #[ListItems(ParamType::INT)] array $plain = [0],
     ): void {}
+}
+
+final class RawBodyApi extends AnnotationController
+{
+    #[Api(HttpMethod::POST)]
+    public function plain(#[Param(ParamFrom::RAW_POST)] string $body): void {}
+
+    #[Api(HttpMethod::POST)]
+    public function number(#[Param(ParamFrom::RAW_POST)] ?int $body = null): void {}
+
+    #[Api(HttpMethod::POST)]
+    public function clear(#[Param(ParamFrom::RAW_POST, treatAsNull: [''])] ?int $body = 42): void {}
+
+    #[Api(HttpMethod::POST)]
+    public function rejectNull(#[Param(ParamFrom::RAW_POST, treatAsNull: [''])] string $body = 'default'): void {}
+
+    #[Api(HttpMethod::POST)]
+    public function missing(#[Param(ParamFrom::RAW_POST, treatAsMissing: [''])] string $body): void {}
+
+    #[Api(HttpMethod::POST)]
+    public function fallback(#[Param(ParamFrom::RAW_POST, treatAsMissing: [''])] int $body = 42): void {}
+
+    #[Api(HttpMethod::POST)]
+    public function required(#[Param(ParamFrom::RAW_POST, validate: [new Required()])] string $body): void {}
+
+    #[Api(HttpMethod::POST)]
+    public function nonEmpty(#[Param(ParamFrom::RAW_POST, validate: [new NotEmpty()])] string $body): void {}
 }
 
 enum OrderId: int
@@ -122,7 +149,7 @@ final class RequestSchemaTest extends TestCase
             array_column($result['rules'], 'description'),
         );
         self::assertSame(['size' => 6], $result['rules'][0]['params']);
-        self::assertSame(ChineseMap::RULES['default.skip'], $result['skipRules'][0]['description']);
+        self::assertSame(ChineseMap::RULES['@default.skip'], $result['skipRules'][0]['description']);
     }
 
     public function testPartialMapFallsBackToEnglishWithoutChangingPublishedParameters(): void
@@ -140,11 +167,44 @@ final class RequestSchemaTest extends TestCase
         );
         $rules = $partial->describe($group, $fields)['rules'];
         self::assertSame('Both fields', $rules[0]['description']);
-        self::assertSame('Overridden {strict}' . EnglishMap::RULES['loose'], $rules[1]['description']);
+        self::assertSame('Overridden {strict}' . EnglishMap::RULES['@loose'], $rules[1]['description']);
         self::assertSame($english[2], $rules[2]);
         self::assertSame([['fields' => ['version', 'name']], ['compare' => 3], ['min' => 2]],
             array_column($rules, 'params'));
         self::assertSame(array_column($english, 'params'), array_column($chinese, 'params'));
+    }
+
+    public function testMissingRuleUsesEnglishForTheWholeDescription(): void
+    {
+        $fields = ControllerSchema::get(VersionApi::class)->actions['read']->method->fields;
+        $group = RuleGroup::compile([
+            new Equal(2, strict: false), new IsFile(), new IsUrl(), new RequiredWith(['version', 'name']), new Min(1),
+        ]);
+        $map = ChineseMap::RULES;
+        unset($map['Equal'], $map['IsFile'], $map['IsUrl'], $map['RequiredWith']);
+        $english = (new RuleDescription())->describe($group, $fields)['rules'];
+        $actual = (new RuleDescription($map))->describe($group, $fields)['rules'];
+        self::assertSame(array_slice($english, 0, 4), array_slice($actual, 0, 4));
+        self::assertSame('最小值为 1', $actual[4]['description']);
+
+        $override = new RuleDescription($map, ['Equal' => '限定 {compare}']);
+        self::assertSame('限定 2（宽松比较）', $override->describe($group, $fields)['rules'][0]['description']);
+    }
+
+    public function testCustomRuleNamesAreIndependentOfDescriptionHelpers(): void
+    {
+        $fields = ControllerSchema::get(VersionApi::class)->actions['read']->method->fields;
+        $rule = new class extends AbstractValidator {
+            public static function ruleName(): string { return 'separator'; }
+            public function validate(ValidateRequest $request): bool { return true; }
+        };
+        $group = RuleGroup::compile([$rule, new RequiredWith(['version', 'name'])]);
+        $doc = new RuleDescription(ChineseMap::RULES);
+        self::assertSame('自定义校验', $doc->describe($group, $fields)['rules'][0]['description']);
+        $doc = new RuleDescription(ChineseMap::RULES, ['separator' => '检查分隔符']);
+        $rules = $doc->describe($group, $fields)['rules'];
+        self::assertSame('检查分隔符', $rules[0]['description']);
+        self::assertStringContainsString('version、name', $rules[1]['description']);
     }
 
     public function testUnlimitedRuleOptionsOnlyAffectDefaultDescriptions(): void
@@ -162,8 +222,8 @@ final class RequestSchemaTest extends TestCase
         self::assertSame(['schemes' => []], $rules[1]['params']);
 
         $english = (new RuleDescription())->describe($group, [])['rules'];
-        self::assertStringContainsString(EnglishMap::RULES['unlimited'], $english[0]['description']);
-        self::assertStringContainsString(EnglishMap::RULES['unlimited'], $english[1]['description']);
+        self::assertStringContainsString(EnglishMap::RULES['@unlimited'], $english[0]['description']);
+        self::assertStringContainsString(EnglishMap::RULES['@unlimited'], $english[1]['description']);
         self::assertSame(array_column($rules, 'params'), array_column($english, 'params'));
 
         $custom = new RuleDescription(overrides: ['IsFile' => '{maxSize}/{allowExt}', 'IsUrl' => '{schemes}']);
@@ -193,6 +253,33 @@ final class RequestSchemaTest extends TestCase
         self::assertSame(['HEADER'], $children[2]['sources']);
         self::assertSame('int', $children[2]['items']['type']);
         self::assertNull(DtoSchema::get(HeaderFilter::class)['ids']->sources);
+    }
+
+    public function testRawBodyPresenceDescribesEmptyInputWithoutTryingRules(): void
+    {
+        $schema = ControllerSchema::get(RawBodyApi::class);
+        $binder = new ArgumentBinder(new RequestInput(new Request()));
+        $document = new RequestSchema();
+        foreach ([
+            'plain' => ['optional', ['']],
+            'number' => ['constrained', 'type.int'],
+            'clear' => ['optional', [null]],
+            'rejectNull' => ['constrained', 'field.null'],
+            'missing' => ['constrained', 'field.missing'],
+            'fallback' => ['optional', [42]],
+            'required' => ['constrained', ['']],
+            'nonEmpty' => ['constrained', 'rule.NotEmpty'],
+        ] as $name => [$presence, $expected]) {
+            $action = $schema->actions[$name];
+            $request = $document->build($schema, $action);
+            self::assertSame($presence, $request['fields'][0]['required'], $name);
+            try {
+                $result = $binder->arguments($action->method);
+            } catch (ParamValidateFail $e) {
+                $result = $e->messageKey;
+            }
+            self::assertSame($expected, $result, $name);
+        }
     }
 
     public function testNonEmptyDefaultWithItemRulesIsConstrainedWithoutRunningRules(): void

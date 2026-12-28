@@ -37,7 +37,7 @@ final class TemplateTest extends TestCase
         self::assertSame($messages, self::placeholders(ChineseMap::MESSAGES));
         self::assertSame($rules, self::placeholders(ChineseMap::RULES));
         self::assertSame(['path'], $messages['default']);
-        foreach (['default', 'default.skip', 'unlimited', 'loose', 'separator'] as $key) {
+        foreach (['@default', '@default.skip', '@unlimited', '@loose', '@separator'] as $key) {
             self::assertSame([], $rules[$key], $key);
         }
 
@@ -62,6 +62,19 @@ final class TemplateTest extends TestCase
                 self::assertArrayHasKey("rule.$name", $messages);
                 self::assertContains('path', $messages["rule.$name"], $name);
                 self::assertSame([], array_diff($messages["rule.$name"], ['path', ...$keys]), $name);
+            }
+        }
+    }
+
+    public function testMessagesAndDescriptionsExplainEmptyObjectsAndPhonePrefixes(): void
+    {
+        foreach ([EnglishMap::class => 'empty object', ChineseMap::class => '空对象'] as $map => $empty) {
+            self::assertStringContainsString($empty, $map::MESSAGES['rule.NotEmpty']);
+            self::assertStringContainsString($empty, $map::RULES['NotEmpty']);
+            self::assertStringContainsString($empty, $map::RULES['SkipIfEmpty']);
+            foreach ([$map::MESSAGES['rule.IsPhoneNumber'], $map::RULES['IsPhoneNumber']] as $text) {
+                self::assertStringContainsString('13', $text);
+                self::assertStringContainsString('19', $text);
             }
         }
     }

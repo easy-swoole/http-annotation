@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace EasySwoole\HttpAnnotation\Binding;
 
 use EasySwoole\HttpAnnotation\Enum\ParamFrom;
+use EasySwoole\HttpAnnotation\Schema\FieldDefinition;
 
 /** @internal */
 final class FieldValue
@@ -18,6 +19,7 @@ final class FieldValue
         public readonly bool $fieldMissing,
         public readonly mixed $preparedValue,
         private mixed $validationValue,
+        private readonly ?FieldDefinition $enumList = null,
     ) {}
 
     public function hasSet(): bool
@@ -31,7 +33,9 @@ final class FieldValue
             return null;
         }
 
-        return $this->validationValue ??= self::normalizeArray($this->preparedValue);
+        return $this->validationValue ??= $this->enumList !== null
+            ? $this->enumList->enumValues($this->preparedValue)
+            : self::normalizeArray($this->preparedValue);
     }
 
     private static function normalizeArray(array|\stdClass $value): array

@@ -59,24 +59,18 @@ abstract class AbstractDto implements \JsonSerializable
 
         try {
             $value = $field->prepare($value, $missing);
+            if (!$missing && $field->isList && $value !== null) {
+                $field->assertNoNullItems($value);
+            }
         } catch (ConversionFailure $e) {
             throw $this->restoreError($field, $e->messageKey, $e->index, $e);
         }
         if ($value === null && !$field->nullable) {
             throw $this->restoreError($field, $missing ? 'field.missing' : 'field.null');
         }
-        if ($value === null || !$field->isList) {
-            return $value;
-        }
-        foreach ($value as $index => $item) {
-            if ($field->itemClass !== null) {
+        if ($field->itemClass !== null && $value !== null) {
+            foreach ($value as $index => $item) {
                 $value[$index] = $this->restoreObject($field, $field->itemClass, $item, $index);
-            } else {
-                try {
-                    $field->assertItem($item);
-                } catch (ConversionFailure $e) {
-                    throw $this->restoreError($field, $e->messageKey, $index, $e);
-                }
             }
         }
         return $value;

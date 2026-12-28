@@ -22,7 +22,7 @@ final class ArgumentBinder
     public static function validateDto(string $class, array $data): AbstractDto
     {
         $binder = new self(null);
-        return $binder->bindDto($class, DtoSchema::get($class), 'validate', $data);
+        return $binder->bindDto($class, $data, 'validate');
     }
 
     public function arguments(MethodDefinition $method): array
@@ -31,33 +31,27 @@ final class ArgumentBinder
             return [];
         }
 
-        if ($method->dtoClass === null) {
-            $arguments = [];
-            foreach ($this->bindFields($method->fields, $method->name) as $field) {
-                $arguments[] = $field->deliveredValue;
-            }
-            return $arguments;
-        }
-
-        return [$this->bindDto($method->dtoClass, $method->fields, $method->name)];
+        $data = $this->bindFields($method->fields, $method->name);
+        $class = $method->dtoClass;
+        return $class === null ? array_column($data, 'deliveredValue') : [new $class($data)];
     }
 
     private function bindDto(
         string $class,
-        array $fields,
+        array|stdClass $input,
         string $method,
-        array|stdClass|null $input = null,
         array $sources = [],
         string $prefix = '',
     ): AbstractDto {
-        $data = $this->bindFields($fields, $method, $input, $sources, $prefix);
+        $fields = DtoSchema::get($class);
+        $data = $this->bindFields($fields, $method, (array) $input, $sources, $prefix);
         return new $class($data);
     }
 
     private function bindFields(
         array $fields,
         string $method,
-        array|stdClass|null $input = null,
+        ?array $input = null,
         array $sources = [],
         string $prefix = '',
     ): array {
@@ -87,7 +81,7 @@ final class ArgumentBinder
     private function deliverField(FieldDefinition $field, FieldValue $state, string $method): mixed
     {
         if ($field->shouldAutoCreate($state->fieldMissing)) {
-            return $this->bindChildDto($field->dtoClass, [], $method, $state->sources, $state->path);
+            return $this->bindDto($field->dtoClass, [], $method, $state->sources, $state->path);
         }
         if ($state->preparedValue === null) {
             if (!$field->nullable) {
@@ -97,7 +91,7 @@ final class ArgumentBinder
             return null;
         }
         if ($field->dtoClass !== null) {
-            return $this->bindChildDto(
+            return $this->bindDto(
                 $field->dtoClass, $state->preparedValue, $method, $state->sources, $state->path,
             );
         }
@@ -105,16 +99,6 @@ final class ArgumentBinder
             return $this->deliverList($field, $state, $method);
         }
         return $field->enumClass !== null ? $state->preparedValue : $state->validationValue();
-    }
-
-    private function bindChildDto(
-        string $class,
-        array|stdClass $input,
-        string $method,
-        array $sources,
-        string $path,
-    ): AbstractDto {
-        return $this->bindDto($class, DtoSchema::get($class), $method, $input, $sources, $path);
     }
 
     private function preprocess(
@@ -149,7 +133,7 @@ final class ArgumentBinder
     private function prepareField(
         FieldDefinition $field,
         string $method,
-        array|stdClass|null $input,
+        ?array $input,
         array $sources,
         string $prefix,
     ): FieldValue {
@@ -160,9 +144,8 @@ final class ArgumentBinder
             : ($sources === [ParamFrom::XML] ? $field->xmlKey() : $field->key);
         $path = self::path($prefix, $key);
         if ($input !== null) {
-            $data = (array) $input;
-            $missing = !array_key_exists($key, $data);
-            $value = $data[$key] ?? null;
+            $missing = !array_key_exists($key, $input);
+            $value = $input[$key] ?? null;
         }
         if (!$missing) {
             $value = $this->preprocess($field, $value, $method, $sources, $path);
@@ -187,6 +170,9 @@ final class ArgumentBinder
             }
             throw new ParamValidateFail($method, $sources, $path, $e->messageKey, $e);
         }
+        if ($field->isList && $field->enumClass !== null) {
+            return new FieldValue($sources, $path, $missing, $preparedValue, null, enumList: $field);
+        }
         $validationValue = match (true) {
             $field->enumClass !== null => $field->enumValues($preparedValue),
             $missing || $field->scalarType !== null => $preparedValue,
@@ -210,22 +196,29 @@ final class ArgumentBinder
                 } catch (ConversionFailure $e) {
                     throw new ParamValidateFail($method, $state->sources, $path, $e->messageKey, $e);
                 }
-                $result[] = $this->bindChildDto($field->itemClass, $item, $method, $state->sources, $path);
+                $result[] = $this->bindDto($field->itemClass, $item, $method, $state->sources, $path);
             }
             return $result;
         }
 
-        $values = $state->validationValue();
-        if ($field->scalarType === null && $field->itemGroup === null) {
+        $values = $field->scalarType === null ? $state->validationValue() : $state->preparedValue;
+        if ($field->itemGroup === null) {
+            // 默认列表已在扫描时检查。提交的列表要等整组规则通过后再检查 null。
+            if (!$state->fieldMissing) {
+                try {
+                    $field->assertNoNullItems($values);
+                } catch (ConversionFailure $e) {
+                    throw new ParamValidateFail($method, $state->sources, $state->path . "[$e->index]", $e->messageKey, $e);
+                }
+            }
             return $values;
         }
         foreach ($state->preparedValue as $i => $item) {
-            if ($field->itemGroup !== null) {
-                $entry = new FieldValue($state->sources, $state->path . "[$i]", false, $item, $values[$i]);
-                $failed = $field->itemGroup->firstFailure(new ValidateRequest([$i => $entry], (string) $i));
-                if ($failed) {
-                    throw new ParamValidateFail($method, $entry->sources, $entry->path, $failed);
-                }
+            $value = $field->enumClass !== null ? $item?->value : $values[$i];
+            $entry = new FieldValue($state->sources, $state->path . "[$i]", false, $item, $value);
+            $failed = $field->itemGroup->firstFailure(new ValidateRequest([$i => $entry], (string) $i));
+            if ($failed) {
+                throw new ParamValidateFail($method, $entry->sources, $entry->path, $failed);
             }
             try {
                 $field->assertItem($item);
@@ -233,6 +226,6 @@ final class ArgumentBinder
                 throw new ParamValidateFail($method, $state->sources, $state->path . "[$i]", $e->messageKey, $e);
             }
         }
-        return $field->scalarType === null ? $values : $state->preparedValue;
+        return $values;
     }
 }

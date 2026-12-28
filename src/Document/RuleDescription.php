@@ -23,7 +23,7 @@ final readonly class RuleDescription
 
     public function __construct(array $map = EnglishMap::RULES, private array $overrides = [])
     {
-        $this->templates = $overrides + $map + EnglishMap::RULES;
+        $this->templates = $overrides + $map;
     }
 
     public function describe(?RuleGroup $group, array $fields, ?array $parentSources = null): array
@@ -44,25 +44,31 @@ final readonly class RuleDescription
             $target = $fields[$ref];
             $names[] = $this->label($target, $fields, $parentSources ?? $target->sources);
         }
-        $template = $this->templates[$name] ?? $this->templates[$skip ? 'default.skip' : 'default'];
-        // 内置规则可公开的参数由英文模板确定，语言和业务文案只影响展示。
         $builtIn = isset(EnglishMap::RULES[$name]) && $rule::class === 'EasySwoole\\HttpAnnotation\\Validator\\' . $name;
-        [$params, $tokens] = $this->parameters($rule, $builtIn ? EnglishMap::RULES[$name] : $template, $names);
+        // 缺失的内置说明连同辅助词一起回退，避免一条说明混用两种语言。
+        $map = $builtIn && !isset($this->templates[$name]) ? EnglishMap::RULES : $this->templates;
+        $default = $skip ? '@default.skip' : '@default';
+        $template = $map[$name] ?? $map[$default] ?? EnglishMap::RULES[$default];
+        $separator = $map['@separator'] ?? EnglishMap::RULES['@separator'];
+        // 内置规则可公开的参数由英文模板确定，语言和业务文案只影响展示。
+        $parameterTemplate = $builtIn ? EnglishMap::RULES[$name] : $template;
+        [$params, $tokens] = $this->parameters($rule, $parameterTemplate, $names, $separator);
         if (!isset($this->overrides[$name])) {
+            $unlimited = $map['@unlimited'] ?? EnglishMap::RULES['@unlimited'];
             if ($rule instanceof IsFile) {
                 if ($rule->maxSize === null) {
-                    $tokens['{maxSize}'] = $this->templates['unlimited'];
+                    $tokens['{maxSize}'] = $unlimited;
                 }
                 if ($rule->allowExt === []) {
-                    $tokens['{allowExt}'] = $this->templates['unlimited'];
+                    $tokens['{allowExt}'] = $unlimited;
                 }
             } elseif ($rule instanceof IsUrl && $rule->schemes === []) {
-                $tokens['{schemes}'] = $this->templates['unlimited'];
+                $tokens['{schemes}'] = $unlimited;
             }
         }
         $description = strtr($template, $tokens);
         if ($builtIn && ($rule->strict ?? true) === false) {
-            $description .= $this->templates['loose'];
+            $description .= $map['@loose'] ?? EnglishMap::RULES['@loose'];
         }
         $result = compact('name', 'description', 'params');
         if ($rule instanceof WhenIn || $rule instanceof WhenFieldIn) {
@@ -72,7 +78,7 @@ final readonly class RuleDescription
         return $result;
     }
 
-    private function parameters(object $rule, string $template, array $names): array
+    private function parameters(object $rule, string $template, array $names, string $separator): array
     {
         $params = $tokens = [];
         preg_match_all('/\{(\w+)\}/', $template, $matches);
@@ -87,7 +93,7 @@ final readonly class RuleDescription
             $value = $rule->{$name};
             if ($names && ($name === 'field' || $name === 'fields')) {
                 $params[$name] = $name === 'field' ? $names[0] : $names;
-                $tokens['{' . $name . '}'] = implode($this->templates['separator'], $names);
+                $tokens['{' . $name . '}'] = implode($separator, $names);
             } elseif (!$value instanceof Closure) {
                 $entry = FieldFormat::matchValue($value);
                 $params[$name] = $entry['value'];

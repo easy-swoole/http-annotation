@@ -137,6 +137,8 @@ class PreferencesController extends AnnotationController
 
 只用一次的判断可直接使用上面的 `Func`。需要复用规则名或消息时，普通规则继承 `Validator\AbstractInterface\AbstractValidator`，跳过条件实现同目录的 `SkipConditionInterface`。`ValidateRequest` 位于 `Validator`，提供本节列出的只读查询。下面两个业务类不计入内置规则数量。
 
+自定义规则名请避开内置规则名和[文档保留的 `@` 前缀](document.md#templates)。失败时，框架先筛选 `public readonly` 配置，再读取它们的值，不会为了构造异常而读取其他公开属性的 getter。
+
 **自定义验证器的构造约定。** 没有额外配置时直接继承父类构造器。自行声明构造器时，开发者须调用 `parent::__construct($errorMsg)` 初始化消息属性，即使未提供文案也传入 `null`。与 `Func` 回调一样，扩展实现由开发者负责。框架不检查属性是否已初始化，不补写消息，也不把扩展实现错误转换为参数校验失败。
 
 <details>
@@ -726,7 +728,7 @@ JSON `"19.90"` 和表单 `amount=19.90` 都保留 `'19.90'`。JSON 数字 `19.90
 | `IsUrl()` | 默认按 `FILTER_VALIDATE_URL` 校验，不另限协议。传 `['https']` 时仅允许 HTTPS，协议名忽略大小写 | 默认接受 `'http://example.com'`，限定后接受 `'https://example.com'` | 默认拒绝 `'example.com'`，限定后拒绝 `'http://example.com'` |
 | `IsIp()` | 默认 `ANY` 接受 IPv4 和 IPv6，`'IPV4'`、`'IPV6'` 只接受相应版本 | 默认接受 `'192.0.2.1'`、`'::1'` | `IsIp('IPV4')` 拒绝 `'::1'`，`IsIp('IPV6')` 拒绝 `'192.0.2.1'` |
 | `IsDomain()` | 域名及顶级域名格式 | `'example.com'` | `'localhost'` |
-| `IsPhoneNumber()` | 11 位手机号，前两位符合 `1[3-9]` | `'13800138000'` | `'12800138000'` |
+| `IsPhoneNumber()` | 11 位手机号，前两位为 13 至 19（`1[3-9]`） | `'13800138000'` | `'12800138000'` |
 | `Length(3)` | 固定字节数或元素数 | `'中'` | `'中文'` |
 | `MinLength(2)` | 至少两个元素 | `[1, 2]` | `[1]` |
 | `MaxLength(2)` | 至多两个字节 | `'ab'` | `'中'` |
