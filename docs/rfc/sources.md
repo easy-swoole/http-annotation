@@ -357,7 +357,7 @@ class PaymentNotifyRequest extends AbstractDto
 | `billing.id` 与 `shipping.id` | 允许，属于不同 DTO 层级实例 |
 | 前置方法和 action 分别读取 JSON 的 `id` | 允许，方法独立绑定，不跨方法查重 |
 
-**HTTP 错误定位。** 保留按外部键构成的字段路径。同一路径在多个来源或方法中出现时，错误信息还应能区分来源和所属方法。例如查询串和请求头的 `id` 分别显示为 `GET.id`、`HEADER.id`，前置方法和 action 同读 `JSON.id` 时标明失败的方法。多来源均缺键时，默认消息按声明顺序列出候选来源。自定义消息原样使用，业务按[绑定错误](binding.md#errors)查询所属方法和来源。来源和方法只用于定位，不改变实际读取键或同级引用名。
+**HTTP 错误定位。** 保留按外部键构成的字段路径。同一路径在多个来源或方法中出现时，错误信息还应能区分来源和所属方法。例如查询串和请求头的 `id` 分别显示为 `GET.id`、`HEADER.id`，前置方法和 action 同读 `JSON.id` 时标明失败的方法。多来源均缺键时，诊断按声明顺序列出候选来源。`formatMessage()` 返回的提示省略这些前缀，业务按[绑定错误](binding.md#errors)读取 `methodName` 和 `source`。来源和方法只用于定位，不改变实际读取键或同级引用名。
 
 XML 属性用 `@` 标记，当前节点文本用 `#text` 标记，例如 `merchant.@id`、`amount.#text`、`products[0].@id`。列表以字段的外部键加下标定位，包装内的元素名不再额外占一层。`@`、`#text` 是 XML 位置的显示方式，不是 `key` 表达式。只有确定来源为 XML 时才使用这两种标记。多来源全部缺键时，各层统一用普通外部键，省略 `key` 的字段用 PHP 字段名。
 
@@ -576,7 +576,7 @@ public function callback(
 | --- | --- |
 | `search` 仅传 `q=book`，另有未声明的 `extra=1` | 位置参数为 `[1, 20, 'book']`，不传入 `extra` |
 | `search(#[Param] string $account, #[Param] int $page = 1)` 只传 `account=A` | 交付 `['A', 1]`。另测将 `$page = 1` 写在 `$account` 前的签名，PHP 将其视为必需形参，反射无默认值时缺页码即交付失败，不恢复 `1` |
-| `search?page=0&pageSize=bad` | `pageSize` 转换失败，规则名为 `null`。`page` 的 `Min` 尚未运行 |
+| `search?page=0&pageSize=bad` | `pageSize` 转换失败，`ruleClass` 为 `null`。`page` 的 `Min` 尚未运行 |
 | `search?page=0&pageSize=50` | 转换全部成功，报告 `page` 的 `Min` 失败 |
 | `range?min-price=2&max-price=10`，再将上限改为 `2` | 先交付整数 `[2, 10]`，第二次在 `max-price` 报 `GreaterThanField` 失败。引用名为 `minPrice` |
 | `detail(#[Param(validate: [new Required()])] int $id = 1)` 缺键 | 默认值不满足 `Required`。显式传 `id=0` 时交付 `[0]` |
@@ -712,7 +712,7 @@ class OrderController extends AnnotationController
 | `?string $id = null` 的 `#[Param]` 声明 `from: [ParamFrom::GET, ParamFrom::COOKIE], treatAsMissing: ['']`，Cookie 含 `id=7` | 查询串缺键时交付 `'7'`，查询串为 `id=` 时交付 `null` |
 | `Api` 或 `OnRequest` 的 `paramFrom` 含 `HEADER` 或 `ROUTE` | 扫描报 `Annotation`，即使未被字段使用。改为在字段上单独指定则合法 |
 | 两种 `paramFrom` 与字段 `from` 分别传 `[]`、`[GET, GET]` 或含非枚举元素的数组 | 均在扫描时报 `Annotation`，指出声明位置 |
-| 三处分别传 `[3 => GET]` 和 `['first' => COOKIE, 2 => GET]` | 规范化为 `[GET]` 和 `[COOKIE, GET]`。必填字段全部缺键时前者 `getSource()` 为 `ParamFrom::GET`，后者为 `null` 且默认消息按 COOKIE、GET 排列 |
+| 三处分别传 `[3 => GET]` 和 `['first' => COOKIE, 2 => GET]` | 规范化为 `[GET]` 和 `[COOKIE, GET]`。必填字段全部缺键时前者 `source` 为 `ParamFrom::GET`，后者为 `null` 且诊断按 COOKIE、GET 排列 |
 | 字段来源为 `[RAW_POST, GET]`、`[ROUTE, GET]` 或 `[FILE, POST]` | 均在扫描时拒绝。不同字段分别使用 `POST` 和 `FILE` 时允许上传 |
 | `x-channel` 提供 `['', 'web']`，读取键为 `X-Channel`，候选顺序为 HEADER、GET，查询串也有值 | 命中首值 `''`。若配置 `treatAsMissing: ['']` 则按缺失处理，不再读取第二个值或查询串 |
 | 同一方法两个字段分别读取 `HEADER.X-Id` 和 `HEADER.x-id` | 扫描失败。改为 `ROUTE.id` 和 `GET.id` 后独立取值 |
@@ -823,7 +823,7 @@ class BatchForm extends AbstractDto
 <a id="xml-cases"></a>
 ## 验收 · XML
 
-以[XML 字段映射](#xml)的订单报文为基准，每行独立变更，其他输入均合法。除多来源对照外，自动绑定 XML 的字段错误断言 `getSource() === ParamFrom::XML`、当前方法名和表中路径，失败后不调用该方法。
+以[XML 字段映射](#xml)的订单报文为基准，每行独立变更，其他输入均合法。除多来源对照外，自动绑定 XML 的字段错误断言 `source === ParamFrom::XML`、当前方法名和表中路径，失败后不调用该方法。
 
 | 输入或声明 | 预期结果 |
 | --- | --- |
@@ -841,10 +841,10 @@ class BatchForm extends AbstractDto
 | `<merchant id="7"><id>8</id></merchant>` 分别映射属性和子元素到两个不同的 PHP 字段，外部键均为 `id` | XML 得到两个值，分别以 `merchant.@id` 和 `merchant.id` 定位。换为 JSON 用法时同层键冲突，扫描失败 |
 | `Param + XmlItem`、`Param + ListItems + XmlAttribute`、`XmlText` 指定 `key`、`XmlItem('')`、同字段使用多个 XML 标记 | 在构建字段声明时抛 `Annotation`，即使首次使用是业务数组校验 |
 | 同层多个 `XmlText`，或同层同时映射 XML 文本与子元素 | `ControllerSchema` 扫描 XML 用法时抛 `Annotation`。单独的 GET 参数与 XML 文本可同时声明 |
-| 空正文、损坏的 XML、含 DTD 或命名空间的报文（包括 `xsi:nil`） | `parse.xml`，路径及规则名为 `null`。另测注释和 CDATA 中仅出现 `<!DOCTYPE` 字样时允许。`<order/>` 能解析，按缺键绑定 |
+| 空正文、损坏的 XML、含 DTD 或命名空间的报文（包括 `xsi:nil`） | `parse.xml`，路径及 `ruleClass` 为 `null`。另测注释和 CDATA 中仅出现 `<!DOCTYPE` 字样时允许。`<order/>` 能解析，按缺键绑定 |
 | 开启或关闭 libxml 内部错误收集，初始无错误，连续提交损坏的 XML | 每次均报 `parse.xml`，收集模式不变，`libxml_get_last_error()` 返回 `false`，错误列表为空。若调用方已收集错误，则不清空已有记录，见[XML 错误缓冲区](../../design.md#isolation) |
 | `<amount>10<discount>1</discount></amount>` | `amount` 报 `input.xml`，不拼接成 `101` |
-| POST 字段 `#[Param(from: [ParamFrom::XML, ParamFrom::GET], key: 'id', validate: [new Required()])] #[XmlAttribute] int $merchantId` | `<r id="bad"/>` 即使有 `?id=3` 仍报 `XML`、`@id`、`type.int`。改为 `<r/>` 且查询串为 `id=bad` 报 `GET`、`id`、`type.int`。两处均缺时返回来源 `null`、路径 `id`、`rule.Required`，默认消息按顺序列出 XML、GET。同级规则引用该字段时文档展示 `XML.@id → GET.id` |
+| POST 字段 `#[Param(from: [ParamFrom::XML, ParamFrom::GET], key: 'id', validate: [new Required()])] #[XmlAttribute] int $merchantId` | `<r id="bad"/>` 即使有 `?id=3` 仍报 `XML`、`@id`、`type.int`。改为 `<r/>` 且查询串为 `id=bad` 报 `GET`、`id`、`type.int`。两处均缺时返回来源 `null`、路径 `id`、`rule.Required`，诊断按顺序列出 XML、GET。同级规则引用该字段时文档展示 `XML.@id → GET.id` |
 | 给订单的 `orderNo` 增加 `NotEmpty` 并提交 `<orderNo/>`，同时在首个商品中重复 `quantity` 节点 | 先在 `products[0].quantity` 报 `input.xml`，未执行 `NotEmpty`。改为单个 `<quantity>bad</quantity>` 时先在 `orderNo` 报 `rule.NotEmpty`，未进入商品的类型转换 |
 | `callback` 仅声明 `RAW_POST`，业务解析器将特殊协议转换为含 `products[0].productId` 的业务数组 | 原文完整交给业务，不创建 `XmlInput`。`OrderInput::validate()` 只读取 PHP 名，错误路径不含 `@`、`#text` 或包装内元素名，来源为 `null` |
 

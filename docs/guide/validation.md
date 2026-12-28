@@ -15,6 +15,7 @@ namespace App\HttpController;
 use EasySwoole\HttpAnnotation\AnnotationController;
 use EasySwoole\HttpAnnotation\Attributes\{Api, ApiGroup, Param, ParamDoc};
 use EasySwoole\HttpAnnotation\Exception\{ParamValidateFail, RequestMethodNotAllow};
+use EasySwoole\HttpAnnotation\Language\ChineseMap;
 use EasySwoole\HttpAnnotation\Validator\{Min, Required};
 
 #[ApiGroup('订单', description: '查询订单，修改备注和通知设置。')]
@@ -33,9 +34,9 @@ final class Order extends AnnotationController
     {
         if ($error instanceof ParamValidateFail) {
             $this->writeJson(422, [
-                'field' => $error->getFieldPath(),
-                'reason' => $error->getMessageKey(),
-            ], '参数错误');
+                'field' => $error->fieldPath,
+                'reason' => $error->messageKey,
+            ], $error->formatMessage(ChineseMap::MESSAGES));
             return;
         }
         if ($error instanceof RequestMethodNotAllow) {
@@ -62,10 +63,10 @@ curl -i 'http://127.0.0.1:9501/order/detail?id=0'
 这次会返回 422，`detail()` 里的业务代码不会执行。
 
 ```json
-{"code":422,"result":{"field":"id","reason":"rule.Min"},"msg":"参数错误"}
+{"code":422,"result":{"field":"id","reason":"rule.Min"},"msg":"id 不能小于 1"}
 ```
 
-响应中的 `field` 是客户端传入的键，`reason` 是错误标识。可逐一尝试下表中的请求。
+响应中的 `field` 是客户端传入的键，`reason` 是错误标识。`formatMessage()` 默认返回英文提示，传入 `ChineseMap::MESSAGES` 可以显示中文，错误标识不变。自定义提示见[错误消息](../rfc/binding.md#errors)。可逐一尝试下表中的请求。
 
 | 请求 | 结果 | 原因 |
 | --- | --- | --- |

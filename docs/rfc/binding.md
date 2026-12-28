@@ -518,7 +518,7 @@ HTTP 绑定的普通形参、根 DTO 和各嵌套层使用同一流程。`SomeDt
 2. **预处理。** 缺键和显式 `null` 跳过处理器。其他值（含 `''`、`0`、`false`、数组和对象）若声明 `preHandler` 则调用一次，以返回值继续。未声明时原样继续。无论结果如何都不再查下一来源。
 3. **只匹配一次。** 缺键不匹配。显式 `null` 和处理器返回的 `null` 在这里同样匹配。先检查 `treatAsMissing`，命中即视为缺键。否则检查 `treatAsNull`，命中则保留键并改为 `null`。这一步产生的 `null` 不再匹配 `treatAsMissing`。匹配使用处理后的实际值，按类型严格比较。目标枚举实例也先经过已声明的处理器和输入匹配，此时不自动取 `->value`。
 4. **确定提交状态并补默认值。** 保留有效缺失标记 `fieldMissing`，DTO 构造时据此登记本层提交键。缺失时直接取[形参顺序与默认值](controller.md#defaults)缓存的默认值，无默认值取 `null`。不对默认值执行预处理、空值匹配或重复转换。形参即使缺失也保留参数位置。
-5. **准备本层的值。** 缺键后仍无值或值为 `null` 时，保留 `fieldMissing` 并以 `null` 参加规则判断。已准备好的默认值不再转换。其余非 `null` 输入按[类型转换](#conversion)转换标量和枚举，或检查当前字段的容器形态。列表先确认结构，只有标量和枚举列表在这一步按原下标转换非 `null` 元素。每个值只转换一次。转换或结构错误立即抛出 `ParamValidateFail`，规则名为 `null`。元素转换失败保留原下标，包括 `0`，例如 `ids[0]` 报 `type.int`。
+5. **准备本层的值。** 缺键后仍无值或值为 `null` 时，保留 `fieldMissing` 并以 `null` 参加规则判断。已准备好的默认值不再转换。其余非 `null` 输入按[类型转换](#conversion)转换标量和枚举，或检查当前字段的容器形态。列表先确认结构，只有标量和枚举列表在这一步按原下标转换非 `null` 元素。每个值只转换一次。转换或结构错误立即抛出 `ParamValidateFail`，`ruleClass` 为 `null`。元素转换失败保留原下标，包括 `0`，例如 `ids[0]` 报 `type.int`。
 6. **执行当前层规则。** 本层全部字段准备成功后，按本层字段顺序执行各字段的规则组。列表级规则及引用该列表的条件共用第 5 步的结果。枚举字段按底层值参加判断，枚举列表按底层值列表参加判断，默认值与显式输入相同。嵌套对象和 DTO 列表此时尚未构造。JSON 与 XML 映射的对象和列表的普通业务校验均使用 PHP 数组。读取时才按需生成数组，不提前绑定子字段。容器形态判断遵循[规则对照表](validation.md#rules)。
 7. **递归绑定并交付。** 按本层字段顺序交付，检查可空性并递归绑定子 DTO。列表按下标顺序逐项处理，当前项成功后才处理下一项。标量、枚举及未指定类型的元素先执行声明的 `ListItems::$validate`，通过或跳过后检查元素交付类型。DTO 列表元素在此时检查对象形态并递归绑定该元素的全部字段。首个失败立即停止，不回写同级解析值。所有字段均可交付后，创建当前 DTO 或按位置传递形参。
 
@@ -588,7 +588,7 @@ class EditNote extends AbstractDto
 
 ### 预处理异常的边界
 
-只捕获调用处理器时抛出的异常。`Swoole\Coroutine\CanceledException`、`Swoole\Coroutine\TimeoutException`、`Swoole\ExitException` 原样传播。其他 `Throwable`（包括参数类型错误、返回类型错误和函数体抛出的异常）统一包装为 `ParamValidateFail`。保留[绑定错误](#errors)定义的方法、来源和字段路径，`getMessageKey()` 为 `input.preHandler`，`getRuleName()` 为 `null`，`getPrevious()` 返回原异常。默认消息不拼入原异常文本。
+只捕获调用处理器时抛出的异常。`Swoole\Coroutine\CanceledException`、`Swoole\Coroutine\TimeoutException`、`Swoole\ExitException` 原样传播。其他 `Throwable`（包括参数类型错误、返回类型错误和函数体抛出的异常）统一包装为 `ParamValidateFail`。保留[绑定错误](#errors)定义的方法、来源和字段路径，`messageKey` 为 `input.preHandler`，`ruleClass` 为 `null`，`getPrevious()` 返回原异常。默认消息不拼入原异常文本。
 
 `input.preHandler` 只标识失败阶段。建议用处理器做输入规范化、解码和转换。若处理器调用外部服务，服务异常也会被包装。业务在 `onException()` 中可根据原异常记录故障并决定响应，组件不指定 HTTP 状态码。
 
@@ -601,9 +601,9 @@ class EditNote extends AbstractDto
 | 声明与输入 | 首个结果 |
 | --- | --- |
 | 普通形参或 DTO 的 `#[Param] array $ids` 收到 `"123"` | 准备阶段失败。当前层所有 `Func`、跳过条件和同级比较的调用次数均为 0 |
-| 普通 `array $ids` 收到 JSON `{}`，显式声明 `IsList` | 准备成功，业务校验失败，规则名为 `IsList` |
+| 普通 `array $ids` 收到 JSON `{}`，显式声明 `IsList` | 准备成功，业务校验失败，`ruleClass` 为 `IsList::class` |
 | `#[Param(validate: [new NotEmpty()])] #[ListItems]`，输入 `{}` 或 `{"0":"bad"}` | 在列表字段报告结构错误，不转换元素，不执行 `NotEmpty` |
-| 同一字段输入 `[]` | 列表形态合法，规则名为 `NotEmpty` |
+| 同一字段输入 `[]` | 列表形态合法，`ruleClass` 为 `NotEmpty::class` |
 | `#[Param] SettingsDto $settings` 收到 `[]` 或字符串 | 在 `settings` 报结构错误。若声明 `treatAsNull: [[]]` 且收到空列表，则先按显式 `null` 处理 |
 | `#[Param] SettingsDto $settings` 收到 `{}` 或缺键 | 本层规则通过后才进入子字段。缺键时自动创建，提交空对象时 `fieldMissing` 为 `false`，仅父 DTO 登记 `settings` |
 | `#[Param(validate: [new Required()])] ?SettingsDto $settings` 显式提交 `null` | 保留 `null` 参加校验，报告 `Required` 失败 |
@@ -686,21 +686,24 @@ class LimitRequest extends AbstractDto
 
 ### 错误定位与消息
 
-`ParamValidateFail` 提供以下查询。业务可按正在绑定的方法和来源处理错误，无需解析消息文本或取得验证器实例。
+捕获 `EasySwoole\HttpAnnotation\Exception\ParamValidateFail` 后，用只读属性定位错误，用 `formatMessage()` 生成给调用方的提示。HTTP 和 `SomeDto::validate($data)` 使用同一个异常类。
 
-| 查询 | 返回值 |
+| 公开只读属性 | 含义 |
 | --- | --- |
-| `getMethodName(): string` | HTTP 返回前置方法或 action 的最终声明名，保留大小写。业务数组校验固定返回 `validate`。递归时沿用入口方法名 |
-| `getSource(): ?ParamFrom` | 业务数组校验始终返回 `null`。HTTP 返回实际命中的来源。解析或上传失败返回发生错误的来源。全部缺键时，只有一个候选就返回该来源，有多个候选则返回 `null` |
-| `getFieldPath(): ?string` | HTTP 用外部键，业务数组校验用 PHP 属性名，按[外部键](sources.md#keys)区分字面键和嵌套路径，保留下标，如 `items[1].amount`、`products[0].@id`、`amount.#text`，不含来源前缀。整份正文无法解析等无法定位字段的情况返回 `null` |
-| `getRuleName(): ?string` | 实际失败规则的 `ruleName()`，分支内返回具体规则名。解析、预处理、转换、结构或最终交付错误返回 `null` |
-| `getMessage(): string` | 返回按本节“默认消息与语言选择”确定的最终文案，适用于所有绑定失败 |
-| `getMessageKey(): string` | 稳定的失败原因标识，独立于语言和自定义文案。例 `rule.Min`、`input.preHandler`、`type.int` |
-| `getPrevious(): ?Throwable` | 包装处理器异常时返回原始异常，供后端排查。不要将异常链直接返回客户端 |
+| `string $methodName` | 前置方法或 action 的最终声明名，保留大小写。业务数组固定为 `validate`。递归时沿用入口方法名 |
+| `?ParamFrom $source` | HTTP 实际命中或解析失败的来源。全部缺键时仅有一个候选则使用该来源，多候选或业务数组为 `null` |
+| `?string $fieldPath` | HTTP 使用[外部键](sources.md#keys)，业务数组用 PHP 属性名。保留下标和 XML 位置，如 `items[1].amount`、`products[0].@id`、`amount.#text`，不含来源。整份正文解析失败为 `null` |
+| `string $messageKey` | 与文案无关的失败原因，如 `rule.Min`、`type.int` |
+| `?string $ruleClass` | 实际失败规则的完整类名。分支内报告具体规则，其他阶段失败为 `null` |
+| `array $ruleParams` | 失败时规则的 `public readonly` 配置快照，只含标量、`null` 及由这些值组成的数组。不含 `errorMsg`、`Func` 回调或对象。非规则失败为 `[]` |
 
-HTTP 来源按本次读取确定。显式 `null`、命中 `treatAsMissing` 或 `treatAsNull` 仍能定位最先命中的来源。嵌套字段和列表元素沿用根字段的来源，包括在自动创建的对象中检查必填子字段时。若根字段在多个候选中均缺失，根与自动创建的子字段均返回 `getSource() === null`，路径按[外部键](sources.md#keys)使用普通外部键。单一 XML 来源缺键仍按 XML 位置定位。来源自身抛出的异常仍按[失败边界](../../RFC.md#boundary)原样传播。多个候选均缺键时，候选列表只用于默认诊断。嵌套字段与列表项沿用父字段的有效来源，`getSource()` 始终只返回单个来源或 `null`。
+`ParamValidateFail` 继承 `RuntimeException`。绑定器调用 `__construct(string $methodName, array $sources, ?string $fieldPath, string|AbstractValidator $reason, ?Throwable $previous = null)`，传入消息键或失败规则。`getPrevious()` 保留原异常，供后端排查。内置提示不回显密码、会话或报文等输入值。业务按需输出字段和提示，不要直接返回异常链或整份配置。
 
-框架不为类型错误创建验证器，不提供字段级 `typeErrorMsg`。默认消息不回显实参值，包括密码、会话、私钥及原始报文。以下用例假设 `pay` 方法从 JSON 绑定 `PaymentRequest`，分别断言字段路径、规则名、消息键和最终文案。
+- `getMessage()` 提供默认英文诊断。HTTP 字段错误带方法和来源，正文解析失败只显示一次格式名。业务数组校验没有 HTTP 前缀。
+- `formatMessage(array $map = []): string` 返回不带方法和来源的客户端提示。按消息键先查指定表，再查 `EnglishMap::MESSAGES`。两者都没有该键时，先用指定表的 `default`，再用英文 `default`。
+- 规则显式声明的 `errorMsg` 在两种输出中均优先原样返回，不替换占位符或追加前缀。需要按请求切换语言时，省略该规则的 `errorMsg`。
+
+假设 `pay` 方法从 JSON 绑定下列 DTO。
 
 ```php
 class PaymentRequest extends AbstractDto
@@ -715,84 +718,68 @@ class PaymentRequest extends AbstractDto
 }
 ```
 
-| JSON 输入 | `getFieldPath()` | `getRuleName()` | `getMessageKey()` | `getMessage()` |
+| JSON 输入 | `fieldPath` | `ruleClass` | `messageKey` | `getMessage()` |
 | --- | --- | --- | --- | --- |
-| `{}` 或 `{"amount":null}` | `amount` | `Required` | `rule.Required` | 请输入订单金额 |
-| `{"amount":"abc"}` | `amount` | `null` | `type.int` | `[pay] JSON.amount 必须为整数` |
-| `{"amount":"0"}` | `amount` | `Min` | `rule.Min` | 订单金额必须大于 0 |
-| `{"amount":10001}` | `amount` | `Max` | `rule.Max` | 订单金额不能超过 10000 |
-| `{` | `null` | `null` | `parse.json` | `[pay] JSON 格式错误` |
+| `{}` 或 `{"amount":null}` | `amount` | `Required::class` | `rule.Required` | 请输入订单金额 |
+| `{"amount":"abc"}` | `amount` | `null` | `type.int` | `[pay] JSON.amount must be an integer` |
+| `{"amount":"0"}` | `amount` | `Min::class` | `rule.Min` | 订单金额必须大于 0 |
+| `{"amount":10001}` | `amount` | `Max::class` | `rule.Max` | 订单金额不能超过 10000 |
+| `{` | `null` | `null` | `parse.json` | `[pay] Invalid JSON format` |
 
-去掉 `amount` 全部规则后，缺键和显式 `null` 均在交付时失败，`getRuleName()` 均为 `null`，消息键分别为 `field.missing` 和 `field.null`。
+金额为 `0` 时，`ruleParams` 是 `['min' => 1]`。去掉全部规则后，缺键和显式 `null` 均在交付时失败，`ruleClass` 为 `null`，消息键分别为 `field.missing` 和 `field.null`。
 
 ### 多来源字段的错误定位
 
-| 根字段的读取结果 | 传给子层及列表元素的 `sources` | `getSource()` | 默认诊断 |
+HTTP 中显式 `null`、`treatAsMissing` 和 `treatAsNull` 均保留首次命中的来源。子字段与列表元素沿用根字段的来源，自动创建的子对象也一样。
+
+| 根字段的读取结果 | 传给子层及列表元素的 `sources` | `source` | 默认诊断 |
 | --- | --- | --- | --- |
 | GET 缺键，JSON 命中 | `[JSON]` | `JSON` | 只标 JSON |
 | 仅 XML，字段缺失 | `[XML]` | `XML` | 保留子字段的 XML 位置 |
 | GET、JSON 都缺键 | `[GET, JSON]` | `null` | 按声明顺序列出候选，子字段用普通外部键 |
 | `validate()` | `[]` | `null` | 仅有 PHP 属性路径，无 HTTP 来源 |
 
-### 默认消息与语言选择
-
-运行时只在失败时解析错误消息。`ValidationMessage::MAP` 按失败原因提供默认模板。先取实际失败规则显式声明的 `errorMsg`，直接返回原文，不替换占位符。没有显式文案时，优先取业务为该键提供的模板，缺少该键才取框架默认模板。解析、预处理、转换、结构和最终交付错误直接从模板开始查找。文案选择不改变 `getMessageKey()`，键中不含来源、字段路径、状态码或输入值。
-
-HTTP 默认消息以 `[方法名]` 开头。字段错误在 `{field}` 中标明来源和路径。整份正文解析失败时只显示一次格式名，例如 `[pay] XML 格式错误`。业务模板和显式 `errorMsg` 不自动添加这些标记。
-
-| 消息键 | 场景 | 默认模板示例 |
-| --- | --- | --- |
-| `rule.<ruleName>` | 仅显式规则失败，分支内使用具体规则名 | `rule.Min` 对应 `{field} 不能小于 {min}` |
-| `parse.json`、`parse.xml` | 正文无法解析或根结构不合法。XML 含 DTD、命名空间、`xsi:nil` 等不支持的文档结构时也使用 `parse.xml`，路径为 `null` | `JSON 格式错误`、`XML 格式错误` |
-| `input.xml` | 可定位的 XML 映射错误，例如同一普通字段收到多个节点、包装节点重复或读取的字段含混合内容 | `参数 {field} 的 XML 结构不合法` |
-| `input.upload` | 文件上传失败 | `文件 {field} 上传失败` |
-| `input.preHandler` | 字段预处理失败 | `参数 {field} 在预处理阶段失败` |
-| `type.int`、`type.float`、`type.string`、`type.bool` | 标量无法交付 | `type.int` 对应 `{field} 必须为整数` |
-| `type.enum` | 底层值没有对应成员或传入其他枚举成员 | `{field} 必须为有效的枚举值` |
-| `type.array`、`type.list`、`type.object` | 数组、列表或对象类型与形态错误 | `type.list` 对应 `{field} 必须为列表` |
-| `field.missing`、`field.null` | 缺失后无法交付、显式空值不允许 | `缺少参数 {field}`、`{field} 不允许为 null` |
-
-XML 绑定错误沿用当前方法名和实际来源 `ParamFrom::XML`。先检查文档与根结构，失败报 `parse.xml`。读取字段时，普通节点或包装节点重复报 `input.xml`。包装内的元素名称或内容不符报 `type.list`。其他字段含混合内容、标量含子元素时用 `input.xml`。对象或普通数组仅收到不允许的纯文本时分别用 `type.object`、`type.array`。上述错误的规则名均为 `null`。成功映射后的转换错误、业务规则失败沿用对应的类型键、规则名和消息键。
-
-业务数组校验的 `$messages` 是本次调用的消息键到模板的映射（`array<string, string>`）。优先级依次为规则显式 `errorMsg`、`$messages` 中该键的模板、`ValidationMessage::MAP`。根字段、嵌套 DTO、列表元素及分支共用本次配置，未覆盖的键逐项使用默认模板。不同调用互不影响，消息表不写入 DTO 或扫描缓存。失败直接向调用方抛出异常，不调用控制器的 `validationMessages()` 或 `onException()`，不显示 HTTP 来源或候选列表。
-
-<a id="placeholders"></a>
-**错误消息与文档说明的占位符。** 以 `amount` 上的 `GreaterThanField('minAmount')` 为例，关联字段的外部键为 `min_amount`。错误消息可写 `{field} 必须大于 {other}`，文档说明可写 `必须大于 {field}`。
-
-| 占位符 | 验证失败消息 | [规则说明模板](document.md#templates) |
-| --- | --- | --- |
-| `{field}` | 当前失败字段路径，如 `items[0].amount`。HTTP 默认消息另标明来源 | 关联字段的外部位置，如 `min_amount` |
-| `{other}` | 规则配置的单个关联字段 PHP 名，如 `minAmount` | 不使用 |
-| `{fields}` | 规则配置的多个关联字段 PHP 名，按 JSON 数组展示 | 多个关联字段的外部位置，用顿号分隔 |
-
-规则模板还可引用 `{min}`、`{max}` 等配置。`Func` 等自定义规则没有专用模板时，使用通用规则失败消息，仍保留实际规则键。
-
-只格式化所选模板实际引用的规则参数。字符串原样插入，数字、布尔值、`null` 和数组按 JSON 展示，保留 `0` 与 `0.0` 的区别。参数无法编码时，整条消息改用 `{field} 校验失败`，沿用默认消息的方法和来源标记。仍抛出 `ParamValidateFail`，保留字段路径、规则名和消息键。没有更早的异常时，`getPrevious()` 返回编码产生的 `JsonException`。显式 `errorMsg` 不参与格式化。
+### 消息键与语言选择
 
 ```php
-final class OrderMessages
-{
-    public const EN = [
-        'type.int' => '{field} must be an integer',
-        'rule.Min' => '{field} must be at least {min}',
-        'input.preHandler' => 'Invalid input for {field}',
-    ];
-}
+use EasySwoole\HttpAnnotation\Exception\ParamValidateFail;
+use EasySwoole\HttpAnnotation\Language\ChineseMap;
 
-abstract class OrderApi extends AnnotationController
-{
-    protected function validationMessages(): array
-    {
-        return $this->request()->getHeaderLine('X-Language') === 'en'
-            ? OrderMessages::EN
-            : [];
-    }
+try {
+    PaymentRequest::validate(['amount' => 'abc']);
+} catch (ParamValidateFail $e) {
+    echo $e->formatMessage(), PHP_EOL;                     // amount must be an integer
+    echo $e->formatMessage(ChineseMap::MESSAGES), PHP_EOL; // amount 必须为整数
+    $map = ['type.int' => '{path} 请填写整数'] + ChineseMap::MESSAGES;
+    echo $e->formatMessage($map), PHP_EOL;                 // amount 请填写整数
 }
 ```
 
-`AnnotationController::validationMessages(): array` 默认返回 `[]`。仅在失败且需要模板时调用。按当前请求选语言，无需为每次成功绑定合并消息表。控制器提供的模板、替换后的消息和异常均不能进入 Worker 的定义缓存。示例中 `X-Language: en` 时，非法整数字段使用英文模板。`PaymentRequest` 上显式声明的 `Min` 消息仍为“订单金额必须大于 0”。
+同一异常可多次格式化，`getMessage()`、`getPrevious()` 和只读属性保持不变。语言表和格式化结果不写入 DTO 或扫描缓存。内置模板见 [EnglishMap](../../src/Language/EnglishMap.php) 和 [ChineseMap](../../src/Language/ChineseMap.php) 的 `MESSAGES`。
 
-文档按[请求文档](document.md#request)读取规则配置，不读取 `errorMsg`、`ValidationMessage::MAP`、`validationMessages()` 或业务数组校验的 `$messages`。上例 `amount` 的说明为“订单金额，单位为分”，约束为“必须提交且不能为 null、最小值为 1、最大值为 10000”。修改报错文案不会改变这些约束。在线调试失败时展示服务器实际返回的响应。
+| 消息键 | 场景 |
+| --- | --- |
+| `rule.<ruleName>` | 显式规则失败，分支内使用实际失败规则的 `ruleName()` |
+| `parse.json`、`parse.xml` | 正文无法解析或根结构不合法，含不支持的 XML DTD、命名空间及 `xsi:nil` |
+| `input.xml`、`input.upload`、`input.preHandler` | XML 字段映射错误、文件上传失败、字段预处理失败 |
+| `type.int`、`type.float`、`type.string`、`type.bool`、`type.enum` | 标量转换失败、枚举底层值无对应成员或传入其他枚举成员 |
+| `type.array`、`type.list`、`type.object` | 数组、列表或对象的类型或形态错误 |
+| `field.missing`、`field.null` | 缺失后无法交付、显式空值不允许 |
+
+[XML 字段映射](sources.md#xml)中普通节点或包装节点重复、混合内容、标量含子元素报 `input.xml`。包装内元素名称或内容不符报 `type.list`。对象或普通数组仅收到不允许的纯文本时分别报 `type.object`、`type.array`。成功映射后按常规转换和校验规则报告错误。
+
+<a id="placeholders"></a>
+**错误消息与文档说明的占位符。** 以 `amount` 上的 `GreaterThanField('minAmount')` 为例，关联字段的外部键为 `min_amount`。错误消息可写 `{path} 必须大于 {field}`，文档说明可写 `必须大于 {field}`。
+
+| 占位符 | 验证失败消息 | [规则说明模板](document.md#templates) |
+| --- | --- | --- |
+| `{path}` | 当前失败字段路径，如 `items[0].amount`。无路径时为空串 | 不使用 |
+| `{field}` | 规则配置的单个关联字段 PHP 名，如 `minAmount` | 关联字段的外部位置，如 `min_amount` |
+| `{fields}` | 多个关联字段 PHP 名，按 JSON 数组展示 | 多个关联字段的外部位置，按语言表的分隔符连接 |
+
+其他配置按属性名引用，如 `{min}`、`{max}`。失败消息只格式化模板实际引用的配置。字符串原样插入，数字、布尔值、`null` 和数组按 JSON 展示，保留 `0` 与 `0.0` 的区别。编码失败时改用当前表的 `default`，缺少时使用英文通用提示。生成默认诊断时若没有更早的异常，`getPrevious()` 保留该 `JsonException`。捕获后再选模板不改变异常链。
+
+文档使用独立的 `RULES`，修改 `errorMsg` 或 `MESSAGES` 均不改变规则说明。在线调试展示服务器实际返回的响应。
 
 ### 在同一控制器区分鉴权参数和业务参数
 
@@ -802,12 +789,12 @@ abstract class OrderApi extends AnnotationController
 protected function onException(\Throwable $throwable): void
 {
     if ($throwable instanceof ParamValidateFail) {
-        if ($throwable->getMethodName() === 'checkLogin') {
+        if ($throwable->methodName === 'checkLogin') {
             $this->writeJson(401, null, '请重新登录');
             return;
         }
 
-        $this->writeJson(422, null, $throwable->getMessage());
+        $this->writeJson(422, null, $throwable->formatMessage(ChineseMap::MESSAGES));
         return;
     }
 
@@ -815,10 +802,10 @@ protected function onException(\Throwable $throwable): void
 }
 ```
 
-| 输入 | `getMethodName()` | `getSource()` | `getFieldPath()` | `getRuleName()` | 响应 |
+| 输入 | `methodName` | `source` | `fieldPath` | `ruleClass` | 响应 |
 | --- | --- | --- | --- | --- | --- |
-| 缺少 Cookie，查询串有 `token` | `checkLogin` | `COOKIE` | `token` | `Required` | 401 |
-| 会话有效，查询串缺少 `token` | `detail` | `GET` | `token` | `Required` | 422 |
+| 缺少 Cookie，查询串有 `token` | `checkLogin` | `COOKIE` | `token` | `Required::class` | 401 |
+| 会话有效，查询串缺少 `token` | `detail` | `GET` | `token` | `Required::class` | 422 |
 | 会话有效，查询串传 `token[]=a` | `detail` | `GET` | `token` | `null` | 422 |
 
 <a id="enum-cases"></a>
@@ -830,7 +817,7 @@ protected function onException(\Throwable $throwable): void
 | --- | --- |
 | 普通形参和 DTO 属性分别用 `ListItems(OrderStatus::class)`、`ListItems(type: OrderStatus::class)`，另以 `OrderItemDto::class` 和 `ParamType::INT` 重测 | 位置参数与具名参数得到相同的字段定义和交付结果。枚举与整数元素可加 `validate`。`type: 'int'`、无值枚举、`BackedEnum` 接口和普通非 DTO 类均在扫描时拒绝 |
 | `x-channel: alipay`，查询 `status=1` 或省略 `status` | 前置方法收到 `PayChannel::Alipay`。放行后 action 分别收到 `Paid`、`Pending`。改为 `Alipay` 则前置绑定报 `type.enum`，两个方法都未调用 |
-| 整数枚举输入 `' 1 '`、`'+1'`、`'01'`、`false`、`99` | 前两项得到 `Paid`，中间两项报 `type.int`，最后一项报 `type.enum`。失败时规则名为 `null`，本层 `Func` 调用次数为 0 |
+| 整数枚举输入 `' 1 '`、`'+1'`、`'01'`、`false`、`99` | 前两项得到 `Paid`，中间两项报 `type.int`，最后一项报 `type.enum`。失败时 `ruleClass` 为 `null`，本层 `Func` 调用次数为 0 |
 | 字符串枚举成员值为 `'1'`、`''`，分别传整数 `1`、空串、`false` | 前两项匹配对应成员，最后一项报 `type.string`。空串若先命中 `treatAsMissing` 则走缺键流程 |
 | 同一有限浮点数分别传给普通 `string` 字段和字符串枚举字段 | 枚举按普通字段转换得到的字符串匹配。测试使用当前 PHP `precision` 下的转换结果，不写死小数位数 |
 | `?OrderStatus $status = null`，分别缺键、传 `null`、传 `'0'` | `FILTER_PROVIDED` 分别导出 `[]`、`['status' => null]`、`['status' => 0]`。若改为 `OrderStatus $status = OrderStatus::Pending`，缺键时同级规则读到 `0`，`hasSet()` 仍为 `false`。非可空且无默认值、无规则时，前两种分别报 `field.missing`、`field.null` |

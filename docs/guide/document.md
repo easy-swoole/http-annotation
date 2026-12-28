@@ -13,6 +13,7 @@
 use App\HttpController\Order;
 use EasySwoole\HttpAnnotation\AnnotationChecker;
 use EasySwoole\HttpAnnotation\Document\Document;
+use EasySwoole\HttpAnnotation\Language\ChineseMap;
 
 require __DIR__ . '/vendor/autoload.php';
 
@@ -22,6 +23,7 @@ AnnotationChecker::check($path);
 $document = new Document($path);
 $config = $document->getConfig();
 $config->setProjectName('订单服务');
+$config->setRuleDescriptions(ChineseMap::RULES);
 $config->setDescription('查询订单无需登录。预览修改时，请在 X-Demo-Session 请求头填写 demo。');
 $config->setPathMap([
     Order::class => ['update' => '/orders/{id}'],
@@ -29,6 +31,8 @@ $config->setPathMap([
 
 file_put_contents(__DIR__ . '/public/api.html', $document->scan2Html());
 ```
+
+`setRuleDescriptions(ChineseMap::RULES)` 让参数表用中文解释验证规则。省略这一行就使用英文。它不影响第 3 章的错误响应。
 
 `Router.php` 负责让服务识别 `/orders/42`。`setPathMap()` 告诉文档该显示 `/orders/{id}`，调试时用输入的编号替换占位符。只配置文档不会注册路由。
 
@@ -77,7 +81,7 @@ use EasySwoole\HttpAnnotation\Bean\Example\{JsonResponseExample, RequestExample}
     title: '编号小于 1',
     request: new RequestExample(query: ['id' => 0]),
     response: new JsonResponseExample(
-        body: ['code' => 422, 'result' => ['field' => 'id', 'reason' => 'rule.Min'], 'msg' => '参数错误'],
+        body: ['code' => 422, 'result' => ['field' => 'id', 'reason' => 'rule.Min'], 'msg' => 'id 不能小于 1'],
         statusCode: 422,
     ),
 )]

@@ -114,7 +114,7 @@ HTTP Router 决定 URL 是否匹配，字段必填只描述进入控制器后的
 
 ### 按规则组生成说明
 
-`Document\RuleDescription` 只读访问扫描后的 `RuleGroup`。字段规则与 `ListItems::$validate` 分别展示。每组先列出跳过条件，任一命中只结束本组。再按原顺序列出普通规则和分支，分别保留 `then`、`else` 的条件和子组。只声明 `else` 时写明未命中的条件。分支之后的规则仍列在外层。文档遍历两个分支，不调用 `select`、`shouldSkip` 或 `validate`。
+`Document\RuleDescription` 只读访问扫描后的 `RuleGroup`。字段规则与 `ListItems::$validate` 分别展示。每组先列出跳过条件，任一命中只结束本组。再按原顺序列出普通规则和分支，分别保留 `then`、`else` 的条件和子组。只声明 `else` 时写明未命中的条件。分支之后的规则仍列在外层。文档遍历两个分支，不调用 `select`、`shouldSkip` 或 `validate`。本节以 `ChineseMap::RULES` 展示中文说明。
 
 | 声明 | 客户端看到的约束 |
 | --- | --- |
@@ -132,11 +132,13 @@ HTTP Router 决定 URL 是否匹配，字段必填只描述进入控制器后的
 <a id="templates"></a>
 ### 规则说明模板
 
-`RuleDescription::MAP` 按 `ruleName()` 保存内置说明，例如 `Min` 对应“最小值为 {min}”。内置规则按默认模板的占位符确定可公开的 `params`。对内置规则，`Config::setRuleDescriptions(array $templates)` 只替换当前文档的展示文案，省略占位符仍保留对应参数，新增占位符也不扩大公开范围。自定义规则按用户配置的模板提取参数，无需实现文档接口。
+`Config::setRuleDescriptions(array $map = EnglishMap::RULES, array $overrides = []): void` 只设置当前文档的规则说明。按 `ruleName()` 依次查找业务覆盖、指定语言表和英文同名条目。仍未命中时，普通规则使用 `default`，跳过条件使用 `default.skip`。`getRuleDescriptions()` 返回配置好的 `RuleDescription` 实例。切换语言不改变 HTML 界面、字段描述或接口错误响应。
+
+内置规则按 `EnglishMap::RULES` 的占位符确定可公开的 `params`。例如 `Min` 的英文模板是 `Must be at least {min}`，中文模板是“最小值为 {min}”。覆盖说明时省略 `{min}` 仍保留下限，新增占位符也不扩大公开范围。自定义规则按实际采用的模板提取参数，无需实现文档接口。
 
 只读取上述占位符引用的 `public readonly` 配置，不访问私有属性。`errorMsg`、回调和子组不作为模板参数。动态时间阈值保留声明的表达式。同级引用按[请求文档](#request)展示外部键。
 
-内置默认说明把 `IsFile` 的 `maxSize: null`、`allowExt: []` 以及 `IsUrl` 的 `schemes: []` 显示为“不限”。`maxSize: 0` 仍显示为 `0`。结构化 `params` 和业务模板保留原值，其他规则的 `null` 和 `[]` 仍按原义展示。
+未在 `$overrides` 覆盖对应规则时，内置说明把 `IsFile` 的 `maxSize: null`、`allowExt: []` 以及 `IsUrl` 的 `schemes: []` 显示为 `unrestricted`（中文为“不限”）。`maxSize: 0` 仍显示为 `0`。结构化 `params` 和业务覆盖模板保留原值，其他规则的 `null` 和 `[]` 仍按原义展示。
 
 字段示例沿用 `normalizeExamples()` 和 `text()`。公开的规则比较值、`treatAsMissing` 和 `treatAsNull` 使用 `matchValue()`。`params` 保留结构化值，模板插入对应的展示文本。HTML 直接使用生成的文本，避免前端把 `0.0` 显示为 `0`。
 
@@ -668,12 +670,13 @@ echo $document->scan2Html();
 use App\HttpController\OrderController;
 use EasySwoole\HttpAnnotation\Bean\Description\Markdown;
 use EasySwoole\HttpAnnotation\Document\Document;
+use EasySwoole\HttpAnnotation\Language\ChineseMap;
 
 $document = new Document(EASYSWOOLE_ROOT . '/App/HttpController/OrderController.php');
 $document->getConfig()->setProjectName('订单服务');
 $document->getConfig()->setHost('https://api.example.com');
 $document->getConfig()->setDescription(new Markdown(__DIR__ . '/docs/introduction.md'));
-$document->getConfig()->setRuleDescriptions([
+$document->getConfig()->setRuleDescriptions(ChineseMap::RULES, [
     'Min' => '至少为 {min}',
     'MerchantAccount' => '商户账号应为 {prefix} 加六位数字',
 ]);
@@ -765,7 +768,7 @@ $match['text'];  // [OrderStatus::Paid, 1, "1", "OrderStatus::Paid"]
 
 ### 文档数据的读取示例
 
-下面给出一个完整的 `ApiDto` 导出值，供自定义页面和测试读取。假设 `Catalog::list` 无前置字段，唯一形参是 `#[Param(validate: [new Min(1)])] int $page`，另有 `#[ApiResponse(ResponseType::BOOL, statusCode: 200, contentType: ContentType::JSON)]`。业务仍自行写入响应。
+下面给出使用默认英文规则说明时的完整 `ApiDto` 导出值，供自定义页面和测试读取。假设 `Catalog::list` 无前置字段，唯一形参是 `#[Param(validate: [new Min(1)])] int $page`，另有 `#[ApiResponse(ResponseType::BOOL, statusCode: 200, contentType: ContentType::JSON)]`。业务仍自行写入响应。
 
 ```json
 {
@@ -781,7 +784,7 @@ $match['text'];  // [OrderStatus::Paid, 1, "1", "OrderStatus::Paid"]
         "preHandler": false, "treatAsMissing": [], "treatAsNull": [],
         "required": "required", "autoCreate": false, "xml": null,
         "skipRules": [],
-        "rules": [{"name": "Min", "description": "最小值为 1", "params": {"min": 1}}],
+        "rules": [{"name": "Min", "description": "Must be at least 1", "params": {"min": 1}}],
         "fields": [], "items": null
       }
     ]
@@ -820,7 +823,7 @@ foreach ($api->request['fields'] as $field) {
 }
 ```
 
-对上例断言输出依次为 `list GET page`、`最小值为 1`，响应根类型是 `bool`，没有自动添加 `code`、`result` 或 `msg`。将 `Min` 的运行时错误文案改为自定义文本，以上结果保持不变。
+对上例断言输出依次为 `list GET page`、`Must be at least 1`，响应根类型是 `bool`，没有自动添加 `code`、`result` 或 `msg`。将 `Min` 的运行时错误文案改为自定义文本，以上结果保持不变。
 
 <a id="cases"></a>
 ## 验收 · 文档与调试
@@ -877,7 +880,7 @@ foreach ($api->request['fields'] as $field) {
 | 搜索仅出现在分组说明中的词，另测项目说明 | 仅匹配相应说明页。两个 HTTP 200 报文分别标题为支付成功与余额不足，均只标 `HTTP 200` |
 | [文档生成](#paths)通道详情依次填写 `123`、`0`、留空 | 分别请求 `/passage/detail/123.html`、`/passage/detail/0.html`。留空时提示填写，不发送。移除映射后允许手填实际路径 |
 | [多来源示例](sources.md#mixed) `User::detail` 映射到 `/users/{id}`，填写 `ROUTE.id=100` 和 `GET.id=200` | 发出 `GET /users/100?id=200`，分别交付整数 `100` 和 `200`，不使用 PHP 形参名替换占位符 |
-| [外部键](sources.md#keys)的两个字段均声明为 `string`，JSON 字面键 `user.name` 与嵌套的 `user` 下的 `name` 同时出现 | 两个输入分别填 `A` 和 `B`，发出 `{"user.name":"A","user":{"name":"B"}}`。逐一改为 `false`，`getFieldPath()` 分别为 `["user.name"]` 和 `user.name` |
+| [外部键](sources.md#keys)的两个字段均声明为 `string`，JSON 字面键 `user.name` 与嵌套的 `user` 下的 `name` 同时出现 | 两个输入分别填 `A` 和 `B`，发出 `{"user.name":"A","user":{"name":"B"}}`。逐一改为 `false`，`fieldPath` 分别为 `["user.name"]` 和 `user.name` |
 | [前置方法示例](controller.md#hooks) `FormOrders::profile`，表单填写有效的 `admin_session` | 浏览器未携带同名 Cookie 时命中 POST。携带同名空 Cookie 时命中 COOKIE 并在 `Length` 失败。页面展示候选顺序，不提供 Cookie 覆盖框 |
 | 前置方法和 action 各自默认读 JSON，同读 `id`，分别要求 `string` 和 `int`。另有两个字段分别读 `HEADER.X-Id` 与 `HEADER.x-id` | 调试页提供一个正文输入和一个请求头输入，各自保留两组要求。原文 `{"id":"7"}` 只发一次，正文分别交付 `'7'` 和 `7`。豁免后只展示 action 的要求 |
 | 非可空 `settings` 缺键自动创建，子字段 `language` 必填 | 参数表标明外层自动创建及子字段必填，实际省略仍在 `settings.language` 失败。加外层 `Required` 后直接在 `settings` 失败 |
@@ -908,13 +911,14 @@ foreach ($api->request['fields'] as $field) {
 | [前置方法示例](controller.md#hooks)继承的 `checkLogin`、豁免它的 `login`，再重写前置方法且只保留运行时注解 | 继承时 `admin_session` 展示“后台登录会话”，豁免时整个输入消失。重写后仍有字段与约束，说明为空。DTO 同名属性重写同样只看最终声明 |
 | 在未标记 `Param` 的辅助属性上声明 `ParamDoc`，另在请求字段用 `Text` 指向不存在的文件 | 辅助属性不出现在请求文档。请求字段只在生成文档时报告读取失败，HTTP 扫描、`AnnotationChecker` 和绑定均不读取文件 |
 | 将[响应文档](#description)订单明细的 `quantity` 示例改为 `0`，接口 Markdown 同时列出损坏的 JSON 和结构不同的失败响应 | 文档保留 `0`、`Min(1)` 约束及两段原文。实际下单时，其余输入合法但 `items[0].quantity` 为 `0`，仍报 `Min`。另测损坏的 JSON，仍报 `parse.json` |
+| `Min(1)` 分别使用默认配置、`ChineseMap::RULES`、只含 `Max` 的表和[订单文档](#output)的业务覆盖 | 依次展示 `Must be at least 1`、“最小值为 1”、`Must be at least 1`、“至少为 1”。四次的 `params` 都是 `{"min":1}` |
 | [绑定错误](binding.md#errors) `PaymentRequest` 先改写 `Min` 的 `errorMsg`，再将文档模板覆盖为不含占位符的“金额不得低于下限” | 前者只改变失败消息，后者只改变规则说明。两次生成的 `Min` 规则的 `params` 均为 `{"min":1}`，字段描述、上界和消息键均不变 |
 | [规则组](validation.md#groups)两种 `mode=0` 的条件必填、`RateLimitRequest` 的分支内跳过 | 文档区分实际设置与补入默认值。`mode=1` 且值为 `1001` 时仅跳过分支内的 `Max(500)`，外层 `Max(1000)` 仍展示且运行时失败 |
 | 同级引用 | `range` 仍展示 `min-price`。[外部键](sources.md#keys)的 `GET.id` 和 `HEADER.id` 同层存在时，分别引用两者的比较规则应展示对应的来源和键。两处实际读取键仍为 `id` |
 | 同一字段按 `[XML, GET]` 读取 `XmlAttribute` 标注的 `id`，另测 `[GET, XML]` 读取 `XmlText` 标注的 `amount` | 字段标题分别为 `XML.@id → GET.id`、`GET.amount → XML.#text`。仅 XML 时显示 `@id`、`#text`。查询串始终使用普通键 |
 | [来源验收](sources.md#cases) `merchant` 的同名属性和子元素分别作为同级条件目标。另在[XML 字段映射](sources.md#xml) `XmlAmount` 的 `currency` 上用 `RequiredWith(['value'])` 引用文本字段 | 两个 `id` 分别展示 `XML.@id`、`XML.id`。`value` 展示为 `#text`，完整位置为 `amount.#text`。规则仍按 PHP 名定位 |
 | 同级条件和自定义规则 | `RequiredIf('type', 2)` 引用外部键为 `order_type` 的字段，导出 `params` 为 `{"field":"order_type","value":2}`。`MerchantAccountInput` 只展示 `account`。使用[自定义规则说明模板](#templates)时，`MerchantAccount` 的 `params` 为 `{"prefix":"M"}`，不含 `errorMsg`。跳过条件保持独立 |
-| 自定义规则有 `strict = false` 或实现 `__isset()`，同组另有 `InArray([0], strict: false)` | 仅 `InArray` 追加“宽松比较”。不探测自定义规则的 `strict`，不触发其 `__isset()` |
+| 使用 `ChineseMap::RULES`，自定义规则有 `strict = false` 或实现 `__isset()`，同组另有 `InArray([0], strict: false)` | 仅 `InArray` 追加“宽松比较”。不探测自定义规则的 `strict`，不触发其 `__isset()` |
 | [字段预处理](binding.md#handler) `BatchIds`、[响应文档](#description)订单及[更新验收](dto.md#updates)局部更新 | `ids` 标明已配置预处理，分别保留原串 `"1,2"` 与字符串数组 `["1","2"]`，元素约束单列，不输出处理器名称。[来源验收](sources.md#cases)的 `permissions` 示例仍为字符串，交付类型为 `array`。未填写 `quantity` 时不代传 `1` 或 `2`。用 JSON 更新请求分别验证省略、显式 `null` 和 `0`，提交状态与手写请求一致 |
 | [订单响应示例](#orders)的 `rows`、`wrapped` 和[响应结构](#response)内联的 `result` 字段 | 分别展示 `[].id`、含 `code` 和 `msg` 的 `result[].id`、仅有 `result[].id` 的根对象。无隐式包装 |
 | [响应结构](#response) `merchantInfo` 的两条 200 声明，再追加一条 302 及 `Location` 说明 | HTML 与 JSON 依次保留 200、200、302。前两条分别含 `merchantId` 和 `appId`、`merchantId` 和 `hasAppId`，各自保留描述，字段不合并。第三条无正文结构。另测只给媒体类型时不补状态码 |

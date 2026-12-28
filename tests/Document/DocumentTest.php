@@ -12,6 +12,7 @@ use EasySwoole\HttpAnnotation\Bean\Example\{FormResponseExample, JsonResponseExa
 use EasySwoole\HttpAnnotation\Document\{Document, ResponseSchema};
 use EasySwoole\HttpAnnotation\Enum\ResponseType;
 use EasySwoole\HttpAnnotation\Exception\Annotation;
+use EasySwoole\HttpAnnotation\Language\ChineseMap;
 use EasySwoole\HttpAnnotation\Tests\Document\Fixtures\Orders;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
@@ -124,7 +125,7 @@ final class DocumentTest extends TestCase
     {
         AnnotationChecker::check(__DIR__ . '/Fixtures/Orders.php');
         $doc = $this->document();
-        $doc->getConfig()->setRuleDescriptions(['Min' => '至少 {min}']);
+        $doc->getConfig()->setRuleDescriptions(ChineseMap::RULES, ['Min' => '至少 {min}']);
         $doc->getConfig()->setPathMap([Orders::class => ['create' => '/orders/{id}.html']]);
         $group = $doc->scan()->groups[0];
         self::assertSame('业务.订单', $group->groupName);
@@ -143,6 +144,7 @@ final class DocumentTest extends TestCase
         self::assertSame('conditional', $fields[2]['required']);
         self::assertSame('order_type', $fields[2]['rules'][0]['params']['field']);
         self::assertSame('Required', $fields[2]['rules'][0]['then']['rules'][0]['name']);
+        self::assertSame('必须提交且不能为 null', $fields[2]['rules'][0]['then']['rules'][0]['description']);
         $quantity = $fields[3]['items']['fields'][0];
         self::assertSame('至少 1', $quantity['rules'][0]['description']);
         self::assertSame(['0', '0.0', '"0"', 'null'], array_column($quantity['examples'], 'text'));
@@ -152,7 +154,9 @@ final class DocumentTest extends TestCase
         self::assertStringNotContainsString('private message', $data);
         $again = $this->document()->scan()->groups[0]->apis;
         self::assertSame('/orders/create', $again[1]->path);
-        self::assertSame('最小值为 1', $again[0]->request['fields'][1]['rules'][0]['description']);
+        self::assertSame('Must be at least 1', $again[0]->request['fields'][1]['rules'][0]['description']);
+        $doc->getConfig()->setRuleDescriptions();
+        self::assertSame($again[1]->request, $doc->scan()->groups[0]->apis[1]->request);
     }
 
     public function testResponseNullabilityRequiresADeclaredPhpType(): void

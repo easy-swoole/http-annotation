@@ -10,6 +10,7 @@ use EasySwoole\HttpAnnotation\Attributes\Xml\XmlAttribute;
 use EasySwoole\HttpAnnotation\Attributes\Xml\XmlItem;
 use EasySwoole\HttpAnnotation\Attributes\Xml\XmlText;
 use EasySwoole\HttpAnnotation\Enum\ParamFrom;
+use EasySwoole\HttpAnnotation\Exception\ParamValidateFail;
 use EasySwoole\HttpAnnotation\Schema\DtoSchema;
 use EasySwoole\HttpAnnotation\Schema\FieldDefinition;
 use stdClass;
@@ -18,7 +19,7 @@ final class XmlInput
 {
     private ?DOMElement $root = null;
 
-    public function __construct(private readonly string $body, private readonly ValidationMessage $messages) {}
+    public function __construct(private readonly string $body) {}
 
     public function read(FieldDefinition $field, string $method): mixed
     {
@@ -161,6 +162,6 @@ final class XmlInput
 
     private function fail(string $method, ?string $path, string $key = 'input.xml'): never
     {
-        throw $this->messages->failure($method, [ParamFrom::XML], $path, $key);
+        throw new ParamValidateFail($method, [ParamFrom::XML], $path, $key);
     }
 }

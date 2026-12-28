@@ -6,7 +6,6 @@ namespace EasySwoole\HttpAnnotation;
 
 use EasySwoole\HttpAnnotation\Binding\ArgumentBinder;
 use EasySwoole\HttpAnnotation\Binding\RequestInput;
-use EasySwoole\HttpAnnotation\Binding\ValidationMessage;
 use EasySwoole\HttpAnnotation\Enum\HttpMethod;
 use EasySwoole\HttpAnnotation\Exception\RequestMethodNotAllow;
 use EasySwoole\HttpAnnotation\Schema\ActionDefinition;
@@ -15,11 +14,6 @@ use EasySwoole\Http\AbstractInterface\Controller;
 
 abstract class AnnotationController extends Controller
 {
-    protected function validationMessages(): array
-    {
-        return [];
-    }
-
     protected function __executeAction(?string $action): void
     {
         $schema = ControllerSchema::get(static::class);
@@ -34,8 +28,7 @@ abstract class AnnotationController extends Controller
         }
         $this->checkRequestMethod($definition->api->allowMethod);
 
-        $messages = new ValidationMessage($this->validationMessages(...));
-        $binder = new ArgumentBinder(new RequestInput($this->request(), $messages), $messages);
+        $binder = new ArgumentBinder(new RequestInput($this->request()));
         foreach ($definition->onRequests as $method) {
             if ($this->{$method->name}(...$binder->arguments($method)) === false) {
                 return;

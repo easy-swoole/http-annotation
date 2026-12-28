@@ -19,9 +19,9 @@ abstract class AbstractDto implements \JsonSerializable
     /** @var array<string, true> */
     private readonly array $provided;
 
-    final public static function validate(array $data, array $messages = []): static
+    final public static function validate(array $data): static
     {
-        return ArgumentBinder::validateDto(static::class, $data, $messages);
+        return ArgumentBinder::validateDto(static::class, $data);
     }
 
     final public function __construct(array $data = [])

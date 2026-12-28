@@ -20,11 +20,6 @@ final class FieldValue
         private mixed $validationValue,
     ) {}
 
-    public function source(): ?ParamFrom
-    {
-        return count($this->sources) === 1 ? $this->sources[0] : null;
-    }
-
     public function hasSet(): bool
     {
         return !$this->fieldMissing && $this->preparedValue !== null;

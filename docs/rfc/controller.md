@@ -803,7 +803,7 @@ class ReportController extends AnnotationController
 | `login` 提交合法账号和密码，Cookie 内有错误会话 | 不读取会话，不执行 `checkLogin` 的会话查询。原生 `onRequest` 后按位置交付账号和密码。文档只展示登录字段 |
 | `profile` 的 Cookie、表单、查询串各有不同会话 | 只用 Cookie 查询一次，`profile()` 收到 `[]`，从 `$this->who` 读取管理员 |
 | `info` 无 Cookie，表单和查询串都有会话，表单另有 `orderNum=A1` | 用表单会话，`info` 仅收到 `['A1']`。会话仅在查询串时同样可以通过鉴权 |
-| 三处都缺会话，或 Cookie 为空串但表单会话有效 | 分别在 `Required`、`Length` 失败。`getMethodName()` 均为 `checkLogin`，路径均为 `admin_session`，`getSource()` 分别为 `null`、`COOKIE`。不调用 `checkLogin`，也不绑定 action |
+| 三处都缺会话，或 Cookie 为空串但表单会话有效 | 分别在 `Required`、`Length` 失败。`methodName` 均为 `checkLogin`，路径均为 `admin_session`，`source` 分别为 `null`、`COOKIE`。不调用 `checkLogin`，也不绑定 action |
 | 会话长度合法但已失效或账号被禁用，同时 `page=bad` | 分别写入 401、403 并返回 `false`。不绑定 `page`，不调用原生 `onRequest`，不触发参数异常 |
 | 鉴权通过，`info` 只在查询串传 `orderNum=A1` | action 只读表单，`orderNum` 的 `NotEmpty` 失败。前置方法的来源不传给 action |
 | `list?q=book`，再提交 `list?page=2` 且表单有 `page=3` | 两次分别交付 `[1, 'book']`、`[2, null]`。两次均重新鉴权，第二次 `Optional` 仅跳过 `q` 的长度检查 |
@@ -834,8 +834,8 @@ class ReportController extends AnnotationController
 | --- | --- |
 | 原样调用 `orderList` | 注解只解码一次。先鉴权，再交付 `[1, 2000]`。原文含额外键，两个方法各自只收到声明的参数。文档展示五个字段，调试时只提交一份 JSON |
 | 删除 `agentAccount` | `checkSign` 的 `JSON.agentAccount` 在 `NotEmpty` 失败。未进入鉴权方法，不读取订单字段 |
-| 同时将 `sign` 改为空串、`timestamp` 改为 `"bad"` | 先报告 `timestamp` 转换错误，规则名为 `null`。鉴权形参的验证器均未执行 |
-| 正文改成 `{` | 绑定 `checkSign` 时解析失败。方法名为 `checkSign`，来源为 `JSON`，路径和规则名均为 `null` |
+| 同时将 `sign` 改为空串、`timestamp` 改为 `"bad"` | 先报告 `timestamp` 转换错误，`ruleClass` 为 `null`。鉴权形参的验证器均未执行 |
+| 正文改成 `{` | 绑定 `checkSign` 时解析失败。方法名为 `checkSign`，来源为 `JSON`，路径和 `ruleClass` 均为 `null` |
 | 鉴权有效，增加 `"page":"bad"` | 已调用 `checkSign` 和原生 `onRequest`。错误属于 `orderList`，来源为 `JSON`，路径为 `page`。不查询订单 |
 | 同样提交非法页码，分别让验签失败或账号被禁用 | 仅写入 401 或 403。未调用原生 `onRequest`，未绑定 `page`，不触发参数异常 |
 | 调用 `profile`，额外携带非法页码 | 完成同一鉴权，`profile` 收到 `[]`。文档只列三个鉴权字段 |

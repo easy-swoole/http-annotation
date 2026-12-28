@@ -17,7 +17,7 @@
 | 哪些值应当写入数据库 | [AbstractDto](src/Bean/AbstractDto.php) 与调用方 | 当前 DTO 的提交记录、当前属性值和业务白名单 |
 | 接口文档向调用者展示什么 | [Document](src/Document/Document.php) | 一次扫描生成的文档数据 |
 
-HTTP 组件可独立运行，注解控制器依赖 HTTP 提供的生命周期。`Schema` 负责声明检查和类型转换，无需绑定器或消息处理器。共享定义不保存本次请求、绑定结果或消息回调。各验证器独立实现规则，通过 `ValidateRequest` 读取本次校验的值，不反查控制器或请求。
+HTTP 组件可独立运行，注解控制器依赖 HTTP 提供的生命周期。`Schema` 负责声明检查和类型转换，无需绑定器。共享定义不保存本次请求、绑定结果或语言选择。各验证器独立实现规则，通过 `ValidateRequest` 读取本次校验的值，不反查控制器或请求。
 
 <a id="request"></a>
 ## 1. 从订单请求到更新字段
@@ -357,7 +357,7 @@ sequenceDiagram
 | 范围 | 保存的内容 | 释放或复用的边界 |
 | --- | --- | --- |
 | Worker 进程 | 按类名索引的定义、注解实例、已编译规则组 | 随已扫描类的数量增长。变更声明后需要让 Worker 加载新代码 |
-| 同一次分发的参数绑定 | `RequestInput`、按需解析的 JSON 或 XML、`ArgumentBinder`、`ValidationMessage` | 前置方法和 action 共用解析结果。action 参数绑定完成后、方法级 `PreCall` 前释放绑定器 |
+| 同一次分发的参数绑定 | `RequestInput`、按需解析的 JSON 或 XML、`ArgumentBinder` | 前置方法和 action 共用解析结果。action 参数绑定完成后、方法级 `PreCall` 前释放绑定器 |
 | 当前绑定层 | `FieldValue`、`ValidateRequest`、转换值和错误路径 | 交付后 DTO 只写入属性和提交记录 |
 | 业务持有 | 控制器实例属性、DTO、显式获取的服务 | 每次分发创建控制器实例。业务自行管理服务生命周期 |
 
@@ -390,7 +390,7 @@ flowchart TD
 | 信息 | 生成依据 | 边界 |
 | --- | --- | --- |
 | 请求字段 | [RequestSchema](src/Document/RequestSchema.php)、`ParamDoc`、有效前置方法与 action | 区分必填、可选、条件必填和受规则约束 |
-| 规则说明 | [RuleDescription](src/Document/RuleDescription.php) 与可配置模板 | 解释约束。失败时给调用方的消息由 [ValidationMessage](src/Binding/ValidationMessage.php) 负责 |
+| 规则说明 | [RuleDescription](src/Document/RuleDescription.php) 与 [语言表](src/Language) | 按文档配置选择 `RULES` 解释约束。内置规则公开的参数由 `EnglishMap::RULES` 确定，切换语言不改变结构化数据 |
 | 响应结构 | [ApiResponse](src/Attributes/ApiResponse.php)、[ResponseField](src/Attributes/ResponseField.php) 与 [ResponseSchema](src/Document/ResponseSchema.php) | 描述状态、头、正文及列表项。控制器自行决定实际报文结构 |
 | 具体报文 | 可重复的 [ApiExample](src/Attributes/ApiExample.php) | 同一个接口可分别展示成功与失败，示例可单独给出请求或响应 |
 
@@ -434,14 +434,16 @@ $html = $doc->scan2Html();
 | HEAD 请求返回 405 | HTTP 方法与 `Api::allowMethod` 的匹配 | [DispatcherTest](tests/Integration/DispatcherTest.php) |
 | 请求体损坏却先返回 401 | 前置方法是否在读取请求体前已经中断 | [DispatcherTest](tests/Integration/DispatcherTest.php) |
 | 会话有效，POST 的 JSON 顶层是 `[]` | `parse.json`，尚未进入字段校验 | [HttpTest](tests/Binding/HttpTest.php) |
-| `status` 为 `"bad"` 或 `2`，都返回 422 | 前者为 `type.int`，后者为 `rule.InArray` | [BindingOrderTest](tests/Binding/BindingOrderTest.php) · [ValidationMessageTest](tests/Binding/ValidationMessageTest.php) |
+| `status` 为 `"bad"` 或 `2`，都返回 422 | 前者为 `type.int`，后者为 `rule.InArray` | [BindingOrderTest](tests/Binding/BindingOrderTest.php) · [ParamValidateFailTest](tests/Binding/ParamValidateFailTest.php) |
 | 分支跳过后外层规则仍失败 | 检查命中的条件属于哪一个规则组 | [RuleTest](tests/Validator/RuleTest.php) |
 | 更新字段丢失或默认值被写入 | 对照原始输入、`hasProvided()` 与导出过滤条件 | [DtoTest](tests/Binding/DtoTest.php) · [InitializationTest](tests/Bean/InitializationTest.php) |
 | 文档缺少接口或字段 | 先查 `ApiGroup`、有效前置方法、来源与字段可见性 | [DocumentTest](tests/Document/DocumentTest.php) · [RequestSchemaTest](tests/Document/RequestSchemaTest.php) |
 
-参数失败通过 [ParamValidateFail](src/Exception/ParamValidateFail.php) 提供方法名、来源、字段路径、规则名和消息键。排查嵌套列表时可以直接看 `items[2].amount` 这类路径。多来源全部缺失时可能没有唯一来源，报文解析失败时也可能没有具体字段。
+参数失败通过 [ParamValidateFail](src/Exception/ParamValidateFail.php) 提供 `methodName`、`source`、`fieldPath` 和 `messageKey`。规则失败时另存实际失败的 `ruleClass` 和配置快照 `ruleParams`，不持有验证器实例。排查嵌套列表时可以直接看 `items[2].amount` 这类路径。多来源全部缺失时可能没有唯一来源，报文解析失败时也可能没有具体字段。
 
-规则自带的 `errorMsg` 优先，其次查找当前控制器的 `validationMessages()` 和内置模板。`preHandler` 的普通异常会保留在 `getPrevious()`，对外使用 `input.preHandler` 消息键。Swoole 的协程取消、超时和退出异常原样传播。
+`getMessage()` 提供诊断，HTTP 绑定包含方法和来源。调用方捕获异常后按需调用 `formatMessage()`，传入 `ChineseMap::MESSAGES` 可切换中文。显式 `errorMsg` 优先，缺失的模板回退英文。详见[消息选择与占位符](docs/rfc/binding.md#errors)。
+
+`preHandler` 的普通异常会保留在 `getPrevious()`，对外使用 `input.preHandler` 消息键。Swoole 的协程取消、超时和退出异常原样传播。
 
 在已安装依赖的仓库根目录执行以下命令。第一条只走订单接口，第二条覆盖 PHP 测试，第三条验证请求构造并用 Chrome 检查文档导航和交互。
 

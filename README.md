@@ -27,6 +27,24 @@
 - **接口文档**　[项目、分组与接口说明](docs/guide/reference.md#description) · [响应结构](docs/rfc/document.md#response) · [在线调试](docs/guide/reference.md#debug)
 - **遇到问题**　[安装与启动](docs/guide/faq.md) · [HTTP 错误码](docs/guide/faq.md#api) · [文档与调试](docs/guide/faq.md#docs)
 
+## 使用中文提示
+
+校验失败消息和文档规则说明默认使用英文。下面用[第 4 章的订单 DTO](docs/guide/dto.md) 演示如何在捕获异常后选择中文。
+
+```php
+use App\Dto\OrderChange;
+use EasySwoole\HttpAnnotation\Exception\ParamValidateFail;
+use EasySwoole\HttpAnnotation\Language\ChineseMap;
+
+try {
+    $change = OrderChange::validate(['orderId' => 0]);
+} catch (ParamValidateFail $e) {
+    echo $e->formatMessage(ChineseMap::MESSAGES); // orderId 不能小于 1
+}
+```
+
+在[第 6 章](docs/guide/document.md)的文档生成脚本中导入 `ChineseMap`，扫描前调用 `$document->getConfig()->setRuleDescriptions(ChineseMap::RULES)`。两处可以分别配置，详见[错误定位与消息](docs/rfc/binding.md#errors)和[规则说明模板](docs/rfc/document.md#templates)。
+
 ## 组件开发
 
 [设计与执行流程](design.md) · [RFC 与验收场景](RFC.md#index) · [完整业务示例](docs/rfc/examples.md)

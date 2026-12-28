@@ -75,8 +75,8 @@ final class BindingOrderTest extends TestCase
             Check::validate([]);
             self::fail();
         } catch (ParamValidateFail $e) {
-            self::assertSame('profile.id', $e->getFieldPath());
-            self::assertSame('Required', $e->getRuleName());
+            self::assertSame('profile.id', $e->fieldPath);
+            self::assertSame(Required::class, $e->ruleClass);
             self::assertSame([[null, true, false, null]], Check::$trace);
         }
     }
@@ -87,7 +87,7 @@ final class BindingOrderTest extends TestCase
             Check::validate(['max' => 'invalid']);
             self::fail();
         } catch (ParamValidateFail $e) {
-            self::assertSame('type.int', $e->getMessageKey());
+            self::assertSame('type.int', $e->messageKey);
             self::assertSame(['pre'], Check::$trace);
         }
     }
@@ -98,7 +98,7 @@ final class BindingOrderTest extends TestCase
             Check::validate(['max' => 2]);
             self::fail();
         } catch (ParamValidateFail $e) {
-            self::assertSame('input.preHandler', $e->getMessageKey());
+            self::assertSame('input.preHandler', $e->messageKey);
             self::assertInstanceOf(\TypeError::class, $e->getPrevious());
             self::assertSame([], Check::$trace);
         }
@@ -111,8 +111,8 @@ final class BindingOrderTest extends TestCase
             Check::validate(['max' => '2']);
             self::fail('Expected handler failure');
         } catch (ParamValidateFail $error) {
-            self::assertSame('input.preHandler', $error->getMessageKey());
-            self::assertSame('max', $error->getFieldPath());
+            self::assertSame('input.preHandler', $error->messageKey);
+            self::assertSame('max', $error->fieldPath);
             self::assertSame(Check::$throw, $error->getPrevious());
             self::assertStringNotContainsString('internal service error', $error->getMessage());
         } finally {

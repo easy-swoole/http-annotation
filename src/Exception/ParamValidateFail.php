@@ -5,26 +5,94 @@ declare(strict_types=1);
 namespace EasySwoole\HttpAnnotation\Exception;
 
 use EasySwoole\HttpAnnotation\Enum\ParamFrom;
+use EasySwoole\HttpAnnotation\Language\EnglishMap;
+use EasySwoole\HttpAnnotation\Validator\AbstractInterface\AbstractValidator;
+use JsonException;
+use ReflectionProperty;
 use RuntimeException;
 use Throwable;
 
 final class ParamValidateFail extends RuntimeException
 {
+    public readonly ?ParamFrom $source;
+    public readonly string $messageKey;
+    /** @var class-string<AbstractValidator>|null */
+    public readonly ?string $ruleClass;
+    public readonly array $ruleParams;
+    private readonly ?string $errorMsg;
+
+    /** @param list<ParamFrom> $sources */
     public function __construct(
-        string $message,
-        private readonly string $methodName,
-        private readonly ?ParamFrom $source,
-        private readonly ?string $fieldPath,
-        private readonly ?string $ruleName,
-        private readonly string $messageKey,
+        public readonly string $methodName,
+        array $sources,
+        public readonly ?string $fieldPath,
+        string|AbstractValidator $reason,
         ?Throwable $previous = null,
     ) {
+        $this->source = count($sources) === 1 ? $sources[0] : null;
+        $rule = $reason instanceof AbstractValidator ? $reason : null;
+        $this->messageKey = $rule ? 'rule.' . $rule::ruleName() : $reason;
+        $this->ruleClass = $rule ? $rule::class : null;
+        $this->ruleParams = $rule ? self::parameters($rule) : [];
+        $this->errorMsg = $rule?->errorMsg;
+
+        $path = $fieldPath ?? '';
+        if ($sources && $fieldPath !== null) {
+            $from = implode('|', array_column($sources, 'name'));
+            $path = $from . (str_starts_with($path, '[') ? '' : '.') . $path;
+        }
+        $prefix = $sources ? "[$methodName] " : '';
+        $message = $this->errorMsg ?? $prefix . $this->render($path, [], $previous);
         parent::__construct($message, 0, $previous);
     }
 
-    public function getMethodName(): string { return $this->methodName; }
-    public function getSource(): ?ParamFrom { return $this->source; }
-    public function getFieldPath(): ?string { return $this->fieldPath; }
-    public function getRuleName(): ?string { return $this->ruleName; }
-    public function getMessageKey(): string { return $this->messageKey; }
+    /** @param array<string, string> $map */
+    public function formatMessage(array $map = []): string
+    {
+        return $this->errorMsg ?? $this->render($this->fieldPath ?? '', $map);
+    }
+
+    private function render(string $path, array $map, ?Throwable &$previous = null): string
+    {
+        $default = $map['default'] ?? EnglishMap::MESSAGES['default'];
+        $template = $map[$this->messageKey] ?? EnglishMap::MESSAGES[$this->messageKey] ?? $default;
+        $tokens = ['{path}' => $path];
+        try {
+            foreach ($this->ruleParams as $name => $value) {
+                $token = '{' . $name . '}';
+                if ($name !== 'path' && str_contains($template, $token)) {
+                    $tokens[$token] = is_string($value) ? $value
+                        : json_encode($value, JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION | JSON_THROW_ON_ERROR);
+                }
+            }
+        } catch (JsonException $error) {
+            $previous ??= $error;
+            $template = $default;
+        }
+        return strtr($template, $tokens);
+    }
+
+    private static function parameters(AbstractValidator $rule): array
+    {
+        $params = [];
+        foreach (get_object_vars($rule) as $name => $value) {
+            if ($name !== 'errorMsg' && (new ReflectionProperty($rule, $name))->isReadOnly() && self::isData($value)) {
+                $params[$name] = $value;
+            }
+        }
+        return $params;
+    }
+
+    private static function isData(mixed $value): bool
+    {
+        if (!is_array($value)) {
+            return $value === null || is_scalar($value);
+        }
+        foreach ($value as $item) {
+            if (!self::isData($item)) {
+                return false;
+            }
+        }
+        return true;
+    }
 }

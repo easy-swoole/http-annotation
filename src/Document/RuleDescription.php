@@ -7,6 +7,7 @@ namespace EasySwoole\HttpAnnotation\Document;
 use Closure;
 use EasySwoole\HttpAnnotation\Binding\ArgumentBinder;
 use EasySwoole\HttpAnnotation\Enum\ParamFrom;
+use EasySwoole\HttpAnnotation\Language\EnglishMap;
 use EasySwoole\HttpAnnotation\Schema\FieldDefinition;
 use EasySwoole\HttpAnnotation\Validator\AbstractInterface\SkipConditionInterface;
 use EasySwoole\HttpAnnotation\Validator\IsFile;
@@ -16,78 +17,14 @@ use EasySwoole\HttpAnnotation\Validator\WhenFieldIn;
 use EasySwoole\HttpAnnotation\Validator\WhenIn;
 use ReflectionProperty;
 
-final class RuleDescription
+final readonly class RuleDescription
 {
-    public const MAP = [
-        'Required' => '必须提交且不能为 null',
-        'NotEmpty' => '不能为 null、空字符串或空数组',
-        'RequiredIf' => '{field} 已设置且等于 {value} 时必填',
-        'RequiredWith' => '{fields} 中任一字段已设置且非空时必填',
-        'RequiredWithout' => '{fields} 中任一字段未设置或为空时必填',
-        'Optional' => '值为 null 时跳过本组',
-        'OptionalIfFieldUnset' => '当前字段未设置且 {field} 未设置时跳过本组',
-        'OptionalIfFieldSet' => '当前字段未设置且 {field} 已设置时跳过本组',
-        'OptionalIfFieldIn' => '当前字段未设置且 {field} 已设置且属于 {values} 时跳过本组',
-        'OptionalUnlessFieldIn' => '当前字段未设置且 {field} 未设置或不属于 {values} 时跳过本组',
-        'SkipIfEmpty' => '为 null、空字符串或空数组时跳过本组',
-        'SkipIfIn' => '属于 {values} 时跳过本组',
-        'InArray' => '允许值为 {values}',
-        'NotInArray' => '禁止值为 {values}',
-        'Equal' => '必须等于 {compare}',
-        'Different' => '不能等于 {compare}',
-        'EqualToField' => '必须等于 {field}',
-        'DifferentFromField' => '不能等于 {field}',
-        'Enum' => '枚举允许值为 {values}',
-        'Integer' => '必须为整数',
-        'IsNumeric' => '必须为数字或数值字符串',
-        'IsFloat' => '必须为有限数值',
-        'IsBool' => '必须为布尔值或 0、1、true、false',
-        'Min' => '最小值为 {min}',
-        'Max' => '最大值为 {max}',
-        'Between' => '取值在 {min} 至 {max} 之间',
-        'GreaterThanField' => '必须大于 {field}',
-        'LessThanField' => '必须小于 {field}',
-        'MultipleOf' => '必须为 {step} 的整数倍',
-        'Decimal' => '最多 {precision} 位小数',
-        'AllDigital' => '只能包含数字',
-        'Alpha' => '只能包含英文字母',
-        'AlphaNum' => '只能包含英文字母和数字',
-        'AlphaDash' => '只能包含英文字母、短横线和下划线',
-        'IsPhoneNumber' => '必须为 11 位手机号',
-        'Regex' => '必须匹配 {pattern}',
-        'IsEmail' => '必须为有效邮箱',
-        'IsUrl' => '必须为有效 URL，协议限制 {schemes}',
-        'IsDomain' => '必须为有效域名',
-        'IsIp' => '必须为有效 IP 地址（{version}）',
-        'Length' => '字节数或元素数为 {length}',
-        'MinLength' => '字节数或元素数至少为 {min}',
-        'MaxLength' => '字节数或元素数最多为 {max}',
-        'BetweenLength' => '字节数或元素数在 {min} 至 {max} 之间',
-        'MbLength' => '字符数为 {length}',
-        'MinMbLength' => '字符数至少为 {min}',
-        'MaxMbLength' => '字符数最多为 {max}',
-        'BetweenMbLength' => '字符数在 {min} 至 {max} 之间',
-        'Date' => '日期为 {date}',
-        'DateAfter' => '晚于 {date}',
-        'DateBefore' => '早于 {date}',
-        'DateAfterField' => '晚于 {field}',
-        'DateBeforeField' => '早于 {field}',
-        'DateDiffWithField' => '相对 {field} 的间隔非负且小于 {seconds} 秒',
-        'DateFormat' => '日期格式为 {format}',
-        'Timestamp' => '必须为整数秒时间戳',
-        'TimestampAfter' => '时间戳晚于 {timestamp}',
-        'TimestampBefore' => '时间戳早于 {timestamp}',
-        'IsObject' => '必须为对象',
-        'IsList' => '必须为列表',
-        'DistinctInArray' => '元素必须为整数或字符串且不重复',
-        'DistinctInString' => '按 {separator} 分隔后不能重复',
-        'IsFile' => '上传成功，最大字节数 {maxSize}，扩展名 {allowExt}',
-        'Func' => '自定义校验',
-        'WhenIn' => '当前值属于 {values} 时执行命中分支',
-        'WhenFieldIn' => '{field} 的生效值属于 {values} 时执行命中分支',
-    ];
+    private array $templates;
 
-    public function __construct(private readonly array $templates = []) {}
+    public function __construct(array $map = EnglishMap::RULES, private array $overrides = [])
+    {
+        $this->templates = $overrides + $map + EnglishMap::RULES;
+    }
 
     public function describe(?RuleGroup $group, array $fields, ?array $parentSources = null): array
     {
@@ -107,26 +44,25 @@ final class RuleDescription
             $target = $fields[$ref];
             $names[] = $this->label($target, $fields, $parentSources ?? $target->sources);
         }
-        $template = $this->templates[$name] ?? self::MAP[$name]
-            ?? ($skip ? '满足自定义条件时跳过本组' : '自定义校验');
-        [$params, $tokens] = $this->parameters($rule, self::MAP[$name] ?? $template, $names);
-        if (!isset($this->templates[$name])) {
+        $template = $this->templates[$name] ?? $this->templates[$skip ? 'default.skip' : 'default'];
+        // 内置规则可公开的参数由英文模板确定，语言和业务文案只影响展示。
+        $builtIn = isset(EnglishMap::RULES[$name]) && $rule::class === 'EasySwoole\\HttpAnnotation\\Validator\\' . $name;
+        [$params, $tokens] = $this->parameters($rule, $builtIn ? EnglishMap::RULES[$name] : $template, $names);
+        if (!isset($this->overrides[$name])) {
             if ($rule instanceof IsFile) {
                 if ($rule->maxSize === null) {
-                    $tokens['{maxSize}'] = '不限';
+                    $tokens['{maxSize}'] = $this->templates['unlimited'];
                 }
                 if ($rule->allowExt === []) {
-                    $tokens['{allowExt}'] = '不限';
+                    $tokens['{allowExt}'] = $this->templates['unlimited'];
                 }
             } elseif ($rule instanceof IsUrl && $rule->schemes === []) {
-                $template = '必须为有效 URL，协议不限';
+                $tokens['{schemes}'] = $this->templates['unlimited'];
             }
         }
         $description = strtr($template, $tokens);
-        // 仅内置规则约定 strict 表示比较方式，不能探测扩展对象的同名属性。
-        $builtIn = isset(self::MAP[$name]) && $rule::class === 'EasySwoole\\HttpAnnotation\\Validator\\' . $name;
         if ($builtIn && ($rule->strict ?? true) === false) {
-            $description .= '（宽松比较）';
+            $description .= $this->templates['loose'];
         }
         $result = compact('name', 'description', 'params');
         if ($rule instanceof WhenIn || $rule instanceof WhenFieldIn) {
@@ -151,7 +87,7 @@ final class RuleDescription
             $value = $rule->{$name};
             if ($names && ($name === 'field' || $name === 'fields')) {
                 $params[$name] = $name === 'field' ? $names[0] : $names;
-                $tokens['{' . $name . '}'] = implode('、', $names);
+                $tokens['{' . $name . '}'] = implode($this->templates['separator'], $names);
             } elseif (!$value instanceof Closure) {
                 $entry = FieldFormat::matchValue($value);
                 $params[$name] = $entry['value'];

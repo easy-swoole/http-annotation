@@ -224,7 +224,7 @@ curl -i -X DELETE "$base/orders/42"
 | 声明外字段 | 同一路径，`{"isAdmin":true}` | 200，`changes=[]`，无额外写入字段 |
 | 前置拒绝 | `POST /orders/42`，不带会话头，正文为 `{` | 401，`msg` 为 `login required`。不解析 JSON，不构造 DTO |
 | 正文解析失败 | 同一非法正文，带有效会话头 | 422，`msg` 为 `invalid input`。不调用 `update` |
-| 枚举或类型失败 | `POST /orders/42`，分别传 `{"status":2}`、`{"status":false}` | 均为 422，定位到 `JSON.status`。前者失败规则是 `InArray`，后者在转换时失败，规则名为 `null`。响应仍只显示 `invalid input` |
+| 枚举或类型失败 | `POST /orders/42`，分别传 `{"status":2}`、`{"status":false}` | 均为 422，定位到 `JSON.status`。前者失败规则是 `InArray`，后者在转换时失败，`ruleClass` 为 `null`。响应仍只显示 `invalid input` |
 | 参数规则失败 | `GET /orders/0` | 路由命中，`ROUTE.id` 的 `Min(1)` 失败，返回 422 |
 | 路由未命中 | `GET /orders/abc` 或 `GET /order/detail?id=42` | 全局路由模式返回 404，不创建控制器 |
 | HEAD 回退 | `HEAD /orders/42` | 匹配 GET 路由，实际方法仍为 HEAD。注解拒绝，示例处理器设置 405，无正文，收尾一次 |
@@ -287,7 +287,7 @@ protected function recordAccess(?string $action, ?int $tenantId, ?int $adminId):
 protected function onException(Throwable $error): void
 {
     if ($error instanceof ParamValidateFail) {
-        $this->writeJson(422, null, $error->getFieldPath());
+        $this->writeJson(422, null, $error->fieldPath);
         return;
     }
     throw $error;
@@ -383,7 +383,7 @@ $result = (new MerchantService())->save(7, $config);
 
 ### 队列消费与逐行导入
 
-同一 Service 也可接收由业务数组校验生成的 DTO。下面是独立调用示例，假设消息已解码为按 PHP 属性名组织的数组，租户编号由消费端提供。导入任务只覆盖 `rule.Min` 的提示，其他失败使用原有文案。
+同一 Service 也可接收由业务数组校验生成的 DTO。下面是独立调用示例，假设消息已解码为按 PHP 属性名组织的数组，租户编号由消费端提供。导入任务只覆盖 `rule.Min` 的提示，未覆盖的键沿用英文模板。
 
 ```php
 use App\Dto\MerchantConfig;
@@ -396,24 +396,24 @@ $rows = [
      'backups' => [['weight' => '0.25']]],
     ['merchantId' => 42, 'backups' => [['weight' => -1]]],
 ];
-$messages = ['rule.Min' => '{field} must be at least {min}'];
+$map = ['rule.Min' => '{path} 至少为 {min}'];
 $results = $errors = [];
 foreach ($rows as $index => $data) {
     try {
-        $config = MerchantConfig::validate($data, messages: $messages);
+        $config = MerchantConfig::validate($data);
     } catch (ParamValidateFail $e) {
-        $errors[$index] = [$e->getFieldPath(), $e->getMessageKey(), $e->getMessage()];
+        $errors[$index] = [$e->fieldPath, $e->messageKey, $e->formatMessage($map)];
         continue;
     }
     $results[$index] = $service->save(7, $config);
 }
 ```
 
-`$results[0]` 与第一条 HTTP 请求的配置导出结果一致，`remark` 为 `'A'`。`$errors[1]` 为 `['backups[0].weight', 'rule.Min', 'backups[0].weight must be at least 0']`。第二行不调用 Service。业务保存失败与输入校验失败各自处理。
+`$results[0]` 与第一条 HTTP 请求的配置导出结果一致，`remark` 为 `'A'`。`$errors[1]` 为 `['backups[0].weight', 'rule.Min', 'backups[0].weight 至少为 0']`。第二行不调用 Service。业务保存失败与输入校验失败各自处理。
 
 ### 整批校验后再保存
 
-如果任一行有误就要阻止整批写入，沿用上例的 `$rows`、`$messages` 和 `$service`，将逐行校验循环替换为以下代码。导入任务用一个列表字段声明每批允许 1 至 100 条商户配置。
+如果任一行有误就要阻止整批写入，沿用上例的 `$rows` 和 `$service`，将逐行校验循环替换为以下代码。导入任务用一个列表字段声明每批允许 1 至 100 条商户配置。
 
 ```php
 class MerchantBatch extends AbstractDto
@@ -424,7 +424,7 @@ class MerchantBatch extends AbstractDto
     public array $items;
 }
 
-$batch = MerchantBatch::validate(['items' => $rows], messages: $messages);
+$batch = MerchantBatch::validate(['items' => $rows]);
 foreach ($batch->items as $config) {
     $service->save(7, $config);
 }

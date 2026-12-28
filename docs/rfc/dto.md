@@ -43,7 +43,7 @@
 
 ### 非 HTTP 业务数组校验
 
-`final public static function validate(array $data, array $messages = []): static` 接收一份已解码的字段表，成功返回调用类的实例，输入失败直接抛 `ParamValidateFail`。业务可在队列消费、RPC 或逐行导入时使用，调用见[服务复用](examples.md#service)。无需创建请求、控制器或容器。可按[绑定错误](binding.md#errors)为本次调用传入消息模板，省略或传 `[]` 时沿用默认行为。
+`final public static function validate(array $data): static` 接收一份已解码的字段表，成功返回调用类的实例，输入失败直接抛 `ParamValidateFail`。业务可在队列消费、RPC 或逐行导入时使用，调用见[服务复用](examples.md#service)。无需创建请求、控制器或容器。捕获异常后可按[绑定错误](binding.md#errors)选择提示语言。
 
 - 仅按当前层 PHP 属性名读值，使用 `array_key_exists` 区分缺键和显式 `null`。忽略额外键，不读取 `from` 指定的来源或 `key` 别名，不查找上传记录。调用方负责数据来源及权限。
 - 标量和有值枚举统一按[类型转换](binding.md#conversion)转换。文件字段由调用方提供上传文件实例，按声明类型和显式规则检查。显式 `from` 仍须与字段类型和预处理器兼容。无需解析方法默认来源、查重 HTTP 外部键或检查 HTTP 嵌套位置，见[声明检查](scanning.md#discovery)。
@@ -679,7 +679,7 @@ class UpdateSwitch extends AbstractDto
 }
 ```
 
-验收 `UpdateSwitch` 时，缺键交付 `null` 且导出 `[]`。显式 `null` 和 `2` 均在 `Func` 失败，规则名为 `Func`。`"0"` 导出 `['isEnable' => 0]`。`""` 在转换阶段失败，回调调用次数为 0。
+验收 `UpdateSwitch` 时，缺键交付 `null` 且导出 `[]`。显式 `null` 和 `2` 均在 `Func` 失败，`ruleClass` 为 `Func::class`。`"0"` 导出 `['isEnable' => 0]`。`""` 在转换阶段失败，回调调用次数为 0。
 
 ### 身份与写入范围
 
@@ -807,7 +807,7 @@ class MerchantSettings extends AdminBase
 
 ### 非 HTTP 业务数组校验验收
 
-除特别说明外，调用[DTO 构造](#construction)的 `MerchantConfig::validate($data)`，数组包含 `'merchantId' => '42'`。每行独立测试，不启动 HTTP。字段、结构和交付失败均断言 `ParamValidateFail` 的 `getMethodName() === 'validate'`、`getSource() === null`。
+除特别说明外，调用[DTO 构造](#construction)的 `MerchantConfig::validate($data)`，数组包含 `'merchantId' => '42'`。每行独立测试，不启动 HTTP。字段、结构和交付失败均断言 `ParamValidateFail` 的 `methodName === 'validate'`、`source === null`。
 
 | 输入或操作 | 应断言的结果 |
 | --- | --- |
@@ -819,12 +819,12 @@ class MerchantSettings extends AdminBase
 | `primary` 缺键、`[]`、`null`、`[1, 2]` | 前两者均得到默认子对象，父层依次未提交、已提交，子层均无提交键。后两者分别在 `primary` 报不可空和结构错误 |
 | `primary = []`、`backups = [[]]`，分别测试结构规则，另测 `backups = []` | `primary` 的 `containerType()` 为 `'object'`，通过 `IsObject`、不通过 `IsList`，普通规则看到 `[]`。前一份列表创建一个默认元素，后一份为空列表。对照 HTTP 的 `{"primary":[]}` 仍为结构错误 |
 | 给 `ChannelConfig` 增加 `#[Param(validate: [new Required()])] public string $code;`，`primary` 加 `SkipIfEmpty`，缺键或显式给 `[]` | 自动创建和显式空对象都执行子规则，在 `primary.code` 报 `Required`。父字段的跳过条件只结束本组 |
-| `backups = [['weight' => '0.25'], ['weight' => -1]]` | 第二项的 `enabled` 默认真，命中 `WhenFieldIn`，路径为 `backups[1].weight`，规则为 `Min`，消息键为 `rule.Min`。改为 `'enabled' => 'false'` 后通过 |
+| `backups = [['weight' => '0.25'], ['weight' => -1]]` | 第二项的 `enabled` 默认真，命中 `WhenFieldIn`，路径为 `backups[1].weight`，`ruleClass` 为 `Min::class`，消息键为 `rule.Min`。改为 `'enabled' => 'false'` 后通过 |
 | 分别向 `primary`、`backups[0]` 传入 `new ChannelConfig()` | 各自在对应路径报结构错误，不调用实例的 `toArray()`。直接 `new MerchantConfig($data)` 仍可复用同类实例 |
 | [多来源示例](sources.md#mixed) `UploadRequest::validate(['title' => '附件', 'file' => $file])` | 调用方提供符合声明的 `UploadFile`，合法 PNG 通过，超出大小限制报 `IsFile`。路径字符串不能代替实例，不调用请求的上传读取方法 |
-| `PaymentRequest::validate(['amount' => 0], messages: OrderMessages::EN)`，再将金额改为 `'bad'` | 前者保留显式文案“订单金额必须大于 0”。后者返回 `amount must be an integer`，键为 `type.int`。控制器消息回调、前置方法、`onException` 调用次数均为 0 |
-| 沿用[服务复用](examples.md#service)的 `rule.Min` 模板，分别让 `primary.weight`、`backups[0].weight` 为负数，再单独传 `roleIds = ['bad']` | 前两次按 `rule.Min` 替换对应属性路径和下限 `0`。第三次未覆盖 `type.int`，得到“roleIds[0] 必须为整数” |
-| 同一进程并发校验相同的非法 `merchantId = 'bad'`，分别传入两种语言的 `type.int` 模板。随后省略 `messages` 或传 `[]` | 前两次各用自己的文案，后两次均为“merchantId 必须为整数”。路径和消息键不变，不受 DTO 定义缓存命中顺序影响 |
+| `PaymentRequest::validate(['amount' => 0])`，再将金额改为 `'bad'` | 前者保留显式文案“订单金额必须大于 0”。后者的 `getMessage()` 为 `amount must be an integer`，键为 `type.int`。两次均不进入控制器流程 |
+| 捕获后用[服务复用](examples.md#service)的 `rule.Min` 模板格式化，分别让 `primary.weight`、`backups[0].weight` 为负数，再单独传 `roleIds = ['bad']` | 前两次按 `rule.Min` 替换对应属性路径和下限 `0`。第三次未覆盖 `type.int`，得到 `roleIds[0] must be an integer` |
+| 同一进程并发校验非法 `merchantId = 'bad'`，捕获后分别调用 `formatMessage(ChineseMap::MESSAGES)`、`formatMessage()` | 分别得到“merchantId 必须为整数”和 `merchantId must be an integer`。路径、消息键和英文诊断不变，不受 DTO 定义缓存命中顺序影响 |
 | 先失败再成功，记录根和各子对象的 `initialize()` 次数 | 每个新实例只初始化一次，失败时不构造尚未完成绑定的父对象。独立调用不共享提交集合。子对象初始化主动抛出的异常原样传播 |
 | DTO 列表第 0 项正常，第 1 项缺少必填子字段，第 2 项合法 | 仅第 0 项调用 `initialize()` 一次。第 1 项失败后停止，不构造父对象，不进入 action，也不回滚第 0 项 |
-| POST 的非可空 `settings` 按 `[GET, JSON]` 读取，子字段 `language` 声明 `Required`。依次测试无查询参数且正文 `{}`、正文 `{"settings":{}}`、业务数组 `validate([])` | 三次均在 `settings.language` 失败。第一次 `getSource()` 为 `null`，默认消息按顺序列出 GET、JSON。第二次来源为 JSON。第三次来源为 `null` 且消息无 HTTP 来源 |
+| POST 的非可空 `settings` 按 `[GET, JSON]` 读取，子字段 `language` 声明 `Required`。依次测试无查询参数且正文 `{}`、正文 `{"settings":{}}`、业务数组 `validate([])` | 三次均在 `settings.language` 失败。第一次 `source` 为 `null`，诊断按顺序列出 GET、JSON。第二次来源为 JSON。第三次来源为 `null` 且消息无 HTTP 来源 |

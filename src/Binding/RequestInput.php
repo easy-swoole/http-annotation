@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace EasySwoole\HttpAnnotation\Binding;
 
 use EasySwoole\HttpAnnotation\Enum\ParamFrom;
+use EasySwoole\HttpAnnotation\Exception\ParamValidateFail;
 use EasySwoole\HttpAnnotation\Schema\FieldDefinition;
 use EasySwoole\Http\Message\UploadFile;
 use EasySwoole\Http\Request;
@@ -14,7 +15,7 @@ final class RequestInput
     private ?array $json = null;
     private ?XmlInput $xml = null;
 
-    public function __construct(private readonly Request $request, private readonly ValidationMessage $messages) {}
+    public function __construct(private readonly Request $request) {}
 
     /** @return array{bool, mixed, list<ParamFrom>} Missing, value, sources for diagnostics. */
     public function read(FieldDefinition $field, string $method): array
@@ -31,7 +32,7 @@ final class RequestInput
                     $value = $this->upload($method, $key);
                     break;
                 case ParamFrom::XML:
-                    $this->xml ??= new XmlInput((string) $this->request->getBody(), $this->messages);
+                    $this->xml ??= new XmlInput((string) $this->request->getBody());
                     $value = $this->xml->read($field, $method);
                     break;
                 default:
@@ -60,10 +61,10 @@ final class RequestInput
         try {
             $root = json_decode($body, false, 512, JSON_THROW_ON_ERROR | JSON_BIGINT_AS_STRING);
         } catch (\JsonException $error) {
-            throw $this->messages->failure($method, [ParamFrom::JSON], null, 'parse.json', $error);
+            throw new ParamValidateFail($method, [ParamFrom::JSON], null, 'parse.json', $error);
         }
         if (!$root instanceof \stdClass) {
-            throw $this->messages->failure($method, [ParamFrom::JSON], null, 'parse.json');
+            throw new ParamValidateFail($method, [ParamFrom::JSON], null, 'parse.json');
         }
         return (array) $root;
     }
@@ -75,7 +76,7 @@ final class RequestInput
             return null;
         }
         if (!$file instanceof UploadFile || $file->getError() !== UPLOAD_ERR_OK) {
-            throw $this->messages->failure($method, [ParamFrom::FILE], ArgumentBinder::path('', $key), 'input.upload');
+            throw new ParamValidateFail($method, [ParamFrom::FILE], ArgumentBinder::path('', $key), 'input.upload');
         }
         return $file;
     }

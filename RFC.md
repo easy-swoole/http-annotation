@@ -1,6 +1,6 @@
 # RFC-0001 · HTTP Annotation 5.x
 
-**Revision 67 · 已实现**　[快速上手](README.md) · [设计与执行流程](design.md) · [完整调用示例](docs/rfc/examples.md)
+**Revision 68 · 已实现**　[快速上手](README.md) · [设计与执行流程](design.md) · [完整调用示例](docs/rfc/examples.md)
 
 5.x 用 PHP 方法签名声明请求结构，用字段注解选择来源和约束。控制器决定鉴权、业务处理和响应，组件负责把声明的输入转换成可直接调用的方法参数。
 
@@ -83,7 +83,7 @@
 
 PHP 类型决定交付要求。普通数组允许关联键，`#[ListItems]` 要求连续列表并可声明元素类型。`BackedEnum` 按底层类型转换，规则读取底层值，业务收到枚举实例。非可空子 DTO 缺失且父层规则放行时，以空输入递归绑定，子字段仍需通过校验。显式 `null` 不触发自动创建。
 
-[类型转换表](docs/rfc/binding.md#conversion) · [列表和默认值](docs/rfc/binding.md#lists) · [首个错误与消息键](docs/rfc/binding.md#errors)
+[类型转换表](docs/rfc/binding.md#conversion) · [列表和默认值](docs/rfc/binding.md#lists) · [首个错误、消息键与语言选择](docs/rfc/binding.md#errors)
 
 <a id="validation"></a>
 ## 4. 区分提交、可空和跳过
@@ -151,7 +151,7 @@ final class UpdateProfile extends AbstractDto
 
 | 需求 | 入口 |
 | --- | --- |
-| 说明接口、字段及规则 | `ApiGroup`、`Api`、`ParamDoc`、`ResponseField` 和规则说明模板。错误消息独立配置 |
+| 说明接口、字段及规则 | `ApiGroup`、`Api`、`ParamDoc`、`ResponseField` 和[规则说明模板](docs/rfc/document.md#templates)。`RULES` 独立于校验消息 `MESSAGES`，两者默认使用英文 |
 | 描述不同状态、响应头、正文或列表项 | 可重复的 `ApiResponse`，允许同一状态码有多种结构 |
 | 展示某个业务情景的具体请求和响应 | 可重复的 `ApiExample`，允许单侧示例和原始报文 |
 | 生成文档 | `Document::scan()` 返回文档对象，`scan2Html()` 生成独立页面。只收录具体类自身带 `#[ApiGroup]` 的控制器 |
@@ -166,7 +166,7 @@ final class UpdateProfile extends AbstractDto
 | --- | --- |
 | 声明不合法 | 扫描时抛 `Annotation`，定位到声明。纯文档资源与结构在生成文档时检查 |
 | HTTP 方法不符 | 抛 `RequestMethodNotAllow`，由业务决定如何响应 |
-| 解析、字段预处理、类型、规则或交付失败 | 抛 `ParamValidateFail`，提供方法、来源、字段路径、规则和消息键。预处理异常保留原异常，协程取消、超时与退出原样传播 |
+| 解析、字段预处理、类型、规则或交付失败 | 抛 `ParamValidateFail`，提供方法、来源、字段路径、消息键和实际失败规则的类名及配置。捕获后可用 `formatMessage(ChineseMap::MESSAGES)` 返回中文提示。预处理异常保留原异常，协程取消、超时与退出原样传播 |
 | 直接 `new` 恢复数据失败 | 抛 `InvalidArgumentException`，标明 DTO、字段及适用的列表下标 |
 | 来源、业务回调、自定义规则或初始化自身抛错 | 原样传播，不重试。调用方负责回调签名、授权、资源释放与业务回滚 |
 

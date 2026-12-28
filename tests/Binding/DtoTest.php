@@ -9,7 +9,7 @@ use EasySwoole\Http\Request;
 use EasySwoole\HttpAnnotation\AnnotationController;
 use EasySwoole\HttpAnnotation\Attributes\{Api, ListItems, Param};
 use EasySwoole\HttpAnnotation\Bean\AbstractDto;
-use EasySwoole\HttpAnnotation\Binding\{ArgumentBinder, RequestInput, ValidationMessage};
+use EasySwoole\HttpAnnotation\Binding\{ArgumentBinder, RequestInput};
 use EasySwoole\HttpAnnotation\Enum\{HttpMethod, ParamFrom, ParamType};
 use EasySwoole\HttpAnnotation\Exception\ParamValidateFail;
 use EasySwoole\HttpAnnotation\Schema\{ControllerSchema, DtoSchema};
@@ -138,8 +138,8 @@ final class DtoTest extends TestCase
             StateUpdate::validate(['channel' => State::Off]);
             self::fail('Expected trim to reject the enum instance');
         } catch (ParamValidateFail $error) {
-            self::assertSame('input.preHandler', $error->getMessageKey());
-            self::assertSame('channel', $error->getFieldPath());
+            self::assertSame('input.preHandler', $error->messageKey);
+            self::assertSame('channel', $error->fieldPath);
             self::assertInstanceOf(\TypeError::class, $error->getPrevious());
         }
     }
@@ -157,8 +157,7 @@ final class DtoTest extends TestCase
         }
         $bind = static function (string $name, array $query, string $body) use ($actions): StateFilter {
             $request = (new Request())->withQueryParams($query)->withBody(new Stream($body));
-            $messages = new ValidationMessage();
-            $binder = new ArgumentBinder(new RequestInput($request, $messages), $messages);
+            $binder = new ArgumentBinder(new RequestInput($request));
             return $binder->arguments($actions[$name]->method)[0];
         };
         $query = ['states' => ['1']];
@@ -217,8 +216,8 @@ final class DtoTest extends TestCase
                 BatchValues::validate([$name => $items]);
                 self::fail('Expected element failure');
             } catch (ParamValidateFail $e) {
-                self::assertSame($name . '[1]', $e->getFieldPath());
-                self::assertSame($key, $e->getMessageKey());
+                self::assertSame($name . '[1]', $e->fieldPath);
+                self::assertSame($key, $e->messageKey);
             }
         }
     }
@@ -277,16 +276,20 @@ final class DtoTest extends TestCase
     public function testFailureLocation(array $data, string $path, string $key): void
     {
         try {
-            Update::validate($data, ['rule.Min' => '{field} >= {min}']);
+            Update::validate($data);
             self::fail();
         } catch (ParamValidateFail $e) {
-            self::assertSame('validate', $e->getMethodName());
-            self::assertNull($e->getSource());
-            self::assertSame($path, $e->getFieldPath());
-            self::assertSame($key, $e->getMessageKey());
-            self::assertSame(str_starts_with($key, 'rule.') ? substr($key, 5) : null, $e->getRuleName());
+            self::assertSame('validate', $e->methodName);
+            self::assertNull($e->source);
+            self::assertSame($path, $e->fieldPath);
+            self::assertSame($key, $e->messageKey);
+            self::assertSame(match ($key) {
+                'rule.Required' => Required::class,
+                'rule.Min' => Min::class,
+                default => null,
+            }, $e->ruleClass);
             if ($key === 'rule.Min') {
-                self::assertSame("$path >= 1", $e->getMessage());
+                self::assertSame("$path >= 1", $e->formatMessage(['rule.Min' => '{path} >= {min}']));
             }
             if ($key === 'input.preHandler') {
                 self::assertInstanceOf(\TypeError::class, $e->getPrevious());

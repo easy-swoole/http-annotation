@@ -101,8 +101,7 @@ assert($declared->sources === null);
 assert($effective->sources === [ParamFrom::GET]);
 
 assert($action->bodySources === []);
-$messages = new ValidationMessage();
-$binder = new ArgumentBinder(new RequestInput($request, $messages), $messages);
+$binder = new ArgumentBinder(new RequestInput($request));
 [$dto] = $binder->arguments($method);
 assert($dto instanceof SearchIds && $dto->ids === [1, 2]);
 assert($dto->hasProvided('ids'));
@@ -130,7 +129,7 @@ assert($dto->hasProvided('ids'));
 | 文档专用声明 | 生成文档时按需实例化 `ApiGroup`、`ParamDoc`、`ApiResponse`、`ApiExample` 和 `ResponseField` | HTTP 分发和 `AnnotationChecker` 不实例化这些注解。示例对象、文件内容及格式化结果不写入运行时定义缓存，PHP 类自身的注解元数据仍随类加载 |
 | DTO 声明 | `DtoSchema` 按具体类读取本层映射属性 | 只缓存已检查的本层声明。入口来源、嵌套用途、展开路径和外部错误路径不回写 |
 | 生效字段与规则组 | `MethodDefinition` 保存生效字段，字段持有已分类的规则组和规则实例 | 框架不把本次输入、跳过结果或失败原因写回定义。内置动态时间规则只保存阈值表达式 |
-| 预处理和消息 | `FieldDefinition` 缓存已检查的处理器。每次 HTTP 分发或 `validate()` 各自建立 `ValidationMessage` | 控制器闭包、业务模板、当前语言及渲染结果只属于本次调用 |
+| 预处理和消息 | `FieldDefinition` 缓存已检查的处理器。失败时 `ParamValidateFail` 记录位置、原因和规则配置 | 调用方捕获后按需选择语言，消息表和格式化结果不写入定义 |
 | `RequestInput` 和 `ArgumentBinder` | HTTP 方法检查通过后为本次分发创建 | 前置方法与 action 绑定期间按需复用 JSON 和 XML 解析结果。action 参数绑定完成后、方法级 `PreCall` 前释放绑定器，解析结果不进入定义缓存 |
 | `FieldValue` 和提交集合 | `FieldValue` 及其数组视图只属于当前方法本次绑定或一次业务数组校验。DTO 构造器按[DTO 构造](dto.md#construction)登记本层提交键 | 每个 DTO 独立持有私有集合。已有子实例被复用时保留它自己的记录 |
 
@@ -233,7 +232,7 @@ class NameInput extends AbstractDto
 | 父类 action 被两个子类继承，只有其中一个新增前置方法 | 分别生成两个控制器定义，前置列表与文档各自一致 |
 | 连续访问同一类下大量不存在的 action | 复用已有接口表，不为每个未知名称保存失败记录 |
 | 同一接口并发接收不同订单，前置检查结果不同 | 复用定义及其中的扩展对象。解析结果、控制器属性、错误和提交集合独立。一个请求被拒绝不改变另一个请求的前置列表 |
-| `#[OnRequest]` 将 `X-Tenant` 对应的整数保存到控制器实例。多个并发请求在首个 JSON 字段预处理时让出协程，再恢复并读取金额 | 成功请求各自得到对应订单、租户和金额。失败请求的错误消息只使用本次分发保存的租户编号，均定位到 JSON 金额字段，不进入 action |
+| `#[OnRequest]` 将 `X-Tenant` 对应的整数保存到控制器实例。多个并发请求在首个 JSON 字段预处理时让出协程，再恢复并读取金额 | 成功请求各自得到对应订单、租户和金额。失败请求在 `onException()` 按本次租户格式化提示，均定位到 JSON 金额字段，不进入 action |
 
 <a id="integration"></a>
 ## 验收 · 跨模块行为
@@ -244,7 +243,7 @@ class NameInput extends AbstractDto
 | --- | --- |
 | 入口与文档 | 覆盖[接口准入与重写](controller.md#api)、[前置方法继承](controller.md#inheritance)、[接口豁免](controller.md#exemptions)、[鉴权验收](controller.md#cases)的继承、重写、同序冲突和豁免。分发与文档使用同一份生效定义。带必填形参的合法 action 能调用，未注册方法不能进入业务流程 |
 | 动态时间阈值 | 按[规则对照表](validation.md#rules)复用同一缓存定义，在不同验证时刻重复提交同一时间戳。覆盖上下界相等、两侧及无效表达式，不依赖真实等待 |
-| 来源与错误定位 | 按[绑定错误](binding.md#errors)让鉴权和 action 的同名字段分别失败，断言方法、来源、外部路径和规则名。同一来源同一路径只填写一次。另测 `[GET, JSON]` 首项命中 `null` 后被 `treatAsMissing` 忽略，`Required` 失败仍返回 `GET`。嵌套列表中的 `items[1].amount` 失败沿用根字段的 `JSON` |
+| 来源与错误定位 | 按[绑定错误](binding.md#errors)让鉴权和 action 的同名字段分别失败，断言方法、来源、外部路径和 `ruleClass`。同一来源同一路径只填写一次。另测 `[GET, JSON]` 首项命中 `null` 后被 `treatAsMissing` 忽略，`Required` 失败仍返回 `GET`。嵌套列表中的 `items[1].amount` 失败沿用根字段的 `JSON` |
 | 形参与 DTO | 对同一组扁平字段比较缺键、显式 `null`、默认值、类型错误、同级引用和字段别名。调换顺序时遵循 PHP 形参默认值约定。两种模式的字段交付和错误一致，文档按[请求文档](document.md#request)区分类型与规则 |
 | 构造与缓存 | 普通数组默认值含对象时扫描失败。枚举列表可缓存目标成员，不能混入其他枚举。合法嵌套数组在一次请求中被修改后，下次缺键仍得到原始值。分别验证根、嵌套和列表元素 DTO 的 `initialize()` 各执行一次，派生字段不进入提交集合 |
 | 独立 DTO | [DTO 构造](dto.md#construction)的 `new PageRequest()` 与 `new PageRequest([])` 均得到 `page=1`、`offset=0` 和空提交集合。`new MerchantConfig()` 缺少 `merchantId`，抛 `InvalidArgumentException`。PHP 仍拒绝子类重写构造器。用独立用例覆盖不可公开写入的映射属性，PHP 8.4+ 加测 `get`、`set` 钩子，均在扫描时拒绝 |
@@ -264,7 +263,7 @@ class NameInput extends AbstractDto
 | 普通数组与无类型列表 | [规则对照表](validation.md#rules)的 `permissions` 在 `Func`、交付和 `toArray()` 中均可按下标读到 `true`、整数 `7`。`ListItems(validate: [new IsObject()])` 分别收到 `[{}]`、`[{"0":"a"}]`、`[[]]`，前两者通过，第三种在下标 0 失败。前置方法读取后，action 的处理器仍能取得原始对象形态 |
 | 嵌套结构错误 | 分别只将上例 `settings` 改为 `[]`、`roles` 改为 `{}` 或 `{"0":7}`。前者在 `items[0].settings` 报 `type.object`，后两者在 `items[0].roles` 报 `type.list` |
 | 嵌套预处理隔离 | 让前置方法和 action 各自用 `paramFrom: ParamFrom::JSON` 绑定 `items`。原报文中 `roles` 为 `{"0":7}`，仅前置方法的元素 DTO 用处理器返回新列表 `[7]`。前置放行后，action 仍在 `items[0].roles` 报 `type.list`。注解只解码一次，不改写共享对象 |
-| 预处理异常 | 在 `items[1].name` 对 JSON 整数调用 `trim` 失败，断言所属方法、来源、外部路径、`input.preHandler`、规则名 `null` 和原始 `TypeError`。该元素本层 `Func` 未执行。分别抛出取消、超时和退出异常时，`onException` 收到原实例 |
+| 预处理异常 | 在 `items[1].name` 对 JSON 整数调用 `trim` 失败，断言所属方法、来源、外部路径、`input.preHandler`、`ruleClass` 为 `null` 和原始 `TypeError`。该元素本层 `Func` 未执行。分别抛出取消、超时和退出异常时，`onException` 收到原实例 |
 | 准备与交付 | 对照[字段状态表](binding.md#values)，步骤 5 完成后 `deliveredValue` 尚未初始化。步骤 6 核对规则所见的底层值和容器形态。步骤 7 交付枚举时复用成员，普通 `array` 接收的 JSON 对象交付 PHP 数组。转换或规则失败的字段不写入 `deliveredValue`。自动创建后不改写该字段的 `fieldMissing` 和 `validationValue()` 的结果 |
 | 按需读取 | 同层 `merchantId` 有 `Min(1)`，`items` 是 DTO 列表。只检查 `merchantId` 或查询列表的缺失、设置状态和形态时，列表字段不生成校验数组。分别加上 `NotEmpty` 或 `Optional` 配合 `MinLength(1)`，判空和取长度均无需递归展开列表。改用同级 `Func` 连续读取 `items` 两次，只生成一次。父层看到 `"7"`，进入子层后 `int` 字段得到 `7`。用单个嵌套 DTO 重测 |
 | 复用边界 | 普通数组与无类型列表分别测试只交付、先校验再交付，当前字段均只生成一次数组。`{}`、`{"0":"a"}`、`[]` 在读取前后形态不变。显式 `null` 不转换。前置方法、action 及两次 `validate()` 各自独立 |
@@ -276,10 +275,10 @@ class NameInput extends AbstractDto
 | 必填与空值 | 按[规则组](validation.md#groups)分别触发四条必填规则。缺键即使有默认值也失败。显式 `null` 失败。合法的 `''`、`[]`、`0` 和 `false` 均通过必填判断。另测 `UpdatePermissions` 清空权限及 `BankRequest` 空串失败规则 |
 | 跳过与交付 | 逐项执行[嵌套对象](binding.md#objects) `SavePreferences` 与[比较与跳过边界](validation.md#strict)的用例。非可空对象允许最外层跳过，仍须校验子字段。补入的 `0`、`false`、`5` 均不命中 `SkipIfEmpty` |
 | 比较类型 | 对照[规则对照表](validation.md#rules)用整数、浮点数、字符串、枚举和列表分别验证省略 `strict` 与显式 `true` 等价。单条改为 `false` 不改变其他规则或两组输入匹配 |
-| `InArray([0, 0.0, '0'])` 失败，再将选项改为含 `INF` 的数组 | 前者展示 `[0,0.0,"0"]`。后者在模板引用 `{values}` 时显示通用失败消息，消息键仍为 `rule.InArray`。显式文案或不引用选项的模板照常使用 |
-| 错误消息 | [绑定错误](binding.md#errors)的 `PaymentRequest` 核对路径、规则名及消息。另用错误的密码或会话测试默认消息不含原值。分支内失败报告 `MinLength` 等实际规则，类型失败的规则名为 `null` |
-| 模板与隔离 | 同一缓存定义并发处理两种语言，消息键相同且文案互不影响。[绑定错误](binding.md#errors)在英文模板下分别验证显式 `errorMsg` 中的 `{field}` 原样保留、`type.int` 采用业务模板、未覆盖的 `field.null` 采用框架模板。文案变化不改变消息键。成功请求和显式消息不读取控制器消息表。文档规则说明独立配置，见下表 |
-| 读取阶段的消息 | 分别为 `parse.json`、`parse.xml`、`input.xml` 和 `input.upload` 设置业务模板，触发对应失败。核对方法、实际来源、路径、消息键与文案。前置方法已读 XML，action 映射另一字段失败时，错误属于 action。正文流自身抛出的异常原样传播，不调用消息模板 |
+| `InArray([0, 0.0, '0'])` 失败，再将选项改为含 `INF` 的数组 | 前者展示 `[0,0.0,"0"]`。后者在模板引用 `{values}` 时显示通用失败消息，消息键仍为 `rule.InArray`。默认诊断编码失败时 `getPrevious()` 为 `JsonException`。显式文案或不引用选项的模板照常使用 |
+| 错误消息 | 按[绑定错误](binding.md#errors)的 `PaymentRequest` 核对路径、`ruleClass`、`ruleParams` 和提示。密码或会话失败时默认消息不含原值。分支内报告 `MinLength::class` 等实际失败规则。类型失败时两项分别为 `null`、`[]` |
+| 模板与隔离 | 同一缓存定义并发处理两种语言，消息键相同且提示互不影响。显式 `errorMsg` 中的 `{path}` 原样保留。捕获后用业务表覆盖 `type.int`，未覆盖的 `field.null` 回退英文。多次格式化不改变默认诊断、消息键或异常链。文档规则说明独立配置 |
+| 读取阶段的消息 | 分别为 `parse.json`、`parse.xml`、`input.xml` 和 `input.upload` 触发失败，捕获后指定业务模板。核对方法、实际来源、路径、消息键与文案。前置方法已读 XML，action 映射另一字段失败时，错误属于 action。正文流自身抛出的异常原样传播 |
 | 自定义规则 | [规则组](validation.md#groups) `MerchantAccount` 使用默认前缀和自定义前缀分别验证。传入显式文案时原样返回，传入 `null` 时按 `rule.MerchantAccount` 查模板 |
 | 规则组复用 | 在 `?int` 字段上复用[规则组](validation.md#groups)交错声明的规则组，依次提交 `null`、`0`、`5`、`10`。分别在第一个跳过条件、第二个跳过条件、`Min` 处停止，最后一次通过。每个到达的条件每次最多判断一次，不复用上次结果 |
 | Trait 复用 | `OrderLimits` 和 `UpdateMerchantLimits` 分别执行金额区间表。对照同级引用、错误路径和导出字段。改变扫描顺序或并发绑定不同金额，提交记录彼此独立 |
@@ -293,9 +292,9 @@ class NameInput extends AbstractDto
 
 | 检查层级 | 输入 | 应断言的结果 |
 | --- | --- | --- |
-| 单元测试 | [字段声明](binding.md#attributes)、[字段绑定](binding.md#order)逐项正反例 | 原始值、预处理结果、解析值、提交状态、失败阶段、可空的规则名、消息键、消息和字段路径，覆盖首项和后续项转换失败 |
+| 单元测试 | [字段声明](binding.md#attributes)、[字段绑定](binding.md#order)逐项正反例 | 原始值、预处理结果、解析值、提交状态、失败阶段、失败规则类和配置、消息键、提示和字段路径，覆盖首项和后续项转换失败 |
 | Schema 单元测试 | [声明检查](#discovery)静态类名提取和 `withSources` 的合法样本，[标量、枚举与列表转换](binding.md#conversion) | 分别核对候选名、字段复制前后所有公开属性、`ConversionFailure` 的消息键及下标。无需 HTTP 请求 |
-| Binding 消息测试 | [集成验收](#integration)读取失败、模板隔离及[类型转换失败](binding.md#errors) | 同次读取与绑定共用消息配置，跨调用不共享。解析和转换错误没有规则名，规则失败保留实际规则名 |
+| Binding 消息测试 | [集成验收](#integration)读取失败、模板隔离及[类型转换失败](binding.md#errors) | 读取和绑定均使用 `ParamValidateFail`。解析和转换错误的 `ruleClass` 为 `null`，规则失败保留实际规则类和配置快照 |
 | DTO 单元测试 | [DTO 构造](dto.md#construction)、[恢复验收](dto.md#recovery)的直接构造、业务数组校验和对应 HTTP 绑定结果 | 比较值、类型、每层提交记录、规则及初始化次数、异常路径和实例复用。业务数组用例无需启动 HTTP |
 | 组件测试 | 同一字段分别声明为方法形参和 DTO 属性 | 交付类型与错误相同，DTO 额外核对导出记录 |
 | 缓存与文档测试 | [缓存验收](#cache)的顺序及并发扫描、[鉴权验收](controller.md#cases)的 `FormOrders` 与 `AgentOrder` | 检查文档注解延迟实例化、报文原文与编码、未分组控制器的声明、首次成功发布、DTO 用途、请求隔离及生效字段。文档生成不调用前置方法、action 或绑定器 |

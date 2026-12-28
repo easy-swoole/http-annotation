@@ -45,7 +45,7 @@ public function range(
 
 **验证器独立实现。** 每个验证器独立完成判断，不实例化或调用其他验证器，也不调用 `ValueConverter` 代替验证。允许判断逻辑重复。例如 `IsBool` 与 `bool` 转换分别实现，共用[类型转换](binding.md#conversion)的正反例，只有转换会改变值。规则组合和分支调度由 `RuleGroup` 负责。
 
-**验证器状态。** 内置规则只保留配置，每次从当前上下文计算结果，失败时按[绑定错误](binding.md#errors)解析消息。供文档模板引用的配置声明为 `public readonly`。例如 `TimestampBefore` 保存阈值表达式，每次执行重新求值。自定义验证器、跳过条件及 `Func` 回调允许有状态，同一缓存定义中的实例会跨请求复用。状态隔离由开发者负责，见[声明检查](scanning.md#discovery)。
+**验证器状态。** 内置规则只保留配置，每次从当前上下文计算结果，失败时按[绑定错误](binding.md#errors)解析消息。供模板使用的普通数据配置声明为 `public readonly`，失败时会进入 `ruleParams`。自定义规则的敏感配置请使用非公开属性。例如 `TimestampBefore` 保存阈值表达式，每次执行重新求值。自定义验证器、跳过条件及 `Func` 回调允许有状态，同一缓存定义中的实例会跨请求复用。状态隔离由开发者负责，见[声明检查](scanning.md#discovery)。
 
 <a id="extensions"></a>
 ## 上下文与自定义规则

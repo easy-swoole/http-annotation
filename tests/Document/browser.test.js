@@ -376,9 +376,11 @@ test('desktop Chrome renders the standalone document and switches actions', asyn
         require 'vendor/autoload.php';
         use EasySwoole\HttpAnnotation\Bean\Description\Markdown;
         use EasySwoole\HttpAnnotation\Document\Document;
+        use EasySwoole\HttpAnnotation\Language\ChineseMap;
         use EasySwoole\HttpAnnotation\Tests\Document\Fixtures\Accounts;
         $doc = new Document('tests/Document/Fixtures', 'EasySwoole\HttpAnnotation\Tests\Document\Fixtures');
         $doc->getConfig()->setDescription(new Markdown('tests/Document/Fixtures/project.md'));
+        $doc->getConfig()->setRuleDescriptions(ChineseMap::RULES);
         $doc->getConfig()->setPathMap([Accounts::class => ['update' => '/reconciliation/' . str_repeat('x', 100)]]);
         echo $doc->scan2Html();
     `], {cwd: join(__dirname, '../..'), encoding: 'utf8'});

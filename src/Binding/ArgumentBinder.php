@@ -6,6 +6,7 @@ namespace EasySwoole\HttpAnnotation\Binding;
 
 use EasySwoole\HttpAnnotation\Bean\AbstractDto;
 use EasySwoole\HttpAnnotation\Enum\ParamFrom;
+use EasySwoole\HttpAnnotation\Exception\ParamValidateFail;
 use EasySwoole\HttpAnnotation\Schema\ConversionFailure;
 use EasySwoole\HttpAnnotation\Schema\DtoSchema;
 use EasySwoole\HttpAnnotation\Schema\FieldDefinition;
@@ -15,16 +16,12 @@ use stdClass;
 
 final class ArgumentBinder
 {
-    public function __construct(
-        private readonly ?RequestInput $requestInput,
-        private readonly ValidationMessage $messages,
-    ) {}
+    public function __construct(private readonly ?RequestInput $requestInput) {}
 
     /** @internal */
-    public static function validateDto(string $class, array $data, array $messages): AbstractDto
+    public static function validateDto(string $class, array $data): AbstractDto
     {
-        $templates = $messages === [] ? null : static fn(): array => $messages;
-        $binder = new self(null, new ValidationMessage($templates));
+        $binder = new self(null);
         return $binder->bindDto($class, DtoSchema::get($class), 'validate', $data);
     }
 
@@ -75,7 +72,8 @@ final class ArgumentBinder
             }
             $failed = $field->group->firstFailure(new ValidateRequest($values, $name));
             if ($failed !== null) {
-                throw $this->messages->ruleFailure($method, $values[$name], $failed);
+                $state = $values[$name];
+                throw new ParamValidateFail($method, $state->sources, $state->path, $failed);
             }
         }
 
@@ -94,7 +92,7 @@ final class ArgumentBinder
         if ($state->preparedValue === null) {
             if (!$field->nullable) {
                 $key = $state->fieldMissing ? 'field.missing' : 'field.null';
-                throw $this->messages->failure($method, $state->sources, $state->path, $key);
+                throw new ParamValidateFail($method, $state->sources, $state->path, $key);
             }
             return null;
         }
@@ -136,7 +134,7 @@ final class ArgumentBinder
         } catch (\Swoole\Coroutine\CanceledException | \Swoole\Coroutine\TimeoutException | \Swoole\ExitException $e) {
             throw $e;
         } catch (\Throwable $e) {
-            throw $this->messages->failure($method, $sources, $path, 'input.preHandler', previous: $e);
+            throw new ParamValidateFail($method, $sources, $path, 'input.preHandler', previous: $e);
         }
     }
 
@@ -187,7 +185,7 @@ final class ArgumentBinder
             if ($e->index !== null) {
                 $path .= "[$e->index]";
             }
-            throw $this->messages->failure($method, $sources, $path, $e->messageKey, $e);
+            throw new ParamValidateFail($method, $sources, $path, $e->messageKey, $e);
         }
         $validationValue = match (true) {
             $field->enumClass !== null => $field->enumValues($preparedValue),
@@ -210,7 +208,7 @@ final class ArgumentBinder
                 try {
                     $field->assertObject($item);
                 } catch (ConversionFailure $e) {
-                    throw $this->messages->failure($method, $state->sources, $path, $e->messageKey, $e);
+                    throw new ParamValidateFail($method, $state->sources, $path, $e->messageKey, $e);
                 }
                 $result[] = $this->bindChildDto($field->itemClass, $item, $method, $state->sources, $path);
             }
@@ -226,13 +224,13 @@ final class ArgumentBinder
                 $entry = new FieldValue($state->sources, $state->path . "[$i]", false, $item, $values[$i]);
                 $failed = $field->itemGroup->firstFailure(new ValidateRequest([$i => $entry], (string) $i));
                 if ($failed) {
-                    throw $this->messages->ruleFailure($method, $entry, $failed);
+                    throw new ParamValidateFail($method, $entry->sources, $entry->path, $failed);
                 }
             }
             try {
                 $field->assertItem($item);
             } catch (ConversionFailure $e) {
-                throw $this->messages->failure($method, $state->sources, $state->path . "[$i]", $e->messageKey, $e);
+                throw new ParamValidateFail($method, $state->sources, $state->path . "[$i]", $e->messageKey, $e);
             }
         }
         return $field->scalarType === null ? $values : $state->preparedValue;

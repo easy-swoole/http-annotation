@@ -8,13 +8,14 @@ use EasySwoole\Http\Request;
 use EasySwoole\HttpAnnotation\AnnotationController;
 use EasySwoole\HttpAnnotation\Attributes\{Api, ApiResponse, ListItems, Param};
 use EasySwoole\HttpAnnotation\Bean\AbstractDto;
-use EasySwoole\HttpAnnotation\Binding\{ArgumentBinder, RequestInput, ValidationMessage};
+use EasySwoole\HttpAnnotation\Binding\{ArgumentBinder, RequestInput};
 use EasySwoole\HttpAnnotation\Document\{RequestSchema, ResponseSchema, RuleDescription};
 use EasySwoole\HttpAnnotation\Enum\{ParamFrom, ParamType};
 use EasySwoole\HttpAnnotation\Exception\ParamValidateFail;
+use EasySwoole\HttpAnnotation\Language\{ChineseMap, EnglishMap};
 use EasySwoole\HttpAnnotation\Schema\{ControllerSchema, DtoSchema};
-use EasySwoole\HttpAnnotation\Validator\AbstractInterface\AbstractValidator;
-use EasySwoole\HttpAnnotation\Validator\{Different, Equal, InArray, IsFile, IsUrl, Min, RequiredIf, RuleGroup, ValidateRequest};
+use EasySwoole\HttpAnnotation\Validator\AbstractInterface\{AbstractValidator, SkipConditionInterface};
+use EasySwoole\HttpAnnotation\Validator\{Different, Equal, InArray, IsFile, IsUrl, Min, RequiredIf, RequiredWith, RuleGroup, ValidateRequest};
 use PHPUnit\Framework\TestCase;
 
 final class HeaderFilter extends AbstractDto
@@ -100,6 +101,7 @@ final class RequestSchemaTest extends TestCase
     {
         $custom = new class extends AbstractValidator {
             public bool $strict = false;
+            public function __construct(public readonly int $size = 6) { parent::__construct(); }
             public static function ruleName(): string { return 'ProductCode'; }
             public function validate(ValidateRequest $request): bool { return true; }
         };
@@ -108,35 +110,69 @@ final class RequestSchemaTest extends TestCase
             public function validate(ValidateRequest $request): bool { return true; }
             public function __isset(string $name): bool { throw new \LogicException("Unexpected read of $name"); }
         };
-        $descriptions = new RuleDescription(['ProductCode' => '商品编码格式检查']);
-        $group = RuleGroup::compile([$custom, $magic, new InArray([0, 0.0], strict: false)]);
+        $skip = new class implements SkipConditionInterface {
+            public static function ruleName(): string { return 'SkipDraft'; }
+            public function shouldSkip(ValidateRequest $request): bool { return false; }
+        };
+        $descriptions = new RuleDescription(ChineseMap::RULES, ['ProductCode' => '商品编码 {size} 位']);
+        $group = RuleGroup::compile([$skip, $custom, $magic, new InArray([0, 0.0], strict: false)]);
+        $result = $descriptions->describe($group, []);
         self::assertSame(
-            ['商品编码格式检查', '自定义校验', '允许值为 [0, 0.0]（宽松比较）'],
-            array_column($descriptions->describe($group, [])['rules'], 'description'),
+            ['商品编码 6 位', '自定义校验', '允许值为 [0, 0.0]（宽松比较）'],
+            array_column($result['rules'], 'description'),
         );
+        self::assertSame(['size' => 6], $result['rules'][0]['params']);
+        self::assertSame(ChineseMap::RULES['default.skip'], $result['skipRules'][0]['description']);
+    }
+
+    public function testPartialMapFallsBackToEnglishWithoutChangingPublishedParameters(): void
+    {
+        $fields = ControllerSchema::get(VersionApi::class)->actions['read']->method->fields;
+        $group = RuleGroup::compile([new RequiredWith(['version', 'name']), new Equal(3, strict: false), new Min(2)]);
+        $english = (new RuleDescription())->describe($group, $fields)['rules'];
+        $chinese = (new RuleDescription(ChineseMap::RULES))->describe($group, $fields)['rules'];
+        self::assertStringContainsString('version, name', $english[0]['description']);
+        self::assertStringContainsString('version、name', $chinese[0]['description']);
+
+        $partial = new RuleDescription(
+            map: ['RequiredWith' => 'Both fields', 'Equal' => 'From map'],
+            overrides: ['Equal' => 'Overridden {strict}'],
+        );
+        $rules = $partial->describe($group, $fields)['rules'];
+        self::assertSame('Both fields', $rules[0]['description']);
+        self::assertSame('Overridden {strict}' . EnglishMap::RULES['loose'], $rules[1]['description']);
+        self::assertSame($english[2], $rules[2]);
+        self::assertSame([['fields' => ['version', 'name']], ['compare' => 3], ['min' => 2]],
+            array_column($rules, 'params'));
+        self::assertSame(array_column($english, 'params'), array_column($chinese, 'params'));
     }
 
     public function testUnlimitedRuleOptionsOnlyAffectDefaultDescriptions(): void
     {
-        $doc = new RuleDescription();
+        $doc = new RuleDescription(ChineseMap::RULES);
         $group = RuleGroup::compile([new IsFile(), new IsUrl(), new Equal(null), new InArray([])]);
         $rules = $doc->describe($group, [])['rules'];
         self::assertSame([
             '上传成功，最大字节数 不限，扩展名 不限',
-            '必须为有效 URL，协议不限',
+            '必须为有效 URL，允许的协议 不限',
             '必须等于 null',
             '允许值为 []',
         ], array_column($rules, 'description'));
         self::assertSame(['maxSize' => null, 'allowExt' => []], $rules[0]['params']);
         self::assertSame(['schemes' => []], $rules[1]['params']);
 
-        $custom = new RuleDescription(['IsFile' => '{maxSize}/{allowExt}', 'IsUrl' => '{schemes}']);
+        $english = (new RuleDescription())->describe($group, [])['rules'];
+        self::assertStringContainsString(EnglishMap::RULES['unlimited'], $english[0]['description']);
+        self::assertStringContainsString(EnglishMap::RULES['unlimited'], $english[1]['description']);
+        self::assertSame(array_column($rules, 'params'), array_column($english, 'params'));
+
+        $custom = new RuleDescription(overrides: ['IsFile' => '{maxSize}/{allowExt}', 'IsUrl' => '{schemes}']);
         $overrides = $custom->describe($group, [])['rules'];
         self::assertSame('null/[]', $overrides[0]['description']);
         self::assertSame('[]', $overrides[1]['description']);
 
         $limited = RuleGroup::compile([new IsFile(0), new IsUrl(['https'])]);
-        self::assertSame(['上传成功，最大字节数 0，扩展名 不限', '必须为有效 URL，协议限制 ["https"]'],
+        self::assertSame(['上传成功，最大字节数 0，扩展名 不限', '必须为有效 URL，允许的协议 ["https"]'],
             array_column($doc->describe($limited, [])['rules'], 'description'));
         $extension = RuleGroup::compile([new IsFile(allowExt: ['JPG'])]);
         self::assertSame('上传成功，最大字节数 不限，扩展名 ["jpg"]', $doc->describe($extension, [])['rules'][0]['description']);
@@ -147,8 +183,7 @@ final class RequestSchemaTest extends TestCase
         $schema = ControllerSchema::get(FilterApi::class);
         $action = $schema->actions['search'];
         $request = (new Request())->withHeader('x-filter', '{"token":"A","Token":"B","ids":["1","2"]}');
-        $messages = new ValidationMessage();
-        $binder = new ArgumentBinder(new RequestInput($request, $messages), $messages);
+        $binder = new ArgumentBinder(new RequestInput($request));
         [$filter] = $binder->arguments($action->method);
         self::assertSame(['primary' => 'A', 'secondary' => 'B', 'ids' => [1, 2]], $filter->toArray());
 
@@ -170,8 +205,7 @@ final class RequestSchemaTest extends TestCase
             'empty' => 'optional', 'nullable' => 'optional', 'plain' => 'optional',
         ], array_column($fields, 'required', 'key'));
 
-        $messages = new ValidationMessage();
-        $binder = new ArgumentBinder(new RequestInput(new Request(), $messages), $messages);
+        $binder = new ArgumentBinder(new RequestInput(new Request()));
         $this->expectException(ParamValidateFail::class);
         $this->expectExceptionMessage('invalid[0]');
         $binder->arguments($action->method);
@@ -180,7 +214,8 @@ final class RequestSchemaTest extends TestCase
     public function testNamedComparisonsUseSameParametersInDocsAndMessages(): void
     {
         $schema = ControllerSchema::get(VersionApi::class);
-        $fields = (new RequestSchema())->build($schema, $schema->actions['read'])['fields'];
+        $request = new RequestSchema(new RuleDescription(ChineseMap::RULES));
+        $fields = $request->build($schema, $schema->actions['read'])['fields'];
         self::assertSame(['compare' => 1], $fields[0]['rules'][0]['params']);
         self::assertSame(['compare' => null], $fields[1]['rules'][0]['params']);
         self::assertSame('必须等于 1', $fields[0]['rules'][0]['description']);
@@ -189,12 +224,14 @@ final class RequestSchemaTest extends TestCase
         foreach ([
             [['version' => 2, 'name' => 'ok'], 'version 必须等于 1'],
             [['version' => 1, 'name' => null], 'name 不能等于 null'],
-        ] as [$input, $expected]) {
+        ] as $index => [$input, $expected]) {
             try {
                 VersionInput::validate($input);
                 self::fail('Expected comparison failure');
             } catch (ParamValidateFail $e) {
-                self::assertSame($expected, $e->getMessage());
+                self::assertSame($fields[$index]['key'], $e->fieldPath);
+                self::assertSame($fields[$index]['rules'][0]['params']['compare'], $e->ruleParams['compare']);
+                self::assertSame($expected, $e->formatMessage(ChineseMap::MESSAGES));
             }
         }
     }

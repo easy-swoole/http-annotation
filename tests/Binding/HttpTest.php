@@ -13,6 +13,7 @@ use EasySwoole\HttpAnnotation\Bean\AbstractDto;
 use EasySwoole\HttpAnnotation\Document\RequestSchema;
 use EasySwoole\HttpAnnotation\Enum\{HttpMethod as M, ParamFrom as F, ParamType};
 use EasySwoole\HttpAnnotation\Exception\{ParamValidateFail, RequestMethodNotAllow};
+use EasySwoole\HttpAnnotation\Language\ChineseMap;
 use EasySwoole\HttpAnnotation\Schema\ControllerSchema;
 use EasySwoole\HttpAnnotation\Validator\{Required, RequiredIf, IsObject, IsList, MaxLength};
 use PHPUnit\Framework\Attributes\DataProvider;
@@ -195,8 +196,9 @@ final class HttpTest extends TestCase
         $request->withHeader('token', 'ok')->withHeader('quota', '0');
         $c = $this->dispatch('save', '{', $request);
         self::assertSame(['tenant', 'ok', 'native', 'after'], $c->events);
-        self::assertSame('parse.json', $c->error->getMessageKey());
-        self::assertSame('[save] JSON 格式错误', $c->error->getMessage());
+        self::assertSame('parse.json', $c->error->messageKey);
+        self::assertSame('[save] Invalid JSON format', $c->error->getMessage());
+        self::assertSame('JSON 格式错误', $c->error->formatMessage(ChineseMap::MESSAGES));
         $c = $this->dispatch('save', '{"config":{}}', $request);
         self::assertNull($c->error);
         self::assertNull($c->result);
@@ -220,14 +222,15 @@ final class HttpTest extends TestCase
         $products = array_fill(0, 101, ['id' => 'bad']);
         $body = static fn(array $items) => json_encode(['products' => $items, 'config' => new \stdClass()], JSON_THROW_ON_ERROR);
         $error = $this->dispatch('save', $body($products), $request)->error;
-        self::assertSame('products', $error->getFieldPath());
-        self::assertSame('rule.MaxLength', $error->getMessageKey());
+        self::assertSame('products', $error->fieldPath);
+        self::assertSame('rule.MaxLength', $error->messageKey);
 
         array_pop($products);
         $error = $this->dispatch('save', $body($products), $request)->error;
-        self::assertSame('products[0].id', $error->getFieldPath());
-        self::assertSame('type.int', $error->getMessageKey());
-        self::assertSame('[save] JSON.products[0].id 必须为整数', $error->getMessage());
+        self::assertSame('products[0].id', $error->fieldPath);
+        self::assertSame('type.int', $error->messageKey);
+        self::assertSame('[save] JSON.products[0].id must be an integer', $error->getMessage());
+        self::assertSame('products[0].id 必须为整数', $error->formatMessage(ChineseMap::MESSAGES));
     }
 
     public function testMixedParameters(): void
@@ -246,10 +249,11 @@ final class HttpTest extends TestCase
         $req = (new Request())->withMethod('POST')->withQueryParams(['x.y' => '2']);
         self::assertSame(2, $this->dispatch('fallback', '{', $req)->result);
         $error = $this->dispatch('fallback', '{}')->error;
-        self::assertSame('["x.y"]', $error->getFieldPath());
-        self::assertNull($error->getSource());
-        self::assertStringContainsString('GET|JSON', $error->getMessage());
-        self::assertSame(F::JSON, $this->dispatch('fallback', '{"x.y":null}')->error->getSource());
+        self::assertSame('["x.y"]', $error->fieldPath);
+        self::assertNull($error->source);
+        self::assertSame('[fallback] GET|JSON["x.y"] must be provided and cannot be null', $error->getMessage());
+        self::assertSame('["x.y"] 必须提交且不能为 null', $error->formatMessage(ChineseMap::MESSAGES));
+        self::assertSame(F::JSON, $this->dispatch('fallback', '{"x.y":null}')->error->source);
     }
 
     public function testUpload(): void
@@ -259,7 +263,9 @@ final class HttpTest extends TestCase
         self::assertSame($file, $this->dispatch('upload', '', $req->withUploadedFiles(['file' => $file]))->result);
         foreach ([[$file], [], new UploadFile('', 0, UPLOAD_ERR_PARTIAL)] as $bad) {
             $e = $this->dispatch('upload', '', $req->withUploadedFiles(['file' => $bad]))->error;
-            self::assertSame('input.upload', $e->getMessageKey());
+            self::assertSame('input.upload', $e->messageKey);
+            self::assertSame(F::FILE, $e->source);
+            self::assertSame('请重新上传 file', $e->formatMessage(['input.upload' => '请重新上传 {path}']));
         }
         $c = $this->dispatch('upload', '', $req->withUploadedFiles(['file' => new UploadFile('', 0, UPLOAD_ERR_NO_FILE)]));
         self::assertNull($c->error);
@@ -279,8 +285,8 @@ final class HttpTest extends TestCase
             Attachment::validate(['attachment' => new \stdClass()]);
             self::fail('Expected an upload file');
         } catch (ParamValidateFail $error) {
-            self::assertSame('attachment', $error->getFieldPath());
-            self::assertSame('type.object', $error->getMessageKey());
+            self::assertSame('attachment', $error->fieldPath);
+            self::assertSame('type.object', $error->messageKey);
         }
         $this->expectException(\InvalidArgumentException::class);
         new Attachment(['attachment' => 'file.txt']);
@@ -311,9 +317,10 @@ final class HttpTest extends TestCase
         self::assertSame(['value' => '19.90', 'currency' => 'EUR'], $this->dispatch('xmlAmount', $body)->result->toArray());
 
         $error = $this->dispatch('xmlOrder', $body)->error;
-        self::assertSame('parse.xml', $error->getMessageKey());
-        self::assertNull($error->getFieldPath());
-        self::assertSame('[xmlOrder] XML 格式错误', $error->getMessage());
+        self::assertSame('parse.xml', $error->messageKey);
+        self::assertNull($error->fieldPath);
+        self::assertSame('[xmlOrder] Invalid XML format', $error->getMessage());
+        self::assertSame('XML 格式错误', $error->formatMessage(ChineseMap::MESSAGES));
     }
 
     public function testXmlAttributeAndQueryUseSourceSpecificKeys(): void
@@ -330,9 +337,9 @@ final class HttpTest extends TestCase
             $request = (new Request())->withMethod('POST')->withQueryParams($query);
             $error = $this->dispatch('xmlLookup', $body, $request)->error;
             self::assertInstanceOf(ParamValidateFail::class, $error);
-            self::assertSame($source, $error->getSource());
-            self::assertSame($path, $error->getFieldPath());
-            self::assertSame($key, $error->getMessageKey());
+            self::assertSame($source, $error->source);
+            self::assertSame($path, $error->fieldPath);
+            self::assertSame($key, $error->messageKey);
         }
     }
 
@@ -350,7 +357,7 @@ final class HttpTest extends TestCase
             libxml_clear_errors();
             foreach (['<r>', '<order>'] as $body) {
                 $invalid = $this->dispatch('xmlOrder', $body);
-                self::assertSame('parse.xml', $invalid->error->getMessageKey());
+                self::assertSame('parse.xml', $invalid->error->messageKey);
                 self::assertSame($collect, libxml_use_internal_errors());
                 self::assertFalse(libxml_get_last_error());
                 self::assertSame([], libxml_get_errors());
@@ -371,7 +378,7 @@ final class HttpTest extends TestCase
             (new \DOMDocument())->loadXML('<caller>');
             $callerError = libxml_get_errors()[0];
             $invalid = $this->dispatch('xmlOrder', '<order>');
-            self::assertSame('parse.xml', $invalid->error->getMessageKey());
+            self::assertSame('parse.xml', $invalid->error->messageKey);
             self::assertTrue(libxml_use_internal_errors());
             self::assertEquals($callerError, libxml_get_errors()[0]);
         } finally {
@@ -398,9 +405,17 @@ final class HttpTest extends TestCase
     {
         $e = $this->dispatch('xmlOrder', $body)->error;
         self::assertInstanceOf(ParamValidateFail::class, $e);
-        self::assertSame('xmlOrder', $e->getMethodName());
-        self::assertSame(F::XML, $e->getSource());
-        self::assertSame($key, $e->getMessageKey());
-        self::assertSame($path, $e->getFieldPath());
+        self::assertSame('xmlOrder', $e->methodName);
+        self::assertSame(F::XML, $e->source);
+        self::assertSame($key, $e->messageKey);
+        self::assertSame($path, $e->fieldPath);
+        $map = ['parse.xml' => '请检查报文', 'input.xml' => '请检查 {path} 的结构'];
+        if ($key === 'parse.xml') {
+            self::assertSame('请检查报文', $e->formatMessage($map));
+        } elseif ($key === 'input.xml') {
+            self::assertSame("请检查 $path 的结构", $e->formatMessage($map));
+        } else {
+            self::assertSame($e->formatMessage(), $e->formatMessage($map));
+        }
     }
 }

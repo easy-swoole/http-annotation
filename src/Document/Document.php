@@ -38,7 +38,7 @@ final class Document
 
     public function scan(): DocumentDto
     {
-        $requests = new RequestSchema(new RuleDescription($this->config->getRuleDescriptions()));
+        $requests = new RequestSchema($this->config->getRuleDescriptions());
         $responses = new ResponseSchema();
         $groups = [];
         foreach (ControllerScanner::classes($this->directory) as $class) {
