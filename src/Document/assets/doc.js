@@ -353,15 +353,12 @@ function renderApi(group, api) {
     heading.append(verb(api.method), el('span', api.path, 'endpoint-path'));
     if (api.deprecated) heading.append(el('span', '已弃用', 'flag'));
     const endpoint = el('div', null, 'endpoint');
-    const trigger = el('button', '立即尝试', 'primary try-open');
-    trigger.setAttribute('aria-haspopup', 'dialog');
-    endpoint.append(heading, trigger);
+    endpoint.append(heading, debugButton(api));
     main.append(endpoint);
     describe(main, api);
     main.append(el('h2', '请求参数'));
     if (api.request.fields.length) fieldTable(main, api.request.fields, api.action);
     else main.append(muted('无客户端参数'));
-    debug(api, trigger);
     if (api.responses.length) main.append(el('h2', '响应'));
     for (const response of api.responses) {
         const box = el('div', null, 'response-block');
@@ -555,7 +552,18 @@ function debugFields(dialog, {request, action}) {
     return {inputs, raw, source, media, headers: groups.get('HEADER')};
 }
 
-function debug(api, trigger) {
+function debugButton(api) {
+    const button = el('button', '立即尝试', 'primary try-open');
+    button.setAttribute('aria-haspopup', 'dialog');
+    let dialog;
+    button.onclick = () => {
+        dialog ??= createDebugDialog(api);
+        dialog.showModal();
+    };
+    return button;
+}
+
+function createDebugDialog(api) {
     const mode = api.request.bodyMode;
     const dialog = document.getElementById('try-template').content.firstElementChild.cloneNode(true);
     dialog.querySelector('h2').textContent = api.action + ' · 立即尝试';
@@ -608,8 +616,6 @@ function debug(api, trigger) {
     };
     resetAddress();
     let origin = httpUrl(address.value)?.origin;
-    main.append(dialog);
-    trigger.onclick = () => dialog.showModal();
     const submit = dialog.querySelector('.primary');
     const timeout = dialog.querySelector('input[type=number]');
     const result = dialog.querySelector('.try-result');
@@ -655,6 +661,8 @@ function debug(api, trigger) {
             if (dialog.open) result.scrollIntoView({block: 'start'});
         }
     };
+    main.append(dialog);
+    return dialog;
 }
 
 function addHeaders(headers, text, mode) {

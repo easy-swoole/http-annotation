@@ -11,6 +11,7 @@ use EasySwoole\HttpAnnotation\Attributes\{Api, ListItems, Param};
 use EasySwoole\HttpAnnotation\Attributes\Xml\XmlAttribute;
 use EasySwoole\HttpAnnotation\Bean\AbstractDto;
 use EasySwoole\HttpAnnotation\Binding\{ArgumentBinder, RequestInput};
+use EasySwoole\HttpAnnotation\Document\RequestSchema;
 use EasySwoole\HttpAnnotation\Enum\{HttpMethod, ParamFrom, ParamType};
 use EasySwoole\HttpAnnotation\Exception\ParamValidateFail;
 use EasySwoole\HttpAnnotation\Language\ChineseMap;
@@ -37,6 +38,18 @@ final class PriceLimit extends AbstractDto
     public int $price;
 }
 
+final class InvoiceLine extends AbstractDto
+{
+    #[Param(key: 'price.tax/rate')]
+    public int $rate;
+
+    #[Param(key: 'unit/price')]
+    public int $unitPrice;
+
+    #[Param(key: 'amount.total/CNY', validate: [new RequiredWith(['rate', 'unitPrice'])])]
+    public ?int $total;
+}
+
 final class CustomFieldRule extends AbstractValidator
 {
     public function __construct(public readonly string $field, public readonly array $fields)
@@ -52,6 +65,9 @@ final class ReferenceController extends AnnotationController
 {
     #[Api(HttpMethod::POST, ParamFrom::JSON)]
     public function save(#[Param] #[ListItems(PriceLimit::class)] array $items): void {}
+
+    #[Api(HttpMethod::POST, ParamFrom::JSON)]
+    public function invoice(#[Param] #[ListItems(InvoiceLine::class)] array $items): void {}
 
     #[Api]
     public function detail(
@@ -108,6 +124,24 @@ final class ParamValidateFailTest extends TestCase
             self::assertSame(['field' => 'minPrice'], $dtoError->ruleParams);
             self::assertSame('price must be greater than minPrice', $dtoError->formatMessage());
         }
+    }
+
+    public function testLiteralKeysKeepSlashesInPathsMessagesAndRuleDescriptions(): void
+    {
+        $body = new Stream('{"items":[{"price.tax/rate":5,"unit/price":100}]}');
+        $error = $this->failure('invoice', (new Request())->withMethod('POST')->withBody($body));
+        self::assertSame('items[0]["amount.total/CNY"]', $error->fieldPath);
+        self::assertSame(['["price.tax/rate"]', 'unit/price'], $error->ruleParams['fields']);
+        self::assertSame(
+            '["[\"price.tax/rate\"]","unit/price"]',
+            $error->formatMessage(['rule.RequiredWith' => '{fields}']),
+        );
+
+        $schema = ControllerSchema::get(ReferenceController::class);
+        $fields = (new RequestSchema())->build($schema, $schema->actions['invoice'])['fields'];
+        $rule = $fields[0]['items']['fields'][2]['rules'][0];
+        self::assertSame($error->ruleParams['fields'], $rule['params']['fields']);
+        self::assertStringContainsString('["price.tax/rate"], unit/price', $rule['description']);
     }
 
     public function testSameKeyAcrossSourcesIncludesTheReferencedSource(): void

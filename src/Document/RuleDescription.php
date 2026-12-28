@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace EasySwoole\HttpAnnotation\Document;
 
 use Closure;
-use EasySwoole\HttpAnnotation\Binding\ArgumentBinder;
 use EasySwoole\HttpAnnotation\Enum\ParamFrom;
 use EasySwoole\HttpAnnotation\Language\EnglishMap;
 use EasySwoole\HttpAnnotation\Schema\FieldDefinition;
@@ -115,7 +114,7 @@ final readonly class RuleDescription
         $names = [];
         foreach ($sources as $source) {
             $key = $source === ParamFrom::XML ? $target->xmlKey() : $target->key;
-            $names[] = ArgumentBinder::path($qualify ? $source->name : '', $key);
+            $names[] = FieldDefinition::appendKey($qualify ? $source->name : '', $key);
         }
         return implode(' → ', $names);
     }

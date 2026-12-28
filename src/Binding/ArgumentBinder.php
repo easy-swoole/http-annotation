@@ -73,7 +73,7 @@ final class ArgumentBinder
                     foreach (RuleGroup::references($failed) as $ref) {
                         $from = $values[$ref]->sources;
                         $source = $from === $state->sources ? '' : implode('|', array_column($from, 'name'));
-                        $references[] = self::path($source, self::externalKey($fields[$ref], $from));
+                        $references[] = FieldDefinition::appendKey($source, self::externalKey($fields[$ref], $from));
                     }
                 }
                 throw new ParamValidateFail($method, $state->sources, $state->path, $failed, references: $references);
@@ -131,14 +131,6 @@ final class ArgumentBinder
         }
     }
 
-    public static function path(string $prefix, string $key): string
-    {
-        if ($key === '' || strpbrk($key, '.[]') !== false) {
-            return $prefix . '[' . json_encode($key, JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR) . ']';
-        }
-        return $prefix === '' ? $key : "$prefix.$key";
-    }
-
     private static function externalKey(FieldDefinition $field, array $sources): string
     {
         return $sources === [ParamFrom::XML] ? $field->xmlKey() : $field->key;
@@ -155,7 +147,7 @@ final class ArgumentBinder
             [$missing, $value, $sources] = $this->requestInput->read($field, $method);
         }
         $key = $this->requestInput === null ? $field->name : self::externalKey($field, $sources);
-        $path = self::path($prefix, $key);
+        $path = FieldDefinition::appendKey($prefix, $key);
         if ($input !== null) {
             $missing = !array_key_exists($key, $input);
             $value = $input[$key] ?? null;
@@ -230,13 +222,11 @@ final class ArgumentBinder
             $value = $field->enumClass !== null ? $item?->value : $values[$i];
             $entry = new FieldValue($state->sources, $state->path . "[$i]", false, $item, $value);
             $failed = $field->itemGroup->firstFailure(new ValidateRequest([$i => $entry], (string) $i));
-            if ($failed) {
+            if ($failed !== null) {
                 throw new ParamValidateFail($method, $entry->sources, $entry->path, $failed);
             }
-            try {
-                $field->assertItem($item);
-            } catch (ConversionFailure $e) {
-                throw new ParamValidateFail($method, $state->sources, $state->path . "[$i]", $e->messageKey, $e);
+            if ($item === null && $field->scalarType !== null) {
+                throw new ParamValidateFail($method, $entry->sources, $entry->path, 'field.null');
             }
         }
         return $values;

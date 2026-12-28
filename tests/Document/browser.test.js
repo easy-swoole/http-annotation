@@ -82,10 +82,11 @@ async function checkPage() {
         sent = {url, init};
         return new Response('{"id":9007199254740993}', {status: 422, headers: {'X-Test': 'visible'}});
     };
-    checks.trigger = trigger.textContent === '立即尝试' && !find('.debug').open;
+    checks.trigger = trigger.textContent === '立即尝试' && !find('.debug');
     trigger.focus();
     trigger.click();
-    checks.tryDialog = find('.debug').open && find('.try-address .verb').textContent === 'POST'
+    const dialog = find('.debug');
+    checks.tryDialog = dialog.open && find('.try-address .verb').textContent === 'POST'
         && find('.try-address input').value.includes('/reconciliation/') && !find('.debug .primary').disabled && !sent;
     const format = find('select[aria-label="JSON · name 格式"]');
     const input = find('textarea[aria-label="JSON · name"]');
@@ -179,19 +180,43 @@ async function checkPage() {
     format.value = 'JSON';
     format.dispatchEvent(new Event('change'));
     checks.editable = !input.disabled && input.rows === 3;
+    input.value = '"保留输入"';
+    extra.value = 'X-Trace: update';
+    const closed = new Promise(resolve => dialog.addEventListener('close', resolve, {once: true}));
     find('.debug .close').click();
-    checks.tryClose = !find('.debug').open && document.activeElement === trigger;
+    await closed;
+    checks.tryClose = !dialog.open && document.activeElement === trigger && !link.isConnected
+        && find('.try-result').hidden && !find('.try-result').textContent;
+    trigger.click();
+    checks.reuseDialog = find('.debug[open]') === dialog && all('.debug').length === 1
+        && find('textarea[aria-label="JSON · name"]').value === '"保留输入"'
+        && format.value === 'JSON' && extra.value === 'X-Trace: update';
     const fields = () => all('.field b').map(b => b.textContent).join();
     const inputs = () => all('.input input[type=text],.input textarea').map(n => n.ariaLabel).join();
     checks.all = fields() === 'X-Tenant,X-Token,name' && inputs() === 'HEADER · X-Tenant,HEADER · X-Token,JSON · name';
+    let requestSignal;
+    window.fetch = (url, {signal}) => new Promise((_, reject) => {
+        requestSignal = signal;
+        signal.addEventListener('abort', () => reject(signal.reason), {once: true});
+    });
+    const pending = find('.debug .primary').onclick();
     open('login');
+    await pending;
+    checks.abortOnSwitch = requestSignal.aborted && requestSignal.reason.name === 'AbortError';
+    checks.discardDialog = !dialog.isConnected && !find('.debug');
+    find('.try-open').click();
     checks.projectOnly = find('.try-address input').value === 'https://example.test/api/accounts/login'
         && !find('.try-headers textarea').value;
     checks.partial = fields() === 'X-Tenant,account' && inputs() === 'HEADER · X-Tenant,JSON · account';
     checks.isolated = !find('main').textContent.includes('修改名称');
     open('ping');
+    find('.try-open').click();
     checks.ignored = fields() === '' && inputs() === '';
     checks.noEmptyTable = !find('table.fields');
+    open('update');
+    find('.try-open').click();
+    checks.freshDialog = find('.debug[open]') !== dialog && !find('textarea[aria-label="JSON · name"]').value
+        && !find('.try-headers textarea').value;
     open('filter');
     checks.automatic = find('.field:nth-child(2) .tag').textContent === '自动创建'
         && find('.request').innerText.includes('filter.id') && !!find('.nested-hint');

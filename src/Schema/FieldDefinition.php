@@ -49,6 +49,17 @@ final readonly class FieldDefinition
         }
     }
 
+    public static function appendKey(string $prefix, string $key): string
+    {
+        if ($key === '' || strpbrk($key, '.[]') !== false) {
+            return $prefix . '[' . json_encode(
+                $key,
+                JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR,
+            ) . ']';
+        }
+        return $prefix === '' ? $key : "$prefix.$key";
+    }
+
     public function xmlKey(): string
     {
         return match (true) {
@@ -228,13 +239,6 @@ final readonly class FieldDefinition
     {
         if ($this->scalarType !== null && ($index = array_search(null, $items, true)) !== false) {
             throw new ConversionFailure('field.null', $index);
-        }
-    }
-
-    public function assertItem(mixed $value): void
-    {
-        if ($this->scalarType !== null && $value === null) {
-            throw new ConversionFailure('field.null');
         }
     }
 }

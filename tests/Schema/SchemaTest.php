@@ -11,7 +11,7 @@ use EasySwoole\HttpAnnotation\Attributes\Xml\{XmlText, XmlItem};
 use EasySwoole\HttpAnnotation\Bean\AbstractDto;
 use EasySwoole\HttpAnnotation\Enum\{HttpMethod as M, ParamFrom as F, ParamType};
 use EasySwoole\HttpAnnotation\Exception\Annotation;
-use EasySwoole\HttpAnnotation\Schema\{ControllerSchema, ConversionFailure, DtoSchema, FieldScanner};
+use EasySwoole\HttpAnnotation\Schema\{ControllerSchema, ConversionFailure, DtoSchema, FieldDefinition, FieldScanner};
 use EasySwoole\HttpAnnotation\Validator\{Required, Min, RequiredWith, WhenIn, WhenFieldIn};
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
@@ -255,6 +255,16 @@ final class SchemaTest extends TestCase
         self::assertSame(['first'], array_column($single->onRequests, 'name'));
         $multiple = ControllerSchema::get(LargeOrders::class)->actions['read'];
         self::assertSame(['first', 'last'], array_column($multiple->onRequests, 'name'));
+    }
+
+    public function testAppendKeyDistinguishesLiteralKeysFromNestedPaths(): void
+    {
+        self::assertSame('user', FieldDefinition::appendKey('', 'user'));
+        self::assertSame('user.name', FieldDefinition::appendKey('user', 'name'));
+        self::assertSame('["user.name"]', FieldDefinition::appendKey('', 'user.name'));
+        self::assertSame('items[0].@id', FieldDefinition::appendKey('items[0]', '@id'));
+        self::assertSame('items[0][""]', FieldDefinition::appendKey('items[0]', ''));
+        self::assertSame('items[0]["单价[元/件]\"A\""]', FieldDefinition::appendKey('items[0]', '单价[元/件]"A"'));
     }
 
     public function testSourceIsolationAndBodyOrder(): void

@@ -12,7 +12,7 @@ use EasySwoole\HttpAnnotation\Bean\AbstractDto;
 use EasySwoole\HttpAnnotation\Binding\{ArgumentBinder, RequestInput};
 use EasySwoole\HttpAnnotation\Enum\{HttpMethod, ParamFrom, ParamType};
 use EasySwoole\HttpAnnotation\Exception\ParamValidateFail;
-use EasySwoole\HttpAnnotation\Schema\{ControllerSchema, DtoSchema};
+use EasySwoole\HttpAnnotation\Schema\{ControllerSchema, ConversionFailure, DtoSchema};
 use EasySwoole\HttpAnnotation\Validator\{DistinctInArray, EqualToField, IsList, IsObject, MaxLength, Min, NotEmpty, Optional, Required, WhenFieldIn};
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
@@ -51,6 +51,14 @@ final class FilterController extends AnnotationController
 
     #[Api(HttpMethod::POST, ParamFrom::JSON)]
     public function export(StateFilter $filter): void {}
+
+    #[Api(HttpMethod::POST, ParamFrom::JSON)]
+    public function batch(
+        #[Param(key: 'order_ids')]
+        #[ListItems(ParamType::INT, validate: [new Optional(), new Min(1)])]
+        ?array $ids,
+        #[Param] #[ListItems(validate: [new Optional()])] array $raw = [],
+    ): void {}
 }
 
 final class Detail extends AbstractDto
@@ -346,6 +354,38 @@ final class DtoTest extends TestCase
         self::assertSame($channel, $extra->channels[7]);
     }
 
+    public function testOptionalSkipsItemRulesButKeepsTypedListDeliveryChecks(): void
+    {
+        $method = ControllerSchema::get(FilterController::class)->actions['batch']->method;
+        $bind = static function (string $json) use ($method): array {
+            $request = (new Request())->withMethod('POST')->withBody(new Stream($json));
+            return (new ArgumentBinder(new RequestInput($request)))->arguments($method);
+        };
+        self::assertSame([null, [null]], $bind('{"order_ids":null,"raw":[null]}'));
+
+        foreach ([
+            ['{"order_ids":[null,0]}', 'order_ids[0]', 'field.null', null],
+            ['{"order_ids":[0,null]}', 'order_ids[0]', 'rule.Min', Min::class],
+            ['{"order_ids":[null,"bad"]}', 'order_ids[1]', 'type.int', null],
+        ] as [$json, $path, $key, $rule]) {
+            try {
+                $bind($json);
+                self::fail('Expected list failure');
+            } catch (ParamValidateFail $e) {
+                self::assertSame(ParamFrom::JSON, $e->source);
+                self::assertSame($path, $e->fieldPath);
+                self::assertSame($key, $e->messageKey);
+                self::assertSame($rule, $e->ruleClass);
+                if ($key === 'type.int') {
+                    self::assertInstanceOf(ConversionFailure::class, $e->getPrevious());
+                    self::assertSame(1, $e->getPrevious()->index);
+                } else {
+                    self::assertNull($e->getPrevious());
+                }
+            }
+        }
+    }
+
     public function testElementChecksRetainIndexAndRunAfterSkip(): void
     {
         foreach ([
@@ -359,6 +399,11 @@ final class DtoTest extends TestCase
             } catch (ParamValidateFail $e) {
                 self::assertSame($name . '[1]', $e->fieldPath);
                 self::assertSame($key, $e->messageKey);
+                if ($name === 'ids') {
+                    self::assertInstanceOf(ConversionFailure::class, $e->getPrevious());
+                } else {
+                    self::assertNull($e->getPrevious());
+                }
             }
         }
     }

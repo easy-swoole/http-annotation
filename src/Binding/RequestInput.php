@@ -76,7 +76,7 @@ final class RequestInput
             return null;
         }
         if (!$file instanceof UploadFile || $file->getError() !== UPLOAD_ERR_OK) {
-            throw new ParamValidateFail($method, [ParamFrom::FILE], ArgumentBinder::path('', $key), 'input.upload');
+            throw new ParamValidateFail($method, [ParamFrom::FILE], FieldDefinition::appendKey('', $key), 'input.upload');
         }
         return $file;
     }

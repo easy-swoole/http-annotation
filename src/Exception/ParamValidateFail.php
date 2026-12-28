@@ -67,8 +67,10 @@ final class ParamValidateFail extends RuntimeException
                 $token = '{' . $name . '}';
                 if ($name !== 'path' && str_contains($template, $token)) {
                     $plainText = is_string($value) && !in_array($name, ['compare', 'value'], true);
-                    $tokens[$token] = $plainText ? $value
-                        : json_encode($value, JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION | JSON_THROW_ON_ERROR);
+                    $tokens[$token] = $plainText ? $value : json_encode(
+                        $value,
+                        JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_PRESERVE_ZERO_FRACTION | JSON_THROW_ON_ERROR,
+                    );
                 }
             }
         } catch (JsonException $error) {

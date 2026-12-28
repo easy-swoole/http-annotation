@@ -191,6 +191,12 @@ flowchart TD
 
 [FieldDefinition::xmlKey()](src/Schema/FieldDefinition.php) 统一 XML 键的计算。若订单号声明 `[XML, GET]`，XML 读 `@id`，查询串仍读 `id`。错误路径和文档跟随来源使用相应的键。嵌套对象继续按子字段映射，列表使用 `XmlItem` 指定项名。复杂 XML 报文可以由业务读取 RAW_POST 自行解析。具体映射见 [RFC · XML 字段映射](docs/rfc/sources.md#xml)。
 
+### 字段路径如何区分字面键和嵌套字段
+
+参数绑定、文件上传、XML 解析和文档规则说明共用 [FieldDefinition::appendKey()](src/Schema/FieldDefinition.php)。调用方确定来源、键和列表下标，`appendKey()` 只把一个字面键接到已有路径上。这样 XML 动态节点也能使用同一规则，输入解析和文档生成无需调用绑定器。取值始终使用原始键。
+
+普通键用点连接，如 `items[0].price`。空键或包含 `.`、`[`、`]` 的键用方括号包住 JSON 字符串，如 `items[0]["price.tax/rate"]`。[文档页](src/Document/assets/doc.js) 的 `joinPath()` 遵循同一约定。路径和异常模板中的 JSON 值保留中文与斜杠，`{fields}` 仍显示为 JSON 数组。详见 [RFC · 字段路径](docs/rfc/sources.md#keys)。
+
 <a id="binding"></a>
 ## 5. 为什么字段要分三轮处理
 

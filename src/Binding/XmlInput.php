@@ -29,7 +29,7 @@ final class XmlInput
             && !$field->xml instanceof XmlAttribute && trim(self::text($root)) !== '') {
             $this->fail($method, null, 'parse.xml');
         }
-        return $this->extract($root, $field, $method, ArgumentBinder::path('', $field->xmlKey()));
+        return $this->extract($root, $field, $method, FieldDefinition::appendKey('', $field->xmlKey()));
     }
 
     private function parse(string $method): DOMElement
@@ -139,7 +139,7 @@ final class XmlInput
                     continue;
                 }
                 $key = $child->tagName;
-                $sub = ArgumentBinder::path($path, $key);
+                $sub = FieldDefinition::appendKey($path, $key);
                 if (isset($values[$key])) {
                     $this->fail($method, $sub);
                 }
@@ -148,7 +148,7 @@ final class XmlInput
         } else {
             foreach (DtoSchema::get($dto) as $field) {
                 $key = $field->xmlKey();
-                $value = $this->extract($node, $field, $method, ArgumentBinder::path($path, $key));
+                $value = $this->extract($node, $field, $method, FieldDefinition::appendKey($path, $key));
                 if ($value !== null) {
                     $values[$key] = $value;
                 }
