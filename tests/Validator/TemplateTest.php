@@ -6,7 +6,6 @@ namespace EasySwoole\HttpAnnotation\Tests\Validator;
 
 use EasySwoole\HttpAnnotation\Document\RuleDescription;
 use EasySwoole\HttpAnnotation\Enum\ParamFrom;
-use EasySwoole\HttpAnnotation\Exception\ParamValidateFail;
 use EasySwoole\HttpAnnotation\Language\{ChineseMap, EnglishMap};
 use EasySwoole\HttpAnnotation\Schema\FieldDefinition;
 use EasySwoole\HttpAnnotation\Validator\AbstractInterface\AbstractValidator;
@@ -79,13 +78,9 @@ final class TemplateTest extends TestCase
         }
     }
 
-    public function testErrorsUsePathAndPhpNameWhileDocsUseExternalReference(): void
+    public function testRuleDescriptionsUseExternalReference(): void
     {
         $rule = new GreaterThanField('minAmount');
-        $error = new ParamValidateFail('save', [ParamFrom::JSON], 'items[0].amount', $rule);
-        self::assertSame('items[0].amount must be greater than minAmount', $error->formatMessage(EnglishMap::MESSAGES));
-        self::assertSame('items[0].amount 必须大于 minAmount', $error->formatMessage(ChineseMap::MESSAGES));
-
         $fields = [
             'minAmount' => new FieldDefinition('minAmount', 'min_amount', 'int', false, false, sources: [ParamFrom::JSON]),
         ];

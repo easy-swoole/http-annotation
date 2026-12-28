@@ -23,9 +23,9 @@
 
 ## 使用手册
 
-- **请求参数**　[参数来源和校验](docs/guide/validation.md) · [嵌套对象](docs/rfc/binding.md#objects) · [列表](docs/rfc/binding.md#lists) · [文件上传](docs/rfc/sources.md#mixed) · [验证规则表](docs/rfc/validation.md#rules) · [自定义校验与列表判空](docs/rfc/validation.md#extensions)
+- **请求参数**　[参数来源和校验](docs/guide/validation.md) · [日期格式与时间范围](docs/guide/validation.md#dates) · [嵌套对象](docs/rfc/binding.md#objects) · [列表](docs/rfc/binding.md#lists) · [批量 ID 去重](docs/rfc/binding.md#distinct) · [文件上传](docs/rfc/sources.md#mixed) · [验证规则表](docs/rfc/validation.md#rules) · [自定义校验与列表判空](docs/rfc/validation.md#extensions)
 - **业务开发**　[复用 DTO](docs/guide/reference.md#restore) · [预处理](docs/guide/reference.md#handler) · [鉴权继承](docs/rfc/controller.md#inheritance) · [常驻进程](docs/guide/reference.md#worker)
-- **接口文档**　[项目、分组与接口说明](docs/guide/reference.md#description) · [必填判断与空正文](docs/rfc/document.md#request) · [响应结构](docs/rfc/document.md#response) · [在线调试](docs/guide/reference.md#debug)
+- **接口文档**　[项目、分组与接口说明](docs/guide/reference.md#description) · [必填判断与空正文](docs/rfc/document.md#request) · [响应字段类型、说明与示例](docs/guide/document.md#response-fields) · [响应结构](docs/rfc/document.md#response) · [在线调试](docs/guide/reference.md#debug)
 - **遇到问题**　[安装与启动](docs/guide/faq.md) · [HTTP 错误码](docs/guide/faq.md#api) · [文档与调试](docs/guide/faq.md#docs)
 
 ## 校验消息与文档语言
@@ -46,6 +46,8 @@ try {
 ```
 
 在 HTTP 接口中，可以[按请求选择语言](docs/guide/messages.md#http)，用 [`fieldPath` 和 `messageKey`](docs/guide/messages.md#exception) 定位错误。项目只需[覆盖想修改的提示](docs/guide/messages.md#templates)。
+
+跨字段规则用 PHP 名声明，例如 `new GreaterThanField('minPrice')`。若 `$minPrice` 映射到 `min_price`，HTTP 校验失败时 `$e->ruleParams['field']` 为 `min_price`，业务数组调用 `SomeDto::validate()` 时仍为 `minPrice`。详见[跨字段错误提示](docs/guide/messages.md#references)。
 
 生成文档时，用 `$config->setRuleDescriptions(ChineseMap::RULES)` [单独设置规则说明](docs/guide/messages.md#rules)。这个设置不影响接口返回的消息。
 

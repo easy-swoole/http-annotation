@@ -27,9 +27,10 @@
 | `'001'`、`0`、`false`、`''` 或 `null` | 各自为一个示例，保留原类型。显式 `null` 也占一项 |
 | `[0, 0.0, '0', false, null]` | 五个不同的值，按声明顺序展示 |
 | `['忽略更新' => null, '清空备注' => '', '修改备注' => '测试备注']` | 三个带说明的示例，具体更新语义由该字段的输入策略决定 |
+| `['wechat', 'alipay']` | 两个字符串示例。支付方式的含义写在字段的 `description` 中 |
 | `[[1, 2]]`、`[[]]`、`[['id' => 1]]` | 各自只有一个示例，分别为列表、空数组、对象数据 |
 
-最外层数组始终列举示例。按 PHP 实际键类型处理，字符串键提供说明，整数键仅表示顺序。数组或对象数据作为单个值时放在其中一项，不根据字段类型猜测。展示和导出格式见[文档对象](#output)。整份报文及其情景使用 `#[ApiExample]`。
+最外层数组始终列举示例。按 PHP 实际键类型处理，字符串键说明单个示例的情景，整数键只表示顺序。字段类型不改变键值含义。数组或对象数据作为单个值时放在其中一项。见[支付方式和订单状态示例](../guide/document.md#response-fields)及[文档对象](#output)。整份报文及其情景使用 `#[ApiExample]`。
 
 示例与 PHP 默认值分列。示例不参与绑定、提交记录、必填判断或默认值检查。文档生成不对示例执行预处理、转换或校验。调试时只提交用户选择提供的字段。JSON 可显式提交 `null`，表单可提交空字符串。
 
@@ -231,7 +232,7 @@ class MerchantResponse
 | `int`、`float`、`string`、`bool`、`array` 及其可空形式 | 按 PHP 类型展示，普通数组不猜测元素类型 |
 | 具体 `BackedEnum` 或其可空形式 | 展示底层 `int` 或 `string`、可空性及成员，见[文档对象](#output) |
 | 响应 DTO 类或其可空形式 | 递归展开该类的 `ResponseField` 属性 |
-| 无 PHP 类型的普通字段，包括直接构造的 `ResponseField` | 默认 `string` |
+| 内联字段或无 PHP 类型的属性，且未声明 `type` 和 `items` | 保留 `type: null` 和 `nullable: null`，HTML 分别显示“未指定”和“可空性未知”。提供示例也不改变这两个值 |
 | 其余无法推断的类型，包括多种非空类型的联合、日期和无值枚举 | 生成文档时报 `Annotation`，指出字段并要求显式声明文档类型 |
 
 例如 `#[ResponseField(description: '订单状态')] public ?OrderStatus $status;` 推断为可空整数，并展示 `Pending`、`Paid`、`Refund` 对应的值。若业务返回成员名，显式声明 `#[ResponseField(type: ResponseType::STRING)]`。根值或列表元素按成员名输出时，同理用 `schema: ResponseType::STRING` 或 `items: ResponseType::STRING`。组件只生成文档，不改写实际响应。
@@ -250,7 +251,7 @@ class MerchantResponse
 ```php
 #[Api]
 #[ApiResponse(
-    schema: [new ResponseField('merchantId', type: ResponseType::INT), new ResponseField('appId')],
+    schema: [new ResponseField('merchantId', type: ResponseType::INT), new ResponseField('appId', type: ResponseType::STRING)],
     statusCode: 200,
     description: '有查看权限，返回应用标识',
 )]
@@ -913,11 +914,14 @@ foreach ($api->request['fields'] as $field) {
 | 场景 | 核对结果 |
 | --- | --- |
 | 分别生成[方法签名](controller.md#signature)两个 `save` 和[来源验收](sources.md#cases)运费接口的文档并调试 | 根 DTO 展示 `notification`，嵌套形参展示 `settings.notification` 及外层自动创建行为。两个地址分别展示 `sender.city`、`receiver.city`，标明外层必填。按各自路径生成正文，不合并同类对象 |
-| 对 `ParamDoc`、响应属性和内联 `ResponseField` 分别使用[字段声明](binding.md#attributes)的示例表 | 省略与 `[]` 均为零项，显式 `null` 为一项。核对五种标量或空值、带说明项和单个数组示例的数量、顺序与类型。三处都导出 `description`、`value`、`text`，`0`、`0.0`、`'0'` 和 `null` 的展示文本分别为 `0`、`0.0`、`"0"` 和 `null`。`deprecated: true` 只影响文档 |
+| 对 `ParamDoc`、无类型响应属性和未指定类型的内联 `ResponseField` 分别使用[字段示例表](#description) | 省略与 `[]` 均为零项，显式 `null` 为一项。核对五种标量或空值、带说明项和单个数组示例的数量、顺序与类型。三处都导出 `description`、`value`、`text`，`0`、`0.0`、`'0'` 和 `null` 的展示文本分别为 `0`、`0.0`、`"0"` 和 `null`。`deprecated: true` 只影响文档 |
 | 分别生成[响应结构](#response)对象、`ResponseType::ARRAY`、根 `items` 和包装列表的文档 | 对象读 `fields`，普通数组的 `items` 为 `null`，根列表从 `items.fields` 展开 `[].id`，包装列表从 `result` 字段的 `items.fields` 展开 `result[].id`。不生成额外响应层 |
 | [响应结构](#response) `MerchantResponse`、根整数列表与根枚举列表 | `roleIds.items.type` 为 `int`，`channels.items.type` 为 `string` 且有两个成员，`orders.items.fields` 展开 `orders[].id`。`channelInfo` 为 `object`，`fields` 为空，`items` 为 `null`，示例中的动态键保持原样。根整数列表与 `roleIds` 结构相同，根 `OrderStatus` 列表的 `items.enum` 有三个成员 |
 | `OrderStatus::class` 分别用于根 `schema`、内联字段 `type`、属性推断和 `items` | 四个位置的类型和成员顺序完全一致，单值的 `enum` 与 `type` 同层，列表的 `enum` 在 `items` 内。内联 `order` 用 `type: CreateOrderResponse::class` 时展开 `order.id`。改用 `ResponseType::STRING` 只展示字符串。`ResponseField(OrderStatus::class)` 的首参只设置名称，`ResponseField(type: OrderStatus::class)` 才显式指定类型 |
-| 响应类属性分别声明为 `?string`、`string`、无类型，另测内联 `new ResponseField('id', ResponseType::INT)` | `nullable` 依次为 `true`、`false`、`null`、`null`，列表元素仍不生成该键 |
+| 响应类属性分别声明为 `?string`、`string`、无类型，另测内联 `new ResponseField('id', ResponseType::INT)` | `type` 依次为 `string`、`string`、`null`、`int`，`nullable` 依次为 `true`、`false`、`null`、`null`，列表元素仍不生成该键 |
+| 无类型属性和内联字段都只提供 `examples: [1, 2, 3]`。另测 `items: ResponseType::INT, examples: [[1, 2, 3]]` | 前两者 `type` 和 `items` 都为 `null`，保留三个整数示例。后者为 `int[]`，保留一个列表示例 |
+| `#[ResponseField(type: ResponseType::STRING)] public ?int $orderNo;` | 文档中 `type` 为 `string`，`nullable` 仍为 `true`。序列化由业务负责 |
+| 请求参数和 `int` 响应字段分别声明 `[0 => '待支付']` 和 `['待支付' => 0]` | 前者保留字符串值 `'待支付'`，示例说明为 `null`。后者保留整数值 `0`，示例说明为 `'待支付'`。两种入口均不交换键值 |
 | 根和字段分别使用 `items: ResponseType::BOOL`、`FLOAT`，字段用 `?array` 声明 | 分别得到元素类型 `bool`、`float`，外层均为 `array`，字段的 `nullable` 为 `true`，元素不带 `nullable`。标量元素的 `fields` 为空，不生成 `enum` |
 | `items` 分别填 `ResponseType::ARRAY`、`OBJECT`、`'int'`、无值枚举或无映射属性的类。字段另测 `items` 分别与 `type: OrderStatus::class`、`type: ResponseType::ARRAY` 并存 | 仅生成文档时抛 `Annotation`，能定位到接口和冲突声明。`AnnotationChecker` 不读取响应注解 |
 | [前置方法示例](controller.md#hooks)继承的 `checkLogin`、豁免它的 `login`，再重写前置方法且只保留运行时注解 | 继承时 `admin_session` 展示“后台登录会话”，豁免时整个输入消失。重写后仍有字段与约束，说明为空。DTO 同名属性重写同样只看最终声明 |

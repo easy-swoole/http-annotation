@@ -8,13 +8,6 @@ use EasySwoole\HttpAnnotation\Validator\AbstractInterface\AbstractValidator;
 
 final class DistinctInArray extends AbstractValidator
 {
-    public function __construct(
-        public readonly bool $strict = true,
-        ?string $errorMsg = null,
-    ) {
-        parent::__construct($errorMsg);
-    }
-
     public static function ruleName(): string
     {
         return 'DistinctInArray';
@@ -22,23 +15,19 @@ final class DistinctInArray extends AbstractValidator
 
     public function validate(ValidateRequest $request): bool
     {
-        $v = $request->value();
-        if (!is_array($v)) {
+        $value = $request->value();
+        if (!is_array($value)) {
             return false;
         }
+
         $seen = [];
-        foreach ($v as $item) {
+        foreach ($value as $item) {
             if (!is_int($item) && !is_string($item)) {
                 return false;
             }
-            if (!$this->strict) {
-                if (in_array($item, $seen, false)) {
-                    return false;
-                }
-                $seen[] = $item;
-                continue;
-            }
-            $key = is_int($item) ? "i$item" : "s$item";
+
+            // 给字符串加前缀，避免 PHP 将 "1" 和 1 映射到同一个数组键。
+            $key = is_int($item) ? $item : "s$item";
             if (isset($seen[$key])) {
                 return false;
             }

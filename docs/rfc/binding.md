@@ -186,14 +186,15 @@ class BatchUpdateRequest extends AbstractDto
 
 上例 `reviewers` 缺键或显式为 `null` 时交付 `null`，传入 `[]` 时交付空列表，传入非空列表时逐项校验并构造 `UserDto`。无需为接受 `null` 额外声明 `Optional`。
 
-### 普通形参的批量接口
+<a id="distinct"></a>
+### 普通形参的批量接口与列表去重
 
 下例可直接写在控制器中。`OrderItemDto` 使用[订单响应示例](document.md#orders)的声明。两个方法都按字段名读取输入，无需为一个列表另建根 DTO。
 
 ```php
 #[Api]
 public function batchDetail(
-    #[Param(validate: [new NotEmpty()])]
+    #[Param(validate: [new NotEmpty(), new DistinctInArray(errorMsg: '订单编号重复')])]
     #[ListItems(type: ParamType::INT, validate: [new Min(1)])]
     #[ParamDoc('订单编号', examples: [['1', '2']])]
     array $ids,
@@ -211,11 +212,13 @@ public function quote(
 }
 ```
 
+将 `DistinctInArray()` 写在 `Param` 上，检查整个数组。上例传入 `?ids[]=1&ids[]=1` 时，两个编号都转换为整数 `1`，校验在 `ids` 失败，消息为“订单编号重复”。异常的 `messageKey` 为 `rule.DistinctInArray`，`ruleParams` 为空数组。
+
 `#[OnRequest]` 普通形参沿用同一规则，可继承本方法的 `paramFrom`，也可以直接声明来源，例如 `#[Param(from: ParamFrom::GET)] #[ListItems(type: ParamType::INT)] array $ids`。各方法独立绑定，列表元素 DTO 只从本项读取字段。方法没有根提交集合，每个元素 DTO 仍独立记录提交状态。
 
 ### 元素转换与跳过规则
 
-单独验证 `#[Param] #[ListItems(type: ParamType::INT)] public array $ids;`，不附加上例的 `Min(1)` 和 `NotEmpty`。
+单独验证 `#[Param] #[ListItems(type: ParamType::INT)] public array $ids;`，不附加业务规则。
 
 | `ids` 输入 | 交付或报错 |
 | --- | --- |
@@ -229,7 +232,9 @@ public function quote(
 
 | 附加规则 | 原始 `ids` | 验收结果 |
 | --- | --- | --- |
-| `new DistinctInArray(strict: true)` | `[1, "1"]` | 列表规则读到 `[1, 1]`，拒绝重复值 |
+| `new DistinctInArray()`，`ListItems(ParamType::INT)` | `[1, "1"]` | 列表规则读到 `[1, 1]`，拒绝重复值 |
+| `new DistinctInArray()`，`ListItems(ParamType::STRING)` | `[1, "1"]`、`["001", "1"]` | 前者转换为 `["1", "1"]`，拒绝重复值。后者保留前导零，通过 |
+| `new DistinctInArray()`，`ListItems()` | `[1, "1"]` | 未指定元素类型，整数和字符串不同，通过 |
 | 无元素规则，`ListItems(ParamType::INT)` | `[null, null]`、`[null, "abc"]` | 分别报 `ids[0]` 的 `field.null`、`ids[1]` 的 `type.int` |
 | `MaxLength(2)`，`ListItems(ParamType::INT)` | `[null, 1, 2]` | 整个列表先报 `MaxLength`，尚未检查元素能否交付 |
 | `new SkipIfIn([[0]], strict: true)` | `["0"]` | 命中并跳过列表这组规则，仍交付 `[0]` |
@@ -240,7 +245,7 @@ public function quote(
 | 同上 | `[null, "abc"]` | 第 5 步先在 `ids[1]` 报 `type.int`，尚未执行任何元素规则 |
 | 去掉 `ListItems::$type`，只保留 `ListItems(validate: [new Integer()])` | `["abc"]` | 元素不做转换，`Integer` 校验失败，路径仍为 `ids[0]` |
 
-若改为 `ListItems(type: ParamType::STRING)`，`["001", "1"]` 在 `DistinctInArray(strict: true)` 下通过。去重规则无需自行猜测目标类型。
+对枚举列表，`DistinctInArray()` 按成员的底层值判重。若两个字符串枚举成员的值分别为 `"001"` 和 `"1"`，它们可以同时出现。同一成员和它的底层值同时提交时，判为重复。
 
 <a id="json"></a>
 ## JSON 容器形态
@@ -421,7 +426,7 @@ final class PaymentHandler
 class ChannelNotice extends AbstractDto
 {
     #[Param(preHandler: [PaymentHandler::class, 'status'])]
-    #[ParamDoc('支付状态', examples: ['已支付' => 'SUCCESS', '待支付' => 'WAITING'])]
+    #[ParamDoc('支付状态，SUCCESS 已支付，WAITING 待支付', examples: ['SUCCESS', 'WAITING'])]
     public OrderStatus $status;
 }
 
@@ -710,12 +715,12 @@ class LimitRequest extends AbstractDto
 | `?string $fieldPath` | HTTP 使用[外部键](sources.md#keys)，业务数组用 PHP 属性名。保留下标和 XML 位置，如 `items[1].amount`、`products[0].@id`、`amount.#text`，不含来源。整份正文解析失败为 `null` |
 | `string $messageKey` | 与文案无关的失败原因，如 `rule.Min`、`type.int` |
 | `?string $ruleClass` | 实际失败规则的完整类名。分支内报告具体规则，其他阶段失败为 `null` |
-| `array $ruleParams` | 失败时规则的 `public readonly` 配置快照，只含标量、`null` 及由这些值组成的数组。不含 `errorMsg`、`Func` 回调或对象。非规则失败为 `[]` |
+| `array $ruleParams` | 实际失败规则的参数快照，取自 `public readonly` 配置，内置跨字段规则的 [`field` 和 `fields`](#placeholders) 按本次绑定解析。只含标量、`null` 及由这些值组成的数组，不含 `errorMsg`、`Func` 回调或对象。非规则失败为 `[]` |
 
-`ParamValidateFail` 继承 `RuntimeException`。绑定器调用 `__construct(string $methodName, array $sources, ?string $fieldPath, string|AbstractValidator $reason, ?Throwable $previous = null)`，传入消息键或失败规则。`getPrevious()` 保留原异常，供后端排查。内置提示不回显密码、会话或报文等输入值。业务按需输出字段和提示，不要直接返回异常链或整份配置。
+`ParamValidateFail` 继承 `RuntimeException`。绑定器调用 `__construct(string $methodName, array $sources, ?string $fieldPath, string|AbstractValidator $reason, ?Throwable $previous = null, array $references = [])`，传入消息键或失败规则。`$references` 仅用于生成 `ruleParams`，按规则声明顺序传入关联字段位置。`getPrevious()` 保留原异常，供后端排查。内置提示不回显密码、会话或报文等输入值。业务按需输出字段和提示，不要直接返回异常链或整份配置。
 
 - `getMessage()` 提供默认英文诊断。HTTP 字段错误带方法和来源，正文解析失败只显示一次格式名。业务数组校验没有 HTTP 前缀。
-- `formatMessage(array $map = []): string` 返回不带方法和来源的客户端提示。按消息键先查指定表，再查 `EnglishMap::MESSAGES`。两者都没有该键时，先用指定表的 `default`，再用英文 `default`。
+- `formatMessage(array $map = []): string` 省略当前字段的方法和来源前缀，保留跨来源关联字段的来源。按消息键先查指定表，再查 `EnglishMap::MESSAGES`。两者都没有该键时，先用指定表的 `default`，再用英文 `default`。
 - 规则显式声明的 `errorMsg` 在两种输出中均优先原样返回，不替换占位符或追加前缀。需要按请求切换语言时，省略该规则的 `errorMsg`。
 
 假设 `pay` 方法从 JSON 绑定下列 DTO。
@@ -789,8 +794,17 @@ try {
 | 占位符 | 验证失败消息 | [规则说明模板](document.md#templates) |
 | --- | --- | --- |
 | `{path}` | 当前失败字段路径，如 `items[0].amount`。无路径时为空串 | 不使用 |
-| `{field}` | 规则配置的单个关联字段 PHP 名，如 `minAmount` | 关联字段的外部位置，如 `min_amount` |
-| `{fields}` | 多个关联字段 PHP 名，按 JSON 数组展示 | 多个关联字段的外部位置，按语言表的分隔符连接 |
+| `{field}` | `ruleParams['field']`，HTTP 为 `min_amount`，业务数组为 `minAmount` | 关联字段的外部位置，如 `min_amount` |
+| `{fields}` | `ruleParams['fields']`，按声明顺序展示为 JSON 数组，单个元素也保留数组 | 多个关联字段的外部位置，按语言表的分隔符连接 |
+
+内置跨字段规则按同级 PHP 名查值。HTTP 绑定只在规则失败时解析关联字段，使用[外部键和 XML 位置](sources.md#keys)，不重复父路径。关联字段与当前字段的来源不同时加来源前缀。多来源按实际命中项显示，全部缺键时按声明顺序列出候选项。自定义规则的同名配置原样保留。
+
+| 验收场景 | 预期结果 |
+| --- | --- |
+| JSON 列表第二项命中分支，`GreaterThanField('minPrice')` 失败 | `fieldPath` 为 `items[1].price`，`field` 为 `min_price`。同一 DTO 调用 `validate()` 时 `field` 仍为 `minPrice` |
+| GET 的 `id` 与路由 `id` 不相等 | `field` 为 `ROUTE.id`，中文提示为 `id 必须等于 ROUTE.id`，`strict` 配置保留 |
+| POST 字段引用优先读 GET、其次读 POST 的 `user_name` | 先后命中 GET、POST 时，`fields` 中对应项分别为 `GET.user_name`、`user_name`。均缺键时为 `GET\|POST.user_name` |
+| `RequiredIf` 引用 XML 属性 `currency` 并指定 `errorMsg` | `field` 为 `@currency`，比较值保留，提示原样返回 `errorMsg` |
 
 其他配置按属性名引用，如 `{min}`、`{max}`。失败消息只格式化模板实际引用的配置。`{compare}` 和 `{value}` 表示比较值，按 JSON 展示，包括字符串。自定义规则使用这两个名字时也遵循此约定。其他字符串原样插入，如字段名、正则和日期格式。数字、布尔值、`null` 和数组按 JSON 展示，保留 `0` 与 `0.0` 的区别。
 

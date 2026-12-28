@@ -454,6 +454,8 @@ $html = $doc->scan2Html();
 
 参数失败通过 [ParamValidateFail](src/Exception/ParamValidateFail.php) 提供 `methodName`、`source`、`fieldPath` 和 `messageKey`。规则失败时另存实际失败的 `ruleClass` 和配置快照 `ruleParams`，不持有验证器实例。排查嵌套列表时可以直接看 `items[2].amount` 这类路径。多来源全部缺失时可能没有唯一来源，报文解析失败时也可能没有具体字段。
 
+HTTP 跨字段校验失败时，`ArgumentBinder` 用 `RuleGroup::references()` 取出实际失败规则引用的同级 PHP 名，按本次请求的来源和映射解析外部键。`ParamValidateFail` 只在 `ruleParams` 中替换 `field` 或 `fields`，诊断和客户端提示共用这份快照，缓存中的规则保持不变。
+
 `getMessage()` 提供诊断，HTTP 绑定包含方法和来源。调用方捕获异常后按需调用 `formatMessage()`，传入 `ChineseMap::MESSAGES` 可切换中文。显式 `errorMsg` 优先，缺失的模板回退英文。详见[消息选择与占位符](docs/rfc/binding.md#errors)。
 
 `preHandler` 的普通异常会保留在 `getPrevious()`，对外使用 `input.preHandler` 消息键。Swoole 的协程取消、超时和退出异常原样传播。

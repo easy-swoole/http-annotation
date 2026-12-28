@@ -22,19 +22,23 @@ final class ParamValidateFail extends RuntimeException
     public readonly array $ruleParams;
     private readonly ?string $errorMsg;
 
-    /** @param list<ParamFrom> $sources */
+    /**
+     * @param list<ParamFrom> $sources
+     * @param list<string> $references HTTP 绑定时按规则声明顺序解析的同级字段位置
+     */
     public function __construct(
         public readonly string $methodName,
         array $sources,
         public readonly ?string $fieldPath,
         string|AbstractValidator $reason,
         ?Throwable $previous = null,
+        array $references = [],
     ) {
         $this->source = count($sources) === 1 ? $sources[0] : null;
         $rule = $reason instanceof AbstractValidator ? $reason : null;
         $this->messageKey = $rule ? 'rule.' . $rule::ruleName() : $reason;
         $this->ruleClass = $rule ? $rule::class : null;
-        $this->ruleParams = $rule ? self::parameters($rule) : [];
+        $this->ruleParams = $rule ? self::parameters($rule, $references) : [];
         $this->errorMsg = $rule?->errorMsg;
 
         $path = $fieldPath ?? '';
@@ -74,7 +78,7 @@ final class ParamValidateFail extends RuntimeException
         return strtr($template, $tokens);
     }
 
-    private static function parameters(AbstractValidator $rule): array
+    private static function parameters(AbstractValidator $rule, array $references): array
     {
         $params = [];
         // 先筛选再取值，避免触发与规则配置无关的属性钩子。
@@ -86,6 +90,14 @@ final class ParamValidateFail extends RuntimeException
             $value = $property->getValue($rule);
             if (self::isData($value)) {
                 $params[$property->name] = $value;
+            }
+        }
+        if ($references !== []) {
+            // RequiredWith 和 RequiredWithout 即使只引用一个字段也保留列表。
+            if (isset($params['fields'])) {
+                $params['fields'] = $references;
+            } else {
+                $params['field'] = $references[0];
             }
         }
         return $params;

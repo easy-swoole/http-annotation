@@ -41,7 +41,7 @@ final class UserLookup extends AdminLookup {}
 
 final class ResponseTypes
 {
-    #[ResponseField]
+    #[ResponseField(examples: [1, 2, 3])]
     public $untyped;
 
     #[ResponseField]
@@ -49,6 +49,12 @@ final class ResponseTypes
 
     #[ResponseField(items: ResponseType::INT)]
     public ?array $ids;
+
+    #[ResponseField(type: ResponseType::STRING)]
+    public ?int $orderNo;
+
+    #[ResponseField(description: '订单状态，0 待支付，1 已支付', examples: [0, 1])]
+    public int $status;
 }
 
 final class DocumentTest extends TestCase
@@ -159,15 +165,64 @@ final class DocumentTest extends TestCase
         self::assertSame($again[1]->request, $doc->scan()->groups[0]->apis[1]->request);
     }
 
-    public function testResponseNullabilityRequiresADeclaredPhpType(): void
+    public function testResponseTypeOverridePreservesPhpNullability(): void
     {
         $schema = new ResponseSchema();
-        $fields = $schema->build(new ApiResponse(ResponseTypes::class))['fields'];
-        self::assertSame(['untyped' => null, 'name' => false, 'ids' => true], array_column($fields, 'nullable', 'name'));
-        self::assertSame('string', $fields[0]['type']);
-        self::assertArrayNotHasKey('nullable', $fields[2]['items']);
-        $inline = $schema->build(new ApiResponse([new ResponseField('id', ResponseType::INT)]));
-        self::assertSame([null], array_column($inline['fields'], 'nullable'));
+        $fields = array_column($schema->build(new ApiResponse(ResponseTypes::class))['fields'], null, 'name');
+        self::assertSame(
+            ['untyped' => null, 'name' => 'string', 'ids' => 'array', 'orderNo' => 'string', 'status' => 'int'],
+            array_column($fields, 'type', 'name'),
+        );
+        self::assertSame(
+            ['untyped' => null, 'name' => false, 'ids' => true, 'orderNo' => true, 'status' => false],
+            array_column($fields, 'nullable', 'name'),
+        );
+        self::assertSame('int', $fields['ids']['items']['type']);
+        self::assertArrayNotHasKey('nullable', $fields['ids']['items']);
+        self::assertSame('订单状态，0 待支付，1 已支付', $fields['status']['description']);
+        self::assertSame([0, 1], array_column($fields['status']['examples'], 'value'));
+    }
+
+    public function testInlineResponseExamplesDoNotDetermineFieldOrListTypes(): void
+    {
+        $response = (new ResponseSchema())->build(new ApiResponse([
+            new ResponseField('note'),
+            new ResponseField('unknown', examples: [1, 2, 3]),
+            new ResponseField('status', type: ResponseType::INT, examples: [1, 2, 3]),
+            new ResponseField('ids', items: ResponseType::INT, examples: [[1, 2, 3]]),
+        ]));
+        $fields = array_column($response['fields'], null, 'name');
+        self::assertNull($fields['note']['type']);
+        self::assertNull($fields['unknown']['type']);
+        self::assertNull($fields['unknown']['items']);
+        self::assertSame([1, 2, 3], array_column($fields['unknown']['examples'], 'value'));
+        self::assertSame('int', $fields['status']['type']);
+        self::assertNull($fields['status']['nullable']);
+        self::assertSame($fields['unknown']['examples'], $fields['status']['examples']);
+        self::assertSame('array', $fields['ids']['type']);
+        self::assertSame('int', $fields['ids']['items']['type']);
+        self::assertSame([[1, 2, 3]], array_column($fields['ids']['examples'], 'value'));
+    }
+
+    public function testResponseExamplesKeepValuesAndUseOnlyStringKeysAsLabels(): void
+    {
+        $response = (new ResponseSchema())->build(new ApiResponse([
+            new ResponseField('status', type: ResponseType::INT, examples: [0 => '待支付', '已支付' => 1]),
+            new ResponseField(
+                'payWay',
+                type: ResponseType::STRING,
+                description: '微信支付用 wechat，支付宝用 alipay',
+                examples: ['wechat', 'alipay'],
+            ),
+        ]));
+        [$status, $payWay] = $response['fields'];
+        self::assertSame([
+            ['description' => null, 'value' => '待支付', 'text' => '"待支付"'],
+            ['description' => '已支付', 'value' => 1, 'text' => '1'],
+        ], $status['examples']);
+        self::assertSame('微信支付用 wechat，支付宝用 alipay', $payWay['description']);
+        self::assertSame(['wechat', 'alipay'], array_column($payWay['examples'], 'value'));
+        self::assertSame([null, null], array_column($payWay['examples'], 'description'));
     }
 
     public function testResponsesAndExamples(): void

@@ -357,7 +357,7 @@ class PaymentNotifyRequest extends AbstractDto
 | `billing.id` 与 `shipping.id` | 允许，属于不同 DTO 层级实例 |
 | 前置方法和 action 分别读取 JSON 的 `id` | 允许，方法独立绑定，不跨方法查重 |
 
-**HTTP 错误定位。** 保留按外部键构成的字段路径。同一路径在多个来源或方法中出现时，错误信息还应能区分来源和所属方法。例如查询串和请求头的 `id` 分别显示为 `GET.id`、`HEADER.id`，前置方法和 action 同读 `JSON.id` 时标明失败的方法。多来源均缺键时，诊断按声明顺序列出候选来源。`formatMessage()` 返回的提示省略这些前缀，业务按[绑定错误](binding.md#errors)读取 `methodName` 和 `source`。来源和方法只用于定位，不改变实际读取键或同级引用名。
+**HTTP 错误定位。** 保留按外部键构成的字段路径。同一路径在多个来源或方法中出现时，错误信息还应能区分来源和所属方法。例如查询串和请求头的 `id` 分别显示为 `GET.id`、`HEADER.id`，前置方法和 action 同读 `JSON.id` 时标明失败的方法。多来源均缺键时，诊断按声明顺序列出候选来源。`formatMessage()` 省略当前字段的方法和来源前缀，保留[跨来源关联字段](binding.md#placeholders)的来源。业务按[绑定错误](binding.md#errors)读取 `methodName` 和 `source`。
 
 XML 属性用 `@` 标记，当前节点文本用 `#text` 标记，例如 `merchant.@id`、`amount.#text`、`products[0].@id`。列表以字段的外部键加下标定位，包装内的元素名不再额外占一层。`@`、`#text` 是 XML 位置的显示方式，不是 `key` 表达式。只有确定来源为 XML 时才使用这两种标记。多来源全部缺键时，各层统一用普通外部键，省略 `key` 的字段用 PHP 字段名。
 

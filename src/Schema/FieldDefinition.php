@@ -185,9 +185,13 @@ final readonly class FieldDefinition
                         continue;
                     }
                     try {
-                        $value[$index] = $this->convertOne($item);
+                        $converted = $this->convertOne($item);
                     } catch (ConversionFailure $e) {
                         throw new ConversionFailure($e->messageKey, $index, $e);
+                    }
+                    // 仅在值或类型变化时写回，避免触发整份列表的写时复制。
+                    if ($converted !== $item) {
+                        $value[$index] = $converted;
                     }
                 }
             }

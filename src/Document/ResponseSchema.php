@@ -108,9 +108,8 @@ final class ResponseSchema
         $php = $property?->getType();
         $type = $field->type;
         try {
-            if ($type === null && $field->items === null) {
+            if ($type === null && $field->items === null && $php !== null) {
                 $type = match (true) {
-                    $php === null => ResponseType::STRING,
                     !$php instanceof ReflectionNamedType => throw new Annotation('Explicit type required'),
                     $php->getName() === 'self' => $property->class,
                     !$php->isBuiltin() => $php->getName(),

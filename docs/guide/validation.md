@@ -107,6 +107,51 @@ curl -i 'http://127.0.0.1:9501/order/detail?id=0'
 
 例如 `#[Param(from: [ParamFrom::GET, ParamFrom::POST])]` 先查查询串，缺键才查表单。空串也算已传，命中后即使转换或校验失败也不会改读表单。详细搭配见[参数来源与正文组合](../rfc/sources.md#priority)。
 
+<a id="dates"></a>
+## 3.5 日期格式与时间范围
+
+先看接口要求客户端传什么。下面三条规则都可以用在 `string` 参数上。
+
+| 业务要求 | 规则 | 输入与结果 |
+| --- | --- | --- |
+| 结算日期必须是合法的年、月、日，月份和日期各占两位 | `new DateFormat('Y-m-d')` | `2024-02-29` 通过，`2025-02-29` 和 `2025-3-1` 失败 |
+| 只接受一个固定字符串 | `new Equal('2026-01-01')` | 只有 `2026-01-01` 通过 |
+| 下单时间属于指定的自然日 | `new Date('2026-01-01')` | `2026-01-01 12:00:00` 和 `2025-12-31 +1 day` 都通过 |
+
+**日期比较不会改写参数。** 例如 `Date` 允许上表中的日期表达式通过，业务代码收到的仍是 `2025-12-31 +1 day`。如果要把日期原样写入数据库，先用 `DateFormat` 限定接口接受的格式。
+
+**选做练习　按时间范围查询订单**　起止时间都要检查格式，结束时间还要晚于开始时间。后续章节沿用第 3.1 节的控制器，无需保留这个练习方法。
+
+在 `Order.php` 顶部的其他 `use` 语句旁加上这一行。
+
+```php
+use EasySwoole\HttpAnnotation\Validator\{DateAfterField, DateFormat};
+```
+
+在 `Order` 类中加入下面的方法，先回显时间范围，方便检查结果。
+
+```php
+#[Api(description: '按时间查询订单')]
+public function byTime(
+    #[Param(validate: [new DateFormat('Y-m-d H:i:s')])]
+    string $startTime,
+    #[Param(validate: [new DateFormat('Y-m-d H:i:s'), new DateAfterField('startTime')])]
+    string $endTime,
+): void {
+    $this->writeJson(200, ['startTime' => $startTime, 'endTime' => $endTime]);
+}
+```
+
+重启服务后，用下面的请求试一下。
+
+```bash
+curl -G 'http://127.0.0.1:9501/order/byTime' \
+  --data-urlencode 'startTime=2026-01-01 10:00:00' \
+  --data-urlencode 'endTime=2026-01-01 11:00:00'
+```
+
+这次会返回 200。保持 `startTime` 不变，把 `endTime` 改成 `2026-01-01`，会收到 422 和 `rule.DateFormat`。改成 `2026-01-01 10:00:00`，两个时刻相等，会收到 422 和 `rule.DateAfterField`。更多例子见[日期与时间差](../rfc/validation.md#dates)。
+
 下一章会让同一个 POST 接口同时使用两种来源，从路径读取订单编号，从 JSON 正文读取改动。
 
 ---

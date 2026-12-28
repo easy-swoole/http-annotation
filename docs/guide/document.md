@@ -89,7 +89,44 @@ use EasySwoole\HttpAnnotation\Bean\Example\{JsonResponseExample, RequestExample}
 
 再次执行 `php make-docs.php`，刷新后在 `detail` 的「报文示例」里展开查看。报文由开发者提供，生成时不会调用接口。若业务失败也返回 HTTP 200，建议在标题写明业务结果。需要逐字段解释响应时，使用 [ApiResponse 和 ResponseField](../rfc/document.md#response) 描述实际返回结构。
 
-现在两个接口都能在同一份文档里调试。下一章我们会用请求头切换 `detail` 的错误提示。需要配置服务地址、Markdown 说明或查看响应头时，请看[文档与调试手册](reference.md#description)。
+<a id="response-fields"></a>
+## 6.5 声明响应字段类型、说明与示例
+
+假设另一个接口返回 `{"payWay":"wechat","status":0,"ids":[1,2,3]}`。用 `description` 解释各个值的含义，用 `examples` 列出接口实际返回的值。`ApiResponse` 和 `ResponseField` 位于 `EasySwoole\HttpAnnotation\Attributes`，`ResponseType` 位于 `EasySwoole\HttpAnnotation\Enum`。
+
+```php
+#[ApiResponse(schema: [
+    new ResponseField(
+        'payWay',
+        type: ResponseType::STRING,
+        description: '支付方式，wechat 表示微信支付，alipay 表示支付宝',
+        examples: ['wechat', 'alipay'],
+    ),
+    new ResponseField(
+        'status',
+        type: ResponseType::INT,
+        description: '订单状态，0 待支付，1 已支付，2 已取消',
+        examples: [0, 1, 2],
+    ),
+    new ResponseField('ids', items: ResponseType::INT, examples: [[1, 2, 3]]),
+])]
+```
+
+`examples` 的最外层数组列举多个示例。上面的 `payWay` 有两个字符串示例，`status` 有三个整数示例，`ids` 只有一个示例，值是整个列表 `[1, 2, 3]`。
+
+| 想展示的内容 | 写法 |
+| --- | --- |
+| 一个整数示例 | `type: ResponseType::INT, examples: 1` |
+| 三个整数示例 | `type: ResponseType::INT, examples: [1, 2, 3]` |
+| 一个整数列表示例 | `items: ResponseType::INT, examples: [[1, 2, 3]]` |
+| 两个带说明的列表示例 | `items: ResponseType::INT, examples: ['有数据' => [1, 2, 3], '无数据' => []]` |
+| 列出已有枚举的全部成员 | `type: OrderStatus::class`，其中 `OrderStatus` 是项目里的 `BackedEnum` |
+
+字段的 `type` 和 `items` 只能选一个。使用响应 DTO 时，`#[ResponseField] public int $status;` 已能推断为 `int`，显式声明可以覆盖推断结果。无法从声明获得类型时，例如 `new ResponseField('status', examples: [1, 2, 3])`，文档显示“未指定”。示例不会决定字段类型，也不限制实际返回值。
+
+请求参数 `ParamDoc` 和响应字段 `ResponseField` 都可以用字符串键说明某个情景，例如 `examples: ['清空备注' => '', '修改备注' => '放前台']`。整数键只表示顺序，所以 `[0 => '待支付']` 展示的是字符串 `'待支付'`。要展示状态码 `0`，直接写 `examples: [0]`。
+
+下一章我们会用请求头切换 `detail` 的错误提示。需要配置服务地址、Markdown 说明或查看响应头时，请看[文档与调试手册](reference.md#description)。
 
 ---
 

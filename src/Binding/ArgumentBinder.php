@@ -11,6 +11,7 @@ use EasySwoole\HttpAnnotation\Schema\ConversionFailure;
 use EasySwoole\HttpAnnotation\Schema\DtoSchema;
 use EasySwoole\HttpAnnotation\Schema\FieldDefinition;
 use EasySwoole\HttpAnnotation\Schema\MethodDefinition;
+use EasySwoole\HttpAnnotation\Validator\RuleGroup;
 use EasySwoole\HttpAnnotation\Validator\ValidateRequest;
 use stdClass;
 
@@ -67,7 +68,15 @@ final class ArgumentBinder
             $failed = $field->group->firstFailure(new ValidateRequest($values, $name));
             if ($failed !== null) {
                 $state = $values[$name];
-                throw new ParamValidateFail($method, $state->sources, $state->path, $failed);
+                $references = [];
+                if ($this->requestInput !== null) {
+                    foreach (RuleGroup::references($failed) as $ref) {
+                        $from = $values[$ref]->sources;
+                        $source = $from === $state->sources ? '' : implode('|', array_column($from, 'name'));
+                        $references[] = self::path($source, self::externalKey($fields[$ref], $from));
+                    }
+                }
+                throw new ParamValidateFail($method, $state->sources, $state->path, $failed, references: $references);
             }
         }
 
@@ -130,6 +139,11 @@ final class ArgumentBinder
         return $prefix === '' ? $key : "$prefix.$key";
     }
 
+    private static function externalKey(FieldDefinition $field, array $sources): string
+    {
+        return $sources === [ParamFrom::XML] ? $field->xmlKey() : $field->key;
+    }
+
     private function prepareField(
         FieldDefinition $field,
         string $method,
@@ -140,8 +154,7 @@ final class ArgumentBinder
         if ($input === null) {
             [$missing, $value, $sources] = $this->requestInput->read($field, $method);
         }
-        $key = $this->requestInput === null ? $field->name
-            : ($sources === [ParamFrom::XML] ? $field->xmlKey() : $field->key);
+        $key = $this->requestInput === null ? $field->name : self::externalKey($field, $sources);
         $path = self::path($prefix, $key);
         if ($input !== null) {
             $missing = !array_key_exists($key, $input);

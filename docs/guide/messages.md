@@ -68,7 +68,7 @@ curl -i -H 'X-Language: zh-CN' 'http://127.0.0.1:9501/order/detail?id=0'
 | `fieldPath` | `id` | `id` | HTTP 使用外部键，嵌套列表保留下标，如 `items[1].amount` |
 | `messageKey` | `rule.Min` | `type.int` | 区分失败原因，切换语言后保持不变 |
 | `ruleClass` | `Min::class` | `null` | 实际失败规则的完整类名，条件分支也指向具体规则 |
-| `ruleParams` | `['min' => 1]` | `[]` | 失败规则的公开只读配置。这里的 `1` 是下限，用户提交的是 `0` |
+| `ruleParams` | `['min' => 1]` | `[]` | 本次失败的规则参数。这里的 `1` 是下限，用户提交的是 `0` |
 
 如果整份 JSON 正文无法解析，`messageKey` 为 `parse.json`，`fieldPath` 为 `null`。前端可以把提示放在表单顶部。
 
@@ -102,7 +102,19 @@ $map = $this->request()->getHeaderLine('X-Language') === 'zh-CN'
 3. 指定表的 `$map['default']`。
 4. 英文表的 `EnglishMap::MESSAGES['default']`。
 
-比较值会保留类型。中文提示里，`Equal('0')` 显示“必须等于 `"0"`”，`Equal(0)` 显示“必须等于 `0`”，`Equal('')` 显示“必须等于 `""`”。跨字段规则的 `{field}` 对应关联字段的 PHP 名。更多示例见[占位符对照表](../rfc/binding.md#placeholders)。
+比较值会保留类型。中文提示里，`Equal('0')` 显示“必须等于 `"0"`”，`Equal(0)` 显示“必须等于 `0`”，`Equal('')` 显示“必须等于 `""`”。
+
+<a id="references"></a>
+### 跨字段错误提示
+
+假设商品 DTO 的 `$minPrice` 使用 `#[Param(key: 'min_price')]`，`$price` 用 `new GreaterThanField('minPrice')` 校验。第二件商品价格过低时，模板 `{path} 必须大于 {field}` 会按输入方式显示不同的字段名。
+
+| 输入方式 | `fieldPath` | `ruleParams['field']` | 中文提示 |
+| --- | --- | --- | --- |
+| HTTP 提交商品列表 | `items[1].price` | `min_price` | `items[1].price 必须大于 min_price` |
+| 单件商品调用 `ProductDto::validate($data)` | `price` | `minPrice` | `price 必须大于 minPrice` |
+
+如果查询参数 `id` 必须与路由参数 `id` 相同，错误提示为 `id 必须等于 ROUTE.id`。`RequiredWith` 和 `RequiredWithout` 的 `{fields}` 取自 `ruleParams['fields']`，即使只引用一个字段也保留数组。更多示例见[占位符对照表](../rfc/binding.md#placeholders)。
 
 <a id="dto"></a>
 ## 7.4 在队列或命令行里处理同一类异常

@@ -4,13 +4,20 @@ declare(strict_types=1);
 
 namespace EasySwoole\HttpAnnotation\Tests\Binding;
 
-use EasySwoole\HttpAnnotation\Attributes\{ListItems, Param};
+use EasySwoole\Http\Message\Stream;
+use EasySwoole\Http\Request;
+use EasySwoole\HttpAnnotation\AnnotationController;
+use EasySwoole\HttpAnnotation\Attributes\{Api, ListItems, Param};
+use EasySwoole\HttpAnnotation\Attributes\Xml\XmlAttribute;
 use EasySwoole\HttpAnnotation\Bean\AbstractDto;
-use EasySwoole\HttpAnnotation\Enum\{ParamFrom, ParamType};
+use EasySwoole\HttpAnnotation\Binding\{ArgumentBinder, RequestInput};
+use EasySwoole\HttpAnnotation\Enum\{HttpMethod, ParamFrom, ParamType};
 use EasySwoole\HttpAnnotation\Exception\ParamValidateFail;
 use EasySwoole\HttpAnnotation\Language\ChineseMap;
+use EasySwoole\HttpAnnotation\Schema\ControllerSchema;
 use EasySwoole\HttpAnnotation\Validator\AbstractInterface\AbstractValidator;
-use EasySwoole\HttpAnnotation\Validator\{Different, Equal, InArray, IsFile, Min, RequiredIf, ValidateRequest, WhenIn};
+use EasySwoole\HttpAnnotation\Validator\{Different, Equal, EqualToField, GreaterThanField, InArray, IsFile, Min,
+    RequiredIf, RequiredWith, RequiredWithout, ValidateRequest, WhenIn};
 use PHPUnit\Framework\Attributes\RequiresPhp;
 use PHPUnit\Framework\TestCase;
 
@@ -21,8 +28,126 @@ final class Amounts extends AbstractDto
     public array $amounts;
 }
 
+final class PriceLimit extends AbstractDto
+{
+    #[Param(key: 'min_price')]
+    public int $minPrice;
+
+    #[Param(validate: [new WhenIn([0], then: [new GreaterThanField('minPrice')])])]
+    public int $price;
+}
+
+final class CustomFieldRule extends AbstractValidator
+{
+    public function __construct(public readonly string $field, public readonly array $fields)
+    {
+        parent::__construct();
+    }
+
+    public static function ruleName(): string { return 'CustomFieldRule'; }
+    public function validate(ValidateRequest $request): bool { return false; }
+}
+
+final class ReferenceController extends AnnotationController
+{
+    #[Api(HttpMethod::POST, ParamFrom::JSON)]
+    public function save(#[Param] #[ListItems(PriceLimit::class)] array $items): void {}
+
+    #[Api]
+    public function detail(
+        #[Param(from: ParamFrom::ROUTE, key: 'id')] int $routeId,
+        #[Param(key: 'id', validate: [new EqualToField('routeId')])] int $queryId,
+    ): void {}
+
+    #[Api(HttpMethod::POST, ParamFrom::POST)]
+    public function contact(
+        #[Param(from: [ParamFrom::GET, ParamFrom::POST], key: 'user_name')] ?string $userName,
+        #[Param(key: 'user_phone')] ?string $userPhone,
+        #[Param(validate: [new RequiredWith(['userName', 'userPhone'])])] ?string $code,
+        #[Param(validate: [new RequiredWithout(['userName'])])] ?string $alias,
+    ): void {}
+
+    #[Api(HttpMethod::POST, ParamFrom::XML)]
+    public function payment(
+        #[Param(key: 'currency')] #[XmlAttribute] string $currencyCode,
+        #[Param(validate: [new RequiredIf('currencyCode', 'CNY', errorMsg: '请填写金额')])] ?int $amount,
+    ): void {}
+
+    #[Api]
+    public function custom(#[Param(key: 'user_id', validate: [new CustomFieldRule('id', ['id'])])] int $id): void {}
+}
+
 final class ParamValidateFailTest extends TestCase
 {
+    private function failure(string $action, Request $request): ParamValidateFail
+    {
+        $method = ControllerSchema::get(ReferenceController::class)->actions[$action]->method;
+        try {
+            (new ArgumentBinder(new RequestInput($request)))->arguments($method);
+            self::fail("Expected $action to fail");
+        } catch (ParamValidateFail $error) {
+            return $error;
+        }
+    }
+
+    public function testBranchUsesSiblingKeyWithoutRepeatingListPathOrChangingDtoRules(): void
+    {
+        $body = '{"items":[{"min_price":1,"price":2},{"min_price":1,"price":0}]}';
+        $error = $this->failure('save', (new Request())->withMethod('POST')->withBody(new Stream($body)));
+        self::assertSame(GreaterThanField::class, $error->ruleClass);
+        self::assertSame('items[1].price', $error->fieldPath);
+        self::assertSame(['field' => 'min_price'], $error->ruleParams);
+        self::assertSame('[save] JSON.items[1].price must be greater than min_price', $error->getMessage());
+        self::assertSame('items[1].price 必须大于 min_price', $error->formatMessage(ChineseMap::MESSAGES));
+        self::assertSame('items[1].price > min_price', $error->formatMessage(['rule.GreaterThanField' => '{path} > {field}']));
+
+        try {
+            PriceLimit::validate(['minPrice' => 1, 'price' => 0]);
+            self::fail('Expected a price error');
+        } catch (ParamValidateFail $dtoError) {
+            self::assertSame(['field' => 'minPrice'], $dtoError->ruleParams);
+            self::assertSame('price must be greater than minPrice', $dtoError->formatMessage());
+        }
+    }
+
+    public function testSameKeyAcrossSourcesIncludesTheReferencedSource(): void
+    {
+        $request = (new Request())->withQueryParams(['id' => '2']);
+        $request->setRouteParams(['id' => '1']);
+        $error = $this->failure('detail', $request);
+        self::assertSame('ROUTE.id', $error->ruleParams['field']);
+        self::assertTrue($error->ruleParams['strict']);
+        self::assertSame('id 必须等于 ROUTE.id', $error->formatMessage(ChineseMap::MESSAGES));
+    }
+
+    public function testReferencesUseActualSourcesOnEachRequestAndKeepFieldsAsAList(): void
+    {
+        $request = (new Request())->withMethod('POST');
+        $first = $this->failure('contact', $request->withQueryParams(['user_name' => 'A']));
+        $second = $this->failure('contact', (new Request())->withMethod('POST')->withParsedBody(['user_name' => 'B']));
+        self::assertSame(['GET.user_name', 'user_phone'], $first->ruleParams['fields']);
+        self::assertSame(['user_name', 'user_phone'], $second->ruleParams['fields']);
+        self::assertSame('["GET.user_name","user_phone"]', $first->formatMessage(['rule.RequiredWith' => '{fields}']));
+
+        $missing = $this->failure('contact', (new Request())->withMethod('POST'));
+        self::assertSame(['GET|POST.user_name'], $missing->ruleParams['fields']);
+    }
+
+    public function testXmlReferenceResolvesEvenWithLiteralMessage(): void
+    {
+        $body = new Stream('<payment currency="CNY"/>');
+        $error = $this->failure('payment', (new Request())->withMethod('POST')->withBody($body));
+        self::assertSame('@currency', $error->ruleParams['field']);
+        self::assertSame('CNY', $error->ruleParams['value']);
+        self::assertSame('请填写金额', $error->formatMessage());
+    }
+
+    public function testCustomFieldParametersAreNotReferences(): void
+    {
+        $error = $this->failure('custom', (new Request())->withQueryParams(['user_id' => '1']));
+        self::assertSame(['field' => 'id', 'fields' => ['id']], $error->ruleParams);
+    }
+
     public function testParseFailureCanBeFormattedRepeatedlyWithoutChangingTheDiagnostic(): void
     {
         $cause = new \JsonException();

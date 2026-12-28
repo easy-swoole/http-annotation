@@ -1,6 +1,6 @@
 # RFC-0001 · HTTP Annotation 5.x
 
-**Revision 71 · 已实现**　[快速上手](README.md) · [设计与执行流程](design.md) · [完整调用示例](docs/rfc/examples.md)
+**Revision 76 · 已实现**　[快速上手](README.md) · [设计与执行流程](design.md) · [完整调用示例](docs/rfc/examples.md)
 
 5.x 用 PHP 方法签名声明请求结构，用字段注解选择来源和约束。控制器决定鉴权、业务处理和响应，组件负责把声明的输入转换成可直接调用的方法参数。
 
@@ -103,6 +103,10 @@ PHP 类型决定交付要求。普通数组允许关联键，`#[ListItems]` 要�
 
 同组规则名唯一，`Required*`、`NotEmpty` 与跳过条件互斥。可空类型和默认值都不隐含 `Optional`。支持 `strict` 的内置规则默认严格比较。
 
+[`DistinctInArray()`](docs/rfc/binding.md#distinct) 固定按转换后的类型和值判重，不提供 `strict` 参数。批量 ID 用 `ListItems(ParamType::INT)` 统一为整数，需要保留前导零的编码用 `ListItems(ParamType::STRING)`。
+
+[日期比较](docs/rfc/validation.md#dates)使用 PHP 解析出的日期或时刻，保留传入校验器的字符串。需要固定输入格式时，先用 `DateFormat` 校验，再按需比较。
+
 [规则组与自定义验证器](docs/rfc/validation.md#groups) · [必填与跳过](docs/rfc/validation.md#presence) · [条件分支](docs/rfc/validation.md#branches) · [内置验证器对照表](docs/rfc/validation.md#rules)
 
 <a id="dto"></a>
@@ -159,6 +163,8 @@ final class UpdateProfile extends AbstractDto
 | 生成文档 | `Document::scan()` 返回文档对象，`scan2Html()` 生成独立页面。只收录具体类自身带 `#[ApiGroup]` 的控制器 |
 | 对外路径和调试 | `pathMap` 按控制器类和方法覆盖文档路径，路由由应用注册。在线调试会发送真实请求 |
 
+响应字段优先使用显式声明的 `type` 或 `items`，两者互斥。都省略时从 DTO 属性推断。没有类型信息时，文档保留 `type: null`，HTML 显示“未指定”。请求和响应共用[字段示例规则](docs/rfc/document.md#description)。`description` 解释字段及取值含义，`examples` 列举实际值。字段类型和示例互不推断。
+
 [必填与规则说明](docs/rfc/document.md#request) · [响应结构](docs/rfc/document.md#response) · [报文示例](docs/rfc/document.md#examples) · [路径与调试](docs/rfc/document.md#paths)
 
 <a id="boundary"></a>
@@ -171,6 +177,8 @@ final class UpdateProfile extends AbstractDto
 | 解析、字段预处理、类型、规则或交付失败 | 抛 `ParamValidateFail`，提供方法、来源、字段路径、消息键和实际失败规则的类名及配置。捕获后可用 `formatMessage(ChineseMap::MESSAGES)` 返回中文提示。预处理异常保留原异常，协程取消、超时与退出原样传播 |
 | 直接 `new` 恢复数据失败 | 抛 `InvalidArgumentException`，标明 DTO、字段及适用的列表下标 |
 | 来源、业务回调、自定义规则或初始化自身抛错 | 原样传播，不重试。调用方负责回调签名、授权、资源释放与业务回滚 |
+
+内置跨字段规则用同级 PHP 名声明。HTTP 校验失败时，`ruleParams` 中的 [`field` 和 `fields`](docs/rfc/binding.md#placeholders) 使用同级外部键，跨来源时标明来源。`SomeDto::validate($data)` 保留 PHP 属性名。
 
 `AnnotationChecker::check($path)` 检查指定文件或目录中的具体注解控制器，无需文档分组。Worker 按具体类缓存首份成功定义，失败结果不缓存。并发首次使用允许重复构建。框架不把请求、交付值、控制器或错误状态写入声明缓存。
 

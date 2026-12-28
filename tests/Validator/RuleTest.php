@@ -112,6 +112,17 @@ final class RuleTest extends TestCase
         self::assertFalse($rule->$method(self::request($fail, $other)));
     }
 
+    public function testDistinctInArrayComparesIntegerAndStringValuesStrictly(): void
+    {
+        $rule = new V\DistinctInArray();
+        self::assertTrue($rule->validate(self::request([])));
+        self::assertTrue($rule->validate(self::request([0, '0', -1, '-1', '001', '1', 's1'])));
+        self::assertFalse($rule->validate(self::request(['1', 1, '1'])));
+        foreach (['1', [null], [false], [1.0], [[]]] as $invalid) {
+            self::assertFalse($rule->validate(self::request($invalid)));
+        }
+    }
+
     public function testPresenceAndLengthRulesLeaveNestedValuesLazy(): void
     {
         $row = (object) ['sku' => 'A'];

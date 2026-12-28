@@ -13,7 +13,7 @@ use EasySwoole\HttpAnnotation\Binding\{ArgumentBinder, RequestInput};
 use EasySwoole\HttpAnnotation\Enum\{HttpMethod, ParamFrom, ParamType};
 use EasySwoole\HttpAnnotation\Exception\ParamValidateFail;
 use EasySwoole\HttpAnnotation\Schema\{ControllerSchema, DtoSchema};
-use EasySwoole\HttpAnnotation\Validator\{EqualToField, IsList, IsObject, MaxLength, Min, NotEmpty, Optional, Required, WhenFieldIn};
+use EasySwoole\HttpAnnotation\Validator\{DistinctInArray, EqualToField, IsList, IsObject, MaxLength, Min, NotEmpty, Optional, Required, WhenFieldIn};
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 
@@ -112,6 +112,27 @@ final class StateBatch extends AbstractDto
     public ?array $expected;
 }
 
+enum ChannelCode: string
+{
+    case A = '001';
+    case B = '1';
+}
+
+final class DistinctBatch extends AbstractDto
+{
+    #[Param(validate: [new DistinctInArray(errorMsg: '订单编号重复')])]
+    #[ListItems(ParamType::INT)]
+    public array $ids = [];
+
+    #[Param(validate: [new DistinctInArray()])]
+    #[ListItems(ParamType::STRING)]
+    public array $codes = [];
+
+    #[Param(validate: [new DistinctInArray()])]
+    #[ListItems(ChannelCode::class)]
+    public array $channels = [];
+}
+
 final class BatchValues extends AbstractDto
 {
     #[Param]
@@ -128,6 +149,10 @@ final class BatchValues extends AbstractDto
     #[Param]
     #[ListItems(ParamType::INT)]
     public array $ids = ['1', '2'];
+
+    #[Param]
+    #[ListItems(ParamType::FLOAT)]
+    public array $rates = [];
 
     #[Param]
     #[ListItems(State::class, validate: [new Optional()])]
@@ -203,6 +228,57 @@ final class DtoTest extends TestCase
         self::assertSame([3, 4], BatchValues::validate(['ids' => ['3', '4']])->ids);
     }
 
+    public function testAlreadyTypedListsRemainIndependentAfterMutation(): void
+    {
+        $input = ['ids' => [1, 2], 'flags' => [State::Off, State::On]];
+        $validated = BatchValues::validate($input);
+        $restored = new BatchValues($input);
+
+        $validated->ids[0] = 9;
+        $restored->flags[0] = State::On;
+        self::assertSame([1, 2], $input['ids']);
+        self::assertSame([State::Off, State::On], $input['flags']);
+
+        $input['ids'][1] = 8;
+        $input['flags'][1] = State::Off;
+        self::assertSame([1, 2], $restored->ids);
+        self::assertSame([State::Off, State::On], $validated->flags);
+    }
+
+    public function testMixedListsKeepConvertedTypesWithoutChangingInput(): void
+    {
+        $input = ['ids' => [1, '2', 3], 'rates' => [0.5, 1, '2.5'], 'flags' => [State::Off, '1']];
+        foreach ([BatchValues::validate($input), new BatchValues($input)] as $dto) {
+            self::assertSame([1, 2, 3], $dto->ids);
+            self::assertSame([0.5, 1.0, 2.5], $dto->rates);
+            self::assertSame([State::Off, State::On], $dto->flags);
+        }
+        self::assertSame([1, '2', 3], $input['ids']);
+        self::assertSame([0.5, 1, '2.5'], $input['rates']);
+        self::assertSame([State::Off, '1'], $input['flags']);
+    }
+
+    public function testDistinctInArrayChecksConvertedValuesAndEnumBackingValues(): void
+    {
+        $dto = DistinctBatch::validate(['codes' => ['001', 1], 'channels' => ['001', '1']]);
+        self::assertSame(['001', '1'], $dto->codes);
+        self::assertSame([ChannelCode::A, ChannelCode::B], $dto->channels);
+
+        foreach (['ids' => [1, '1'], 'codes' => [1, '1'], 'channels' => [ChannelCode::B, '1']] as $field => $items) {
+            try {
+                DistinctBatch::validate([$field => $items]);
+                self::fail('Expected duplicate values in ' . $field);
+            } catch (ParamValidateFail $e) {
+                self::assertSame($field, $e->fieldPath);
+                self::assertSame('rule.DistinctInArray', $e->messageKey);
+                self::assertSame([], $e->ruleParams);
+                if ($field === 'ids') {
+                    self::assertSame('订单编号重复', $e->getMessage());
+                }
+            }
+        }
+    }
+
     public function testEnumListExposesBackingValuesOnlyToRulesAndExport(): void
     {
         $dto = StateBatch::validate(['states' => ['1', State::Off]]);
@@ -224,6 +300,8 @@ final class DtoTest extends TestCase
             [BatchValues::class, ['ids' => [null, null]], 'ids[0]', 'field.null'],
             [BatchValues::class, ['ids' => [0, null]], 'ids[1]', 'field.null'],
             [BatchValues::class, ['ids' => [null, 'bad']], 'ids[1]', 'type.int'],
+            [BatchValues::class, ['ids' => [1, '2', 'bad']], 'ids[2]', 'type.int'],
+            [BatchValues::class, ['flags' => [State::Off, '1', 9]], 'flags[2]', 'type.enum'],
             [StateBatch::class, ['states' => [null, 1, 0]], 'states', 'rule.MaxLength'],
             [StateBatch::class, ['states' => [0, null], 'expected' => [0, null]], 'states[1]', 'field.null'],
             [StateBatch::class, ['states' => [null, 9]], 'states[1]', 'type.enum'],

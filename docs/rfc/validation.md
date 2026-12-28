@@ -575,7 +575,7 @@ class PriceRequest extends AbstractDto
 | `Regex` 对空串执行一次匹配，返回 0 或 1 均有效 | `Regex('/^a$/')`、`Regex('/^$/')` | `Regex('^[a-z]+$')`、`Regex('/[a-z/')` |
 | `Min`、`Max`、`Between` 的边界必须有限，区间允许两端相等 | `Between(-10, -1)`、`Between(0, 0)` | `Min(-INF)`、`Max(NAN)`、`Between(10, 5)` |
 | 字节数、元素数和字符数的长度配置均为非负整数，区间要求 `min <= max` | `Length(0)`、`BetweenMbLength(0, 0)` | `MinLength(-1)`、`MaxMbLength(-1)`、`BetweenLength(2, 1)` |
-| `Date`、`DateAfter`、`DateBefore` 的目标必须包含有效年月日，解析无错误和警告 | `Date('2024-02-29')` | `Date('2026-02-30')`、`DateAfter('invalid')`、`DateBefore('12:00:00')` |
+| `Date`、`DateAfter`、`DateBefore` 的目标经 PHP 解析后必须有年月日，且无错误和警告 | `Date('2024-02-29')` | `Date('2026-02-30')`、`DateAfter('invalid')`、`DateBefore('12:00:00')` |
 
 <a id="sets"></a>
 ## 集合、枚举与相等
@@ -594,7 +594,7 @@ class PriceRequest extends AbstractDto
 
 `Equal` 与 `Different` 的比较参数为 `string|int|float|bool|null $compare`，保留传入的类型。具名调用使用 `new Equal(compare: 1)`、`new Different(compare: null)`。两条规则的文档参数名为 `compare`，规则说明和错误消息模板均用 `{compare}`。例如 `Equal(true, strict: true)` 接受布尔值 `true`，拒绝整数 `1`。`Different(false, strict: true)` 拒绝布尔值 `false`，接受整数 `0`。`Different(null, strict: true)` 拒绝 `null`，接受空串。比较参数的类型与[类型转换](binding.md#conversion)的请求字段转换相互独立。
 
-所有支持 `strict` 的规则默认 `true`。按转换后的类型严格比较，业务需要宽松比较时在对应规则显式写 `strict: false`。涉及 `InArray`、`NotInArray`、`Equal`、`Different`、`Enum`、`EqualToField`、`DifferentFromField`、`DistinctInArray`、`SkipIfIn`、`WhenIn`、`WhenFieldIn`、`RequiredIf`、`OptionalIfFieldIn`、`OptionalUnlessFieldIn`。这个开关不改变输入转换和 `treatAsMissing`、`treatAsNull` 的严格匹配。
+所有支持 `strict` 的规则默认 `true`。按转换后的类型严格比较，业务需要宽松比较时在对应规则显式写 `strict: false`。涉及 `InArray`、`NotInArray`、`Equal`、`Different`、`Enum`、`EqualToField`、`DifferentFromField`、`SkipIfIn`、`WhenIn`、`WhenFieldIn`、`RequiredIf`、`OptionalIfFieldIn`、`OptionalUnlessFieldIn`。这个开关不改变输入转换和 `treatAsMissing`、`treatAsNull` 的严格匹配。
 
 以集合 `[0]` 为例，`InArray` 命中即通过，`NotInArray` 命中即失败，`SkipIfIn` 命中跳过本组，`WhenIn` 命中选 `then`。下表只比较值，涉及 `hasSet` 的规则还须满足[规则组](#groups)对应的前提。
 
@@ -608,7 +608,7 @@ class PriceRequest extends AbstractDto
 | `string $x` | `"00"` | `'00'` | 命中 | 未命中 |
 | `string $x` | `""` | `''` | 未命中 | 未命中 |
 
-例如浮点字段比较零值使用 `Equal(0.0)`。编码字段用 `string` 保留前导零，白名单也写字符串。整数值枚举的 `Enum(OrderStatus::class)` 接受整型字段转换后的 `1`，不接受字符串字段的 `'1'`。若列表未声明 `ListItems::$type`，`DistinctInArray()` 允许 `[1, "1"]`，显式使用 `strict: false` 则判为重复。
+例如浮点字段比较零值使用 `Equal(0.0)`。编码字段用 `string` 保留前导零，白名单也写字符串。整数值枚举的 `Enum(OrderStatus::class)` 接受整型字段转换后的 `1`，不接受字符串字段的 `'1'`。
 
 ### 用枚举表示订单状态
 
@@ -764,7 +764,9 @@ JSON `"19.90"` 和表单 `amount=19.90` 都保留 `'19.90'`。JSON 数字 `19.90
 | `TimestampAfter('1700000000')` | 时间戳严格晚于阈值 | `1700000001` | `1700000000` |
 | `TimestampBefore('1700000000')` | 时间戳严格早于阈值 | `1699999999` | `1700000000` |
 
-**日期。** 七条日期规则都要求输入为有效日期。跨字段比较还要求目标日期有效。例如 2025 年 2 月只有 28 天，`'2025-02-29'` 在 `Date('2025-03-01')` 和 `DateAfter('2025-02-28')` 下均失败。`DateFormat` 还要求文本与指定格式完全一致。对于 `Y-m-d`，`'2025-03-01'` 通过，`'2025-3-1'` 失败。
+**日期比较。** `Date`、`DateBefore`、`DateAfter` 及三条跨字段日期规则要求两端均为非空字符串，PHP 的 `date_parse()` 结果须有年、月、日，且无错误和警告。`'2025-02-29'` 在 `Date('2025-03-01')` 和 `DateAfter('2025-02-28')` 下均失败。PHP 可以补全缺省的日，也能解析带日期的相对表达式。例如 `'2025-01'` 和 `'2024-12-31 +1 day'` 都能通过 `Date('2025-01-01')`。比较只用于判断，交付时保留进入校验阶段的字符串。
+
+**日期格式。** `DateFormat` 要求按指定格式解析时无错误和警告，重新格式化后与输入完全一致。`DateFormat('Y-m-d')` 接受 `'2025-01-01'`，拒绝上面两种写法。需要同时限制格式和先后顺序时，两个字段各自校验格式，再在结束字段上比较。见[订单查询示例](../guide/validation.md#dates)。
 
 `Date` 按输入与目标各自时区的年月日比较，不先转到服务器时区。`DateAfter`、`DateBefore` 及对应的两条同级比较规则按实际时刻严格比较，保留小数秒精度（至微秒）。未指定时区时，使用校验时的 PHP 默认时区。规则保留目标原文，避免将首次扫描时的默认时区固化到缓存。
 
@@ -800,7 +802,7 @@ public int $timestamp;
 | --- | --- | --- | --- |
 | `IsObject()` | JSON 对象或非列表的 PHP 数组 | `['id' => 1]` | `[1, 2]` |
 | `IsList()` | JSON 列表或从下标 0 开始的连续 PHP 列表 | `[1, 2]` | `['id' => 1]` |
-| `DistinctInArray(strict: true)` | 输入为数组，元素全部是整数或字符串，按指定比较方式无重复值 | `[1, '1']` | `[1, 1]`、`[null]`、`[false]` |
+| [`DistinctInArray()`](binding.md#distinct) | 数组元素只能是整数或字符串，转换后类型和值均相同才算重复 | `[1, '1']`、`['001', '1']` | `[1, 1]`、`['1', '1']`、`[null]`、`[false]` |
 | `DistinctInString()` | 默认按英文逗号分隔，按原字符串比较，不裁剪。可指定非空分隔符 | `'a,b'`、`'a, a'` | `'a,a'`，指定分隔符 `'/'` 时 `'a/a'` 也失败 |
 | `IsFile()` | 要求有效的上传文件对象且上传成功。`maxSize` 按字节计，`allowExt` 填写不带点的扩展名，构造时统一转小写，匹配文件名时忽略 ASCII 大小写。分别省略时不限制大小或扩展名 | 默认接受成功上传的 `a.jpg`。`IsFile(maxSize: 1024, allowExt: ['PnG'])` 接受 1024 字节的 `a.PNG` 和 `a.png` | 默认拒绝路径字符串。上述限制下拒绝 1025 字节的 `a.png` 或 512 字节的 `a.jpg` |
 | `Func([OrderRules::class, 'valid'])` | 自定义校验，示例回调要求当前值为正偶数 | `2` | `3` |
