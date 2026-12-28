@@ -66,7 +66,7 @@ curl -i 'http://127.0.0.1:9501/order/detail?id=0'
 {"code":422,"result":{"field":"id","reason":"rule.Min"},"msg":"id 不能小于 1"}
 ```
 
-响应中的 `field` 是客户端传入的键，`reason` 是错误标识。`formatMessage()` 默认返回英文提示，传入 `ChineseMap::MESSAGES` 可以显示中文，错误标识不变。自定义提示见[错误消息](../rfc/binding.md#errors)。可逐一尝试下表中的请求。
+响应中的 `field` 是请求里的字段路径，`reason` 是错误标识。`formatMessage()` 默认返回英文提示，这里传入 `ChineseMap::MESSAGES` 显示中文。前端可以按 `reason` 处理错误，无需解析提示文字。如何切换语言、覆盖提示，见[第 7 章](messages.md)。
 
 | 请求 | 结果 | 原因 |
 | --- | --- | --- |

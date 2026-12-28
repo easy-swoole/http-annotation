@@ -32,7 +32,7 @@ $config->setPathMap([
 file_put_contents(__DIR__ . '/public/api.html', $document->scan2Html());
 ```
 
-`setRuleDescriptions(ChineseMap::RULES)` 让参数表用中文解释验证规则。省略这一行就使用英文。它不影响第 3 章的错误响应。
+`setRuleDescriptions(ChineseMap::RULES)` 让参数表用中文解释验证规则。省略这一行就使用英文。它不影响第 3 章的错误响应。也可以[单独修改某条规则的说明](messages.md#rules)。
 
 `Router.php` 负责让服务识别 `/orders/42`。`setPathMap()` 告诉文档该显示 `/orders/{id}`，调试时用输入的编号替换占位符。只配置文档不会注册路由。
 
@@ -89,8 +89,8 @@ use EasySwoole\HttpAnnotation\Bean\Example\{JsonResponseExample, RequestExample}
 
 再次执行 `php make-docs.php`，刷新后在 `detail` 的「报文示例」里展开查看。报文由开发者提供，生成时不会调用接口。若业务失败也返回 HTTP 200，建议在标题写明业务结果。需要逐字段解释响应时，使用 [ApiResponse 和 ResponseField](../rfc/document.md#response) 描述实际返回结构。
 
-**教程完成。** 现在 `detail` 可以公开访问，`update` 需要登录。两者都能在同一份文档里调试。需要配置服务地址、Markdown 说明或查看响应头时，请看[文档与调试手册](reference.md#description)。
+现在两个接口都能在同一份文档里调试。下一章我们会用请求头切换 `detail` 的错误提示。需要配置服务地址、Markdown 说明或查看响应头时，请看[文档与调试手册](reference.md#description)。
 
 ---
 
-[上一章 · 登录检查与接口豁免](auth.md) · [教程目录](../../README.md#guide) · [常见问题](faq.md)
+[上一章 · 登录检查与接口豁免](auth.md) · [教程目录](../../README.md#guide) · [下一章 · 多语言与校验异常](messages.md)

@@ -31,6 +31,7 @@
 | 404 找不到接口 | 先访问 `/order/detail?id=42`。检查类名、公开方法和 `#[Api]`。更新接口还要确认路由已注册且路径中的编号是数字 |
 | 405 方法不允许 | 核对路由和 `allowMethod`。浏览器地址栏发的是 GET，试 POST 时用 `curl -d` 或「立即尝试」 |
 | 422 参数错误 | 检查 `result.field` 和 `result.reason`。`parse.json` 表示 JSON 正文解析失败，此时 `field` 可以是 `null` |
+| 文档规则是中文，接口仍提示英文 | `RULES` 只控制文档。检查 [`formatMessage()` 使用的消息表](messages.md#http)，以及规则是否写了[固定提示 `errorMsg`](messages.md#templates) |
 | 500 或改了代码却没生效 | 看服务终端的异常输出，检查 `use` 导入和类名。完成第 6 章后可执行 `php make-docs.php` 检查声明，重启常驻服务 |
 
 <a id="docs"></a>

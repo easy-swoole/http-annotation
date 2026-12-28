@@ -9,7 +9,8 @@
 | 同时接收表单和上传文件，读取渠道回调原文 | [多来源、上传与回调](../rfc/sources.md#mixed) · [XML 属性、文本和空节点](../rfc/sources.md#xml) |
 | 接收收货地址、商品列表、枚举状态 | [嵌套对象与自动创建](../rfc/binding.md#objects) · [ListItems](../rfc/binding.md#lists) · [类型转换和 BackedEnum](../rfc/binding.md#conversion) |
 | 去掉首尾空格，解码请求头里的 JSON | [preHandler 写法](../rfc/binding.md#handler) · [字段处理顺序](../rfc/binding.md#order) |
-| 做条件校验、跨字段比较和自定义提示 | [条件分支](../rfc/validation.md#branches) · [日期与时间差](../rfc/validation.md#dates) · [自定义规则](../rfc/validation.md#extensions) · [错误消息](../rfc/binding.md#errors) |
+| 做条件校验、跨字段比较和自定义校验 | [条件分支](../rfc/validation.md#branches) · [日期与时间差](../rfc/validation.md#dates) · [自定义规则](../rfc/validation.md#extensions) |
+| 定位校验错误，按请求切换语言 | [异常字段](messages.md#exception) · [选择语言](messages.md#http) · [自定义提示与回退](messages.md#templates) |
 | 只更新传入的字段，过滤禁止修改的属性 | [toArray 过滤](../rfc/dto.md#export) · [混合更新](../rfc/dto.md#updates) · [继承与复用](../rfc/dto.md#inheritance) |
 | 在子类里复用鉴权，保存当前登录用户 | [前置方法与豁免](../rfc/controller.md#exemptions) · [控制器属性共享](../rfc/controller.md#sharing) · [完整执行顺序](../rfc/controller.md#dispatch) |
 | 自定义规则说明、响应字段和多种报文 | [规则说明模板](../rfc/document.md#templates) · [响应结构](../rfc/document.md#response) · [报文示例](../rfc/document.md#examples) |

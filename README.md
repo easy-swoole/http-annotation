@@ -9,7 +9,7 @@
 <a id="guide"></a>
 ## 入门教程
 
-六章共用一个订单项目，不需要数据库。按顺序操作，每章结束时都可以检查结果。
+七章共用一个订单项目，不需要数据库。按顺序操作，每章结束时都可以检查结果。
 
 | 章节 | 要做的事 | 如何确认成功 |
 | --- | --- | --- |
@@ -19,6 +19,7 @@
 | [第 4 章　用 DTO 接收 JSON 和路由参数](docs/guide/dto.md) | 预览订单修改，区分漏传、清空和 `0` | `changes` 只包含本次要修改的字段 |
 | [第 5 章　登录检查与接口豁免](docs/guide/auth.md) | 用 `OnRequest` 保护修改接口 | 未登录仍可查询，修改返回 401 |
 | [第 6 章　生成文档与在线调试](docs/guide/document.md) | 生成 HTML，添加成功和失败报文 | 在浏览器里直接调用两个接口 |
+| [第 7 章　多语言与校验异常](docs/guide/messages.md) | 按请求切换错误提示，单独配置文档语言 | 同一错误的 `msg` 中英文可切换，`field` 和 `reason` 不变 |
 
 ## 使用手册
 
@@ -27,9 +28,9 @@
 - **接口文档**　[项目、分组与接口说明](docs/guide/reference.md#description) · [必填判断与空正文](docs/rfc/document.md#request) · [响应结构](docs/rfc/document.md#response) · [在线调试](docs/guide/reference.md#debug)
 - **遇到问题**　[安装与启动](docs/guide/faq.md) · [HTTP 错误码](docs/guide/faq.md#api) · [文档与调试](docs/guide/faq.md#docs)
 
-## 使用中文提示
+## 校验消息与文档语言
 
-校验失败消息和文档规则说明默认使用英文。下面用[第 4 章的订单 DTO](docs/guide/dto.md) 演示如何在捕获异常后选择中文。
+校验失败消息和文档规则说明默认使用英文。用[第 4 章的订单 DTO](docs/guide/dto.md) 捕获一次异常，就能得到两种语言的提示。
 
 ```php
 use App\Dto\OrderChange;
@@ -39,13 +40,14 @@ use EasySwoole\HttpAnnotation\Language\ChineseMap;
 try {
     $change = OrderChange::validate(['orderId' => 0]);
 } catch (ParamValidateFail $e) {
+    echo $e->formatMessage(), PHP_EOL;           // orderId must be at least 1
     echo $e->formatMessage(ChineseMap::MESSAGES); // orderId 不能小于 1
 }
 ```
 
-比较失败时，提示会保留配置值的类型。`Equal('0')` 显示“必须等于 `"0"`”，`Equal(0)` 显示“必须等于 `0`”，`Equal('')` 显示“必须等于 `""`”。也可以[自定义错误消息](docs/rfc/binding.md#placeholders)。
+在 HTTP 接口中，可以[按请求选择语言](docs/guide/messages.md#http)，用 [`fieldPath` 和 `messageKey`](docs/guide/messages.md#exception) 定位错误。项目只需[覆盖想修改的提示](docs/guide/messages.md#templates)。
 
-文档的语言单独配置。在[第 6 章](docs/guide/document.md)的生成脚本中导入 `ChineseMap`，扫描前调用 `$document->getConfig()->setRuleDescriptions(ChineseMap::RULES)`。自定义语言表缺少某条内置规则说明时，该条说明连同“宽松比较”等辅助词一起回退英文。详见[规则说明模板](docs/rfc/document.md#templates)。
+生成文档时，用 `$config->setRuleDescriptions(ChineseMap::RULES)` [单独设置规则说明](docs/guide/messages.md#rules)。这个设置不影响接口返回的消息。
 
 ## 组件开发
 
