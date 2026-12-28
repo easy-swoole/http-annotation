@@ -399,6 +399,7 @@ function inputGuide(field, from, path, action) {
     const summary = el('summary', path);
     const type = (field.nullable ? '?' : '') + typeName(field).split('\\').at(-1);
     const hint = [type, presenceText(field)];
+    if (from === 'HEADER') hint.push(field.type === 'array' ? '取全部值' : '取首值');
     if (field.method !== action) hint.push(field.method);
     if (field.preHandler) hint.push('预处理');
     if (field.sources.length > 1) hint.push(field.sources.join(' → '));
@@ -439,8 +440,9 @@ function fieldInput(section, field, from, keys, path) {
     const input = el(multiline ? 'textarea' : 'input');
     if (!multiline) input.type = from === 'FILE' ? 'file' : 'text';
     input.setAttribute('aria-label', title);
-    const structured = !field.preHandler && (field.type === 'array' || field.type === 'object');
+    const structured = multiline && !field.preHandler && (field.type === 'array' || field.type === 'object');
     input.placeholder = structured ? 'JSON 数组或对象' : '原始输入';
+    if (from === 'HEADER') input.placeholder = '单个请求头值';
     if (from === 'ROUTE') input.placeholder = '替换 {' + field.key + '}，手写实际路径时取消勾选';
     const format = el('select');
     const variants = from === 'JSON' ? ['文本', 'JSON', 'null'] : ['文本', 'JSON'];
@@ -530,6 +532,9 @@ function debugFields(dialog, {request, action}) {
         const summary = el('summary', name);
         summary.append(count);
         box.append(summary);
+        if (from === 'HEADER' && request.fields.some(field => field.type === 'array' && field.sources.includes(from))) {
+            box.append(muted('此窗口每个请求头只能发送一个值，逗号不会拆分。要发送同名请求头，请用 curl 重复指定 -H。'));
+        }
         const switchable = (from === 'POST' && mode === 'form') || from === 'JSON';
         if (switchable) control(box, '改用原文', raw);
         box.append(group.rows);

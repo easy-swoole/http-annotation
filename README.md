@@ -28,6 +28,12 @@
 - **接口文档**　[项目、分组与接口说明](docs/guide/reference.md#description) · [必填判断与空正文](docs/rfc/document.md#request) · [响应字段类型、说明与示例](docs/guide/document.md#response-fields) · [响应结构](docs/rfc/document.md#response) · [在线调试](docs/guide/reference.md#debug)
 - **遇到问题**　[安装与启动](docs/guide/faq.md) · [HTTP 错误码](docs/guide/faq.md#api) · [文档与调试](docs/guide/faq.md#docs)
 
+## 读取单值或多值请求头
+
+`#[Param(from: ParamFrom::HEADER, key: 'X-Tag')]` 按 PHP 类型读取同名请求头。收到两行 `X-Tag: red` 和 `X-Tag: blue` 时，`?string $tag = null` 得到 `'red'`，`?array $tags = null` 得到 `['red', 'blue']`。没传时两种声明都使用默认值 `null`。一行 `X-Tag: red,blue` 只算一个值。
+
+数组字段的 `preHandler` 一次接收全部值。需要整数列表时，加上 `#[ListItems(ParamType::INT)]` 即可逐项转换。详见[多值请求头、逐项校验与 curl 示例](docs/guide/reference.md#headers)。
+
 ## 校验消息与文档语言
 
 校验失败消息和文档规则说明默认使用英文。用[第 4 章的订单 DTO](docs/guide/dto.md) 捕获一次异常，就能得到两种语言的提示。

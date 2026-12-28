@@ -21,7 +21,7 @@
 | --- | --- | --- | --- |
 | `GET`、`POST`、`JSON`、`XML` | 允许 | 可组合 | 可组合 |
 | `COOKIE` | 允许 | 可组合 | 禁止 |
-| `HEADER` | 禁止 | 可组合 | 禁止 |
+| `HEADER` | 禁止 | 可组合 | 可组合 |
 | `ROUTE`、`RAW_POST` | 禁止 | 独占 | 禁止 |
 | `FILE` | 禁止 | 独占，普通形参或根 DTO 的单文件属性 | 禁止 |
 
@@ -83,7 +83,7 @@ class MerchantController extends AnnotationController
 | 来源 | 读取方式与命中条件 |
 | --- | --- |
 | `GET`、`POST`、`COOKIE` | 分别从 `getQueryParams()`、`getParsedBody()`、`getCookieParams()` 按键查找。不要用 `getRequestParam()` 合并来源，它固定优先读取表单 |
-| `HEADER` | 调用 `getHeader($key)`，名称忽略大小写。空列表表示缺失，否则取第一个值，首值为空串也命中。不调用 `getHeaderLine()` 拼接多值 |
+| `HEADER` | 调用 `getHeader($key)`，名称忽略大小写。空列表表示缺失。`array`、`?array` 取该键全部值，其他类型取首值。见[同名请求头](#headers) |
 | `ROUTE` | 只从 `getRouteParams()` 按键查找，保留路由捕获值，按普通字段转换与校验。缺键不查查询串或表单 |
 | `JSON` | 首次实际读取时解析正文，按键取值，保留[JSON 容器形态](binding.md#json)要求的容器形态 |
 | `XML` | 首次实际读取时解析正文，按[XML 字段映射](#xml)从根元素读取。节点或属性存在即命中，空值不回退 |
@@ -173,7 +173,25 @@ class CreateOrderRequest extends AbstractDto
 
 HTTP 绑定时，action 和前置方法各自的默认来源只传给普通形参或根 DTO 的顶层字段。根 DTO 从父类或 Trait 取得的属性仍在顶层。`#[Param]` 形参和 DTO 属性上的嵌套对象都只从该字段命中的对象读取子字段，列表元素只读本项。若子字段显式声明 `from`，扫描该嵌套用法时抛出 `Annotation` 并指出字段路径。同一个类用作顶层请求 DTO 时仍可显式指定来源。扫描每个 HTTP 入口时均须检查 DTO 的当前用途，即使命中了类声明缓存。复用示例见[DTO 继承](dto.md#inheritance)，检查职责见[声明检查](scanning.md#discovery)。
 
-嵌套层保留父级来源用于错误定位、XML 映射和文档展示，不再对每个子字段应用顶层读取限制。例如 `#[Param(from: ParamFrom::HEADER, key: 'X-Filter', preHandler: 'json_decode')] FilterDto $filter` 只读取一个请求头。解码后按原键区分 `token` 和 `Token`，子字段 `ids` 可使用 `#[ListItems(ParamType::INT)]`。直接从 HEADER 读取列表仍是非法声明。
+嵌套层保留父级来源用于错误定位、XML 映射和文档展示，不再对每个子字段应用顶层读取限制。例如 `#[Param(from: ParamFrom::HEADER, key: 'X-Filter', preHandler: 'json_decode')] FilterDto $filter` 取首值解码。解码后按原键区分 `token` 和 `Token`，子字段 `ids` 可使用 `#[ListItems(ParamType::INT)]`。
+
+<a id="headers"></a>
+### 同名请求头
+
+普通形参、`OnRequest` 和根 DTO 属性按 PHP 声明类型读取指定键。`getHeader($key)` 返回 `[]` 时继续尝试下一来源。非空列表即命中，保留顺序、重复值、空串和 `'0'`。不调用 `getHeaderLine()` 拼接，不按逗号拆分，也不尝试还原上游已合并的值。
+
+```php
+#[Api]
+public function stores(
+    #[Param(from: ParamFrom::HEADER, key: 'X-Token')] ?string $token = null,
+    #[Param(from: ParamFrom::HEADER, key: 'X-Tag')] ?array $tags = null,
+    #[Param(from: ParamFrom::HEADER, key: 'X-Store-Id')]
+    #[ListItems(ParamType::INT, validate: [new Min(1)])]
+    array $storeIds = [],
+): void {}
+```
+
+`ListItems` 只管[列表结构、元素转换与校验](binding.md#lists)。声明 `array` 或 `?array` 时，即使只收到一个值，`preHandler` 也一次接收完整数组。其余类型（含枚举和 DTO）只把首值交给处理器。处理器的返回值再按[绑定顺序](binding.md#order)匹配 `treatAsMissing` 和 `treatAsNull`。命中后不再查找其他来源。只有直接读取 HEADER 的字段应用此规则，业务数组校验和嵌套绑定保持原有取值方式。
 
 ### 表单与文件上传
 
@@ -714,7 +732,10 @@ class OrderController extends AnnotationController
 | 两种 `paramFrom` 与字段 `from` 分别传 `[]`、`[GET, GET]` 或含非枚举元素的数组 | 均在扫描时报 `Annotation`，指出声明位置 |
 | 三处分别传 `[3 => GET]` 和 `['first' => COOKIE, 2 => GET]` | 规范化为 `[GET]` 和 `[COOKIE, GET]`。必填字段全部缺键时前者 `source` 为 `ParamFrom::GET`，后者为 `null` 且诊断按 COOKIE、GET 排列 |
 | 字段来源为 `[RAW_POST, GET]`、`[ROUTE, GET]` 或 `[FILE, POST]` | 均在扫描时拒绝。不同字段分别使用 `POST` 和 `FILE` 时允许上传 |
-| `x-channel` 提供 `['', 'web']`，读取键为 `X-Channel`，候选顺序为 HEADER、GET，查询串也有值 | 命中首值 `''`。若配置 `treatAsMissing: ['']` 则按缺失处理，不再读取第二个值或查询串 |
+| 字符串字段读取 `X-Channel`，`x-channel` 提供 `['', 'web']`，候选顺序为 HEADER、GET，查询串也有值 | 命中首值 `''`。若配置 `treatAsMissing: ['']` 则按缺失处理，不再读取第二个值或查询串 |
+| [同名请求头](#headers)的 `stores` 未收到任何请求头，或分别收到 `X-Token` 的 `['a', 'b']`、`X-Tag` 的 `['a,b']` 和 `X-Store-Id` 的 `['12', '34']` | 缺失时使用默认值 `null`、`null`、`[]`。有值时分别交付 `'a'`、`['a,b']`、`[12, 34]`。第二个 ID 改为 `'x'` 报 `type.int`，改为 `'0'` 在 `Min` 失败，路径均为 `X-Store-Id[1]` |
+| `array` 字段候选顺序为 HEADER、GET，配置 `treatAsMissing: [['']]`，查询串提供列表 | 请求头缺键才读查询串。`['']` 命中后按缺失处理，不回退。`['0']` 保留原值 |
+| `X-Tag` 配置 `preHandler: 'array_reverse'` 和 `#[ListItems(validate: [new NotEmpty()])]`，收到 `['', 'b']` | 整个数组只逆序一次，空串在 `X-Tag[1]` 失败 |
 | 同一方法两个字段分别读取 `HEADER.X-Id` 和 `HEADER.x-id` | 扫描失败。改为 `ROUTE.id` 和 `GET.id` 后独立取值 |
 | `#[Param] #[ListItems(type: ParamType::INT)]` 继承 `[GET, COOKIE]` | 在扫描时抛出 `Annotation`。显式覆盖为 `GET` 后，查询参数 `ids[]=1` 交付 `[1]` |
 | POST JSON 的订单号按[JSON 容器形态](binding.md#json)分别用字符串形参和 DTO 字段接收 | 两个相邻的超长整数交付为两个不同的十进制字符串。改用 `int` 后，两种模式均在 `JSON.orderNo` 失败 |

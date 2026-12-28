@@ -26,8 +26,11 @@ final class RequestInput
                 case ParamFrom::RAW_POST:
                     return [false, (string) $this->request->getBody(), [$from]];
                 case ParamFrom::HEADER:
-                    $value = $this->request->getHeader($key)[0] ?? null;
-                    break;
+                    $values = $this->request->getHeader($key);
+                    if ($values === []) {
+                        continue 2;
+                    }
+                    return [false, $field->type === 'array' ? $values : $values[0], [$from]];
                 case ParamFrom::FILE:
                     $value = $this->upload($method, $key);
                     break;

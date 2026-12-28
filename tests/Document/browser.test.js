@@ -88,6 +88,8 @@ async function checkPage() {
     const dialog = find('.debug');
     checks.tryDialog = dialog.open && find('.try-address .verb').textContent === 'POST'
         && find('.try-address input').value.includes('/reconciliation/') && !find('.debug .primary').disabled && !sent;
+    const headerSection = find('[data-source="HEADER"]');
+    checks.headerFirst = headerSection.innerText.includes('取首值') && !headerSection.innerText.includes('curl');
     const format = find('select[aria-label="JSON · name 格式"]');
     const input = find('textarea[aria-label="JSON · name"]');
     checks.format = format.offsetWidth >= 90 && document.documentElement.scrollWidth <= innerWidth;
@@ -271,8 +273,17 @@ async function checkPage() {
         && find('.request .notes').textContent.includes('空正文按空字符串处理');
     open('overview');
     find('.try-open').click();
+    const tags = find('input[aria-label="HEADER · X-Tag"]');
+    const stores = find('input[aria-label="HEADER · X-Store-Id"]');
+    const headers = find('[data-source="HEADER"]');
+    checks.headerValues = headers.innerText.includes('逗号不会拆分') && headers.innerText.includes('curl')
+        && tags.closest('.control').innerText.includes('取全部值') && stores.closest('.control').innerText.includes('int[]')
+        && tags.placeholder === '单个请求头值' && stores.placeholder === tags.placeholder && !headers.querySelector('select');
+    tags.value = 'a,b';
+    tags.dispatchEvent(new Event('input'));
     fill('GET · ids', '[1,2]');
     await find('.debug .primary').onclick();
+    checks.singleHeader = sent.init.headers.get('X-Tag') === 'a,b' && !sent.init.headers.has('X-Store-Id');
     checks.queryArray = sent.init.method === 'GET' && sent.url.searchParams.get('ids[0]') === '1'
         && sent.url.searchParams.get('ids[1]') === '2';
     open('export');

@@ -8,7 +8,8 @@
 | --- | --- |
 | 同时接收表单和上传文件，读取渠道回调原文 | [多来源、上传与回调](../rfc/sources.md#mixed) · [XML 属性、文本和空节点](../rfc/sources.md#xml) |
 | 接收收货地址、商品列表、枚举状态 | [嵌套对象与自动创建](../rfc/binding.md#objects) · [ListItems](../rfc/binding.md#lists) · [类型转换和 BackedEnum](../rfc/binding.md#conversion) |
-| 去掉首尾空格，解码请求头里的 JSON | [preHandler 写法](../rfc/binding.md#handler) · [字段处理顺序](../rfc/binding.md#order) |
+| 读取同名请求头、解码请求头里的 JSON | [单值与多值](#headers) · [JSON 预处理](#handler) |
+| 去掉首尾空格，自定义输入转换 | [preHandler 写法](../rfc/binding.md#handler) · [字段处理顺序](../rfc/binding.md#order) |
 | 做条件校验、跨字段比较和自定义校验 | [条件分支](../rfc/validation.md#branches) · [日期与时间差](../rfc/validation.md#dates) · [自定义规则](../rfc/validation.md#extensions) |
 | 定位校验错误，按请求切换语言 | [异常字段](messages.md#exception) · [选择语言](messages.md#http) · [自定义提示与回退](messages.md#templates) |
 | 只更新传入的字段，过滤禁止修改的属性 | [toArray 过滤](../rfc/dto.md#export) · [混合更新](../rfc/dto.md#updates) · [继承与复用](../rfc/dto.md#inheritance) |
@@ -35,10 +36,48 @@ echo $order->orderId; // 42
 
 直接构造时仍需满足 PHP 类型。详见 [DTO 构造和导出](../rfc/dto.md#construction)。
 
+<a id="headers"></a>
+## 接收同名请求头
+
+在[第 5 章](auth.md)的 `Order` 控制器中添加以下方法。文件顶部再导入 `EasySwoole\HttpAnnotation\Attributes\ListItems` 和 `EasySwoole\HttpAnnotation\Enum\ParamType`。
+
+```php
+#[Api]
+public function stores(
+    #[Param(from: ParamFrom::HEADER, key: 'X-Store-Id')]
+    #[ListItems(ParamType::INT, validate: [new Min(1)])]
+    array $storeIds = [],
+): void {
+    $this->writeJson(200, $storeIds);
+}
+```
+
+重启服务，带上示例登录凭据，用两个 `-H` 发送同名的 `X-Store-Id`。
+
+```bash
+curl 'http://127.0.0.1:9501/order/stores' \
+  -H 'X-Demo-Session: demo' \
+  -H 'X-Store-Id: 12' \
+  -H 'X-Store-Id: 34'
+```
+
+响应的 `result` 为 `[12, 34]`。去掉 `ListItems` 后，`array` 仍取全部值，得到 `['12', '34']`。如果只关心首值，可以像第 5 章的 `checkSession()` 一样用字符串接收。配置多个候选来源时，只有请求头缺失才会查找下一来源。
+
+「立即尝试」每个头名只能填一个值。若填 `12,34`，或代理已将两个值合并成这一行，组件会拿到 `['12,34']`，整数转换在 `X-Store-Id[0]` 失败。完整规则见[同名请求头](../rfc/sources.md#headers)。
+
 <a id="handler"></a>
 ## 解码请求头里的 JSON 列表
 
 假设请求头是 `X-Filter: {"ids":["1","2"]}`。在 Action 的参数位置声明 `#[Param(from: ParamFrom::HEADER, key: 'X-Filter', preHandler: 'json_decode')] FilterDto $filter`。在 `FilterDto` 中用 `#[Param] #[ListItems(ParamType::INT)] public array $ids;` 定义字段，就能通过 `$filter->ids` 取到整数列表 `[1, 2]`。子字段直接从解码后的对象取值，无需再指定来源。`ListItems` 位于 `Attributes` 命名空间，`ParamType` 位于 `Enum` 命名空间。
+
+如果直接用 `array` 或 `?array` 接收 `X-Ids: [1,2]`，处理器收到 `['[1,2]']`。原先的 `preHandler: 'json_decode'` 不能直接处理这个数组。若业务约定只解析首值，可在控制器里写一个方法，并在 `Param` 上指定 `preHandler: [self::class, 'decodeIds']`。
+
+```php
+public static function decodeIds(array $values): array
+{
+    return json_decode($values[0], true, flags: JSON_THROW_ON_ERROR);
+}
+```
 
 请求头名称忽略大小写，解码后的对象键区分大小写。预处理器跳过缺键和显式 `null`，其余输入先执行一次处理器，再依次判断 `treatAsMissing` 和 `treatAsNull`，只匹配一次。处理器可以写函数名、可调用对象或 `[Helper::class, 'normalize']` 这样的公开方法引用。
 

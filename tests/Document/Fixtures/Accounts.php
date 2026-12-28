@@ -5,11 +5,11 @@ declare(strict_types=1);
 namespace EasySwoole\HttpAnnotation\Tests\Document\Fixtures;
 
 use EasySwoole\HttpAnnotation\AnnotationController;
-use EasySwoole\HttpAnnotation\Attributes\{Api, ApiExample, ApiGroup, OnRequest, Param, ParamDoc};
+use EasySwoole\HttpAnnotation\Attributes\{Api, ApiExample, ApiGroup, ListItems, OnRequest, Param, ParamDoc};
 use EasySwoole\HttpAnnotation\Bean\AbstractDto;
 use EasySwoole\HttpAnnotation\Bean\Description\Markdown;
 use EasySwoole\HttpAnnotation\Bean\Example\RequestExample;
-use EasySwoole\HttpAnnotation\Enum\{HttpMethod, ParamFrom};
+use EasySwoole\HttpAnnotation\Enum\{HttpMethod, ParamFrom, ParamType};
 
 final class Tenant extends AbstractDto
 {
@@ -65,7 +65,11 @@ final class FilterInput extends AbstractDto
 final class Dashboard extends AnnotationController
 {
     #[Api]
-    public function overview(#[Param] array $ids): void {}
+    public function overview(
+        #[Param] array $ids,
+        #[Param(ParamFrom::HEADER, 'X-Tag')] ?array $tags = null,
+        #[Param(ParamFrom::HEADER, 'X-Store-Id')] #[ListItems(ParamType::INT)] array $stores = [],
+    ): void {}
 
     #[Api(HttpMethod::POST)]
     public function notify(#[Param(ParamFrom::RAW_POST, treatAsNull: [''])] string $body): void {}

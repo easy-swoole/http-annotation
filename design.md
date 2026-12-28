@@ -177,7 +177,7 @@ flowchart TD
 | 输入 | [RequestInput](src/Binding/RequestInput.php) 的处理 | 需要区分的边界 |
 | --- | --- | --- |
 | GET、POST、COOKIE、ROUTE、JSON | 按外部键检查存在性 | 显式 `null` 也算命中。`key` 中的点按字面读取 |
-| HEADER | 读取第一个头值 | 空字符串交给字段策略处理 |
+| HEADER | 按字段的 PHP 类型读取[同名请求头](docs/rfc/sources.md#headers)。`array`、`?array` 取全部值，其他类型取首值 | `[]` 才表示缺失。`preHandler` 一次接收取出的值，列表转换和校验沿用普通字段流程 |
 | JSON | 首次读取才解码，保留对象与列表形态 | 顶层必须是对象。`{}` 允许无字段，`[]` 和空报文解析失败 |
 | XML | [XmlInput](src/Binding/XmlInput.php) 按字段声明读取节点 | 缺少节点和空文本有不同含义 |
 | RAW_POST | 读取完整请求体字符串 | 空报文得到空字符串 |

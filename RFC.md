@@ -1,6 +1,6 @@
 # RFC-0001 · HTTP Annotation 5.x
 
-**Revision 77 · 已实现**　[快速上手](README.md) · [设计与执行流程](design.md) · [完整调用示例](docs/rfc/examples.md)
+**Revision 78 · 已实现**　[快速上手](README.md) · [设计与执行流程](design.md) · [完整调用示例](docs/rfc/examples.md)
 
 5.x 用 PHP 方法签名声明请求结构，用字段注解选择来源和约束。控制器决定鉴权、业务处理和响应，组件负责把声明的输入转换成可直接调用的方法参数。
 
@@ -61,6 +61,7 @@
 | --- | --- |
 | 查询、表单、JSON、XML、Cookie | GET、POST、JSON、XML、COOKIE 可作为方法默认来源或字段来源 |
 | 请求头、路径、原文、单文件 | HEADER、ROUTE、RAW_POST、FILE 只在字段上声明 |
+| [同名请求头](docs/rfc/sources.md#headers) | `array`、`?array` 取指定键的全部值，其他类型取首值。空列表视为缺失，值内的逗号原样保留 |
 | 多个候选来源 | 按顺序取第一个命中的键。JSON 中显式 `null`、空字符串和零均可命中。来源读取失败直接报错 |
 | 同名输入 | HTTP 用 `key` 或默认 PHP 名，规则引用和业务数组始终使用 PHP 名。两类名称不相互回退 |
 

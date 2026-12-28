@@ -303,7 +303,7 @@ final class SchemaTest extends TestCase
 
     public static function invalidParameters(): iterable
     {
-        yield [static fn(#[Param(F::HEADER)] #[ListItems(ParamType::INT)] array $ids) => null];
+        yield [static fn(#[Param([F::HEADER, F::COOKIE])] #[ListItems(ParamType::INT)] array $ids) => null];
         yield [static fn(#[Param] array|int $value) => null];
         yield [static fn(#[Param] int &$value) => null];
         yield [static fn(#[Param] int ...$value) => null];

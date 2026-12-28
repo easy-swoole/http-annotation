@@ -136,7 +136,9 @@ final readonly class FieldDefinition
             if (count($sources) > 1 && $source->isExclusive()) {
                 throw new Annotation("Exclusive source $source->name");
             }
-            if ($this->isList && !in_array($source, [ParamFrom::GET, ParamFrom::POST, ParamFrom::JSON, ParamFrom::XML], true)) {
+            if ($this->isList && !in_array($source, [
+                ParamFrom::GET, ParamFrom::POST, ParamFrom::JSON, ParamFrom::XML, ParamFrom::HEADER,
+            ], true)) {
                 throw new Annotation("Invalid list source $source->name");
             }
             if ($source === ParamFrom::FILE && $this->type !== UploadFile::class) {
