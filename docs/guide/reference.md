@@ -6,6 +6,7 @@
 
 | 我想做什么 | 参考 |
 | --- | --- |
+| 组合普通形参、多个根 DTO 和可选对象 | [分页和筛选条件](dto-examples.md#mixed) · [多来源逐字段读取与整对象读取](dto-examples.md#sources) · [鉴权 DTO](auth.md#dto) |
 | 同时接收表单和上传文件，读取渠道回调原文 | [多来源、上传与回调](../rfc/sources.md#mixed) · [XML 属性、文本和空节点](../rfc/sources.md#xml) |
 | 接收收货地址、商品列表、枚举状态 | [嵌套对象与自动创建](../rfc/binding.md#objects) · [ListItems](../rfc/binding.md#lists) · [类型转换和 BackedEnum](../rfc/binding.md#conversion) |
 | 读取同名请求头、解码请求头里的 JSON | [单值与多值](#headers) · [JSON 预处理](#handler) |
@@ -34,7 +35,23 @@ $order = new OrderChange(['orderId' => '42']);
 echo $order->orderId; // 42
 ```
 
-直接构造时仍需满足 PHP 类型。详见 [DTO 构造和导出](../rfc/dto.md#construction)。
+`validate()` 会执行预处理、空值策略和校验，失败时抛出 `ParamValidateFail`。直接构造跳过这些步骤，仍会转换类型，无法恢复字段时抛出 `InvalidArgumentException`。
+
+沿用[对象列表示例](dto-examples.md#lists)的 `SavedSearch`，两种方式都能恢复嵌套属性。业务数组的每一层都使用 PHP 属性名。HTTP 请求里的 `min_amount` 在这里写成 `minAmount`。
+
+```php
+use App\Dto\{OrderFilter, SavedSearch};
+
+$data = ['name' => '大额订单', 'filter' => ['minAmount' => '500']];
+$checked = SavedSearch::validate($data);
+$restored = new SavedSearch($data);
+
+echo $checked->filter->minAmount;   // 500
+echo $restored->filter->minAmount;  // 500
+$restored->filter->toArray(OrderFilter::FILTER_PROVIDED); // ['minAmount' => 500]
+```
+
+`$restored->toArray()` 会递归导出子对象，包含未提交的 `status => null`。要取子对象实际提交的字段，像上面一样直接在子对象上过滤。详见 [DTO 构造和导出](../rfc/dto.md#construction)。
 
 <a id="headers"></a>
 ## 接收同名请求头

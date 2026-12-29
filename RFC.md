@@ -1,6 +1,6 @@
 # RFC-0001 · HTTP Annotation 5.x
 
-**Revision 84 · 重复请求参数的展示规则待实现**　[快速上手](README.md) · [设计与执行流程](design.md) · [完整调用示例](docs/rfc/examples.md)
+**Revision 84 · 已实现**　[快速上手](README.md) · [设计与执行流程](design.md) · [完整调用示例](docs/rfc/examples.md)
 
 5.x 用 PHP 方法签名声明请求结构，用字段注解选择来源和约束。控制器决定鉴权、业务处理和响应，组件负责把声明的输入转换成可直接调用的方法参数。
 
@@ -17,7 +17,7 @@
 | 数据库恢复、队列校验、局部更新如何复用 DTO | [DTO 构造、提交与导出](docs/rfc/dto.md) | [DTO](tests/Binding/DtoTest.php) |
 | 空值、默认值、对象、列表和枚举怎样交付 | [字段绑定、类型与异常](docs/rfc/binding.md) | [绑定顺序](tests/Binding/BindingOrderTest.php) · [错误消息](tests/Binding/ParamValidateFailTest.php) |
 | 哪条规则命中，分支跳过是否影响外层 | [验证器、条件分支与扩展](docs/rfc/validation.md) | [规则样例](tests/Validator/RuleTest.php) · [边界](tests/Validator/BoundaryTest.php) · [模板](tests/Validator/TemplateTest.php) |
-| 如何声明不同响应、生成文档和在线调试 | [接口文档、响应与示例](docs/rfc/document.md) | [文档生成](tests/Document/DocumentTest.php) · [规则说明](tests/Document/RequestSchemaTest.php) |
+| 如何声明不同响应、生成文档和在线调试 | [接口文档、响应与示例](docs/rfc/document.md) | [文档生成](tests/Document/DocumentTest.php) · [规则说明](tests/Document/RequestSchemaTest.php) · [重复参数](tests/Document/RepeatedInputTest.php) |
 | 扫描在哪里失败，哪些状态可以跨请求共享 | [声明检查、缓存与隔离](docs/rfc/scanning.md) | [缓存](tests/Schema/CacheTest.php) · [协程隔离](tests/Binding/RequestIsolationTest.php) |
 | 如何接入分发器，串联登录、订单和服务调用 | [从路由到业务调用](docs/rfc/examples.md) | [订单控制器](tests/Integration/HttpController/Order.php) |
 

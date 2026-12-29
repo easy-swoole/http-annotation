@@ -50,7 +50,7 @@ final class Order extends AnnotationController
 
 ## 2.2 启动 HTTP 服务
 
-新建 `server.php`，放在 `composer.json` 旁边。
+新建 `server.php`，放在 `composer.json` 旁边。这里使用 HTTP `4.0.2` 的 `Response::send()` 提交响应。若已有服务入口负责提交，直接沿用它，每个请求只提交一次。
 
 ```php
 <?php
@@ -80,7 +80,9 @@ $server->on('request', static function ($incoming, $outgoing) use ($dispatcher):
         $response = new Response($outgoing);
         $response->withStatus(500)->write('Internal Server Error');
     }
-    $response->__response();
+    if (!$response->send()) {
+        error_log('HTTP response submission failed');
+    }
 });
 
 $server->start();

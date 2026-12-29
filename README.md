@@ -2,7 +2,9 @@
 
 用 PHP 原生注解声明 HTTP 接口。组件按方法签名读取参数、转换类型并校验，还能用同一份声明生成可在线调试的接口文档。
 
-**运行环境**　PHP 8.2+、Swoole 6.2+、Composer。注解组件 5.x 依赖 EasySwoole HTTP 4.x。
+**运行环境**　PHP 8.2+、Swoole 6.2+、Composer。注解组件 5.x 依赖 EasySwoole HTTP 4.x。教程的独立服务入口使用 HTTP `4.0.2` 的 `send()`。
+
+**本页示例对应 `5.x` 分支。** `5.0.4` 的根 DTO 和同名请求头用法与本页不同。照着教程运行前，请先[确认安装版本](docs/guide/install.md#version)。
 
 第一次使用请从[第 1 章安装](docs/guide/install.md)开始，完成第 2 章就能在浏览器里查询订单。EasySwoole 4.x 主框架尚未正式集成注解组件 5.x，已有项目请先查看[版本要求与接入方式](docs/guide/install.md#existing)。
 
@@ -24,37 +26,46 @@
 ## 使用手册
 
 - **请求参数**　[参数来源和校验](docs/guide/validation.md) · [日期格式与时间范围](docs/guide/validation.md#dates) · [嵌套对象](docs/rfc/binding.md#objects) · [列表](docs/rfc/binding.md#lists) · [批量 ID 去重](docs/rfc/binding.md#distinct) · [文件上传](docs/rfc/sources.md#mixed) · [验证规则表](docs/rfc/validation.md#rules) · [自定义校验与列表判空](docs/rfc/validation.md#extensions)
-- **业务开发**　[复用 DTO](docs/guide/reference.md#restore) · [预处理](docs/guide/reference.md#handler) · [鉴权继承](docs/rfc/controller.md#inheritance) · [常驻进程](docs/guide/reference.md#worker)
+- **DTO 用法**　[普通形参与多个根 DTO](docs/guide/dto-examples.md#mixed) · [可选对象](docs/guide/dto-examples.md#nested) · [多来源选择或分别接收](docs/guide/dto-examples.md#sources) · [对象列表与自动创建](docs/guide/dto-examples.md#lists) · [鉴权 DTO](docs/guide/auth.md#dto) · [继承与复用](docs/rfc/dto.md#inheritance)
+- **业务开发**　[校验数组与恢复 DTO](docs/guide/reference.md#restore) · [预处理](docs/guide/reference.md#handler) · [鉴权继承](docs/rfc/controller.md#inheritance) · [常驻进程](docs/guide/reference.md#worker)
 - **接口文档**　[项目、分组与接口说明](docs/guide/reference.md#description) · [必填判断与空正文](docs/rfc/document.md#request) · [响应字段类型、说明与示例](docs/guide/document.md#response-fields) · [响应结构](docs/rfc/document.md#response) · [在线调试](docs/guide/reference.md#debug)
 - **遇到问题**　[安装与启动](docs/guide/faq.md) · [HTTP 错误码](docs/guide/faq.md#api) · [文档与调试](docs/guide/faq.md#docs)
 
-## 一个字段还是整个 DTO
+<a id="dto"></a>
+## 请求参数怎么写
 
-`#[Api]` 和 `#[OnRequest]` 的每个形参都要写 `#[Param]`。普通字段默认使用形参名。**DTO 形参省略 `key` 时直接读顶层字段，指定 `key` 才读取对应的嵌套对象。**
+`#[Api]` 和 `#[OnRequest]` 的**每个形参**都要标注 `#[Param]`。先看客户端传来的 JSON 有几层，再选择写法。下表假设各接口默认读取 JSON，`OrderFilter` 声明了可空的整数属性 `status`。
 
-假设 `OrderDto` 声明了 `#[Param] public string $title;`，接口默认读取 JSON。
+| 客户端提交 | 方法形参 | 在方法里取值 |
+| --- | --- | --- |
+| `{"status":0}`，只取一个字段 | `#[Param] int $status` | `$status` |
+| `{"status":0}`，用根 DTO 接收 | `#[Param] OrderFilter $criteria` | `$criteria->status` |
+| `{"filter":{"status":0}}`，接收嵌套对象 | `#[Param(key: 'filter')] OrderFilter $criteria` | `$criteria->status` |
+| `{"filters":[{"status":0}]}`，接收对象列表 | `#[Param] #[ListItems(OrderFilter::class)] array $filters` | `$filters[0]->status` |
 
-| 形参 | 客户端提交 |
-| --- | --- |
-| `#[Param] string $title` | `{"title":"新订单"}` |
-| `#[Param] OrderDto $order` | `{"title":"新订单"}` |
-| `#[Param(key: 'order')] OrderDto $order` | `{"order":{"title":"新订单"}}` |
-
-可以把查询参数和根 DTO 放在同一个方法里。例如 `POST /order/update?id=7` 携带 `{"title":"新订单"}`。
+**根 DTO 不增加请求层级。** 同一方法可以混用多个根 DTO 和普通字段。例如下面的接口用一个 DTO 读分页，另一个读筛选条件，搜索词单独接收。
 
 ```php
 #[Api(HttpMethod::POST, ParamFrom::JSON)]
-public function update(
-    #[Param(from: ParamFrom::GET)] int $id,
-    #[Param] OrderDto $order,
+public function search(
+    #[Param(from: ParamFrom::GET)] OrderPage $paging,
+    #[Param] OrderFilter $criteria,
+    #[Param(key: 'q')] ?string $keyword = null,
 ): void {
-    $this->writeJson(200, ['id' => $id, 'title' => $order->title]);
+    $this->writeJson(200, [
+        'shopId' => $paging->shopId,
+        'page' => $paging->page,
+        'filter' => $criteria->toArray(),
+        'keyword' => $keyword,
+    ]);
 }
 ```
 
-同一个方法可以接收多个根 DTO。给根 DTO 写 `from` 可指定这组字段的默认来源。属性自己的 `from` 优先。DTO **属性**始终对应一个字段，例如 `#[Param] public AddressDto $address;` 读取 `address` 内部的数据。详见[混合形参示例](docs/rfc/controller.md#signature)。
+按[完整示例](docs/guide/dto-examples.md#mixed)提交 `POST /order/search?page=2`，带上请求头 `X-Shop: 7`、`X-Demo-Session: demo` 和正文 `{"status":0,"min_amount":"500","q":"茶"}`。`OrderPage` 的 `shopId` 明确指定从请求头读取，`page` 使用 GET。`OrderFilter` 的两个属性和 `q` 都从 JSON 读取。请求中无需添加 `paging` 或 `criteria`。
 
-**升级已有 5.x 代码时**，给原先无注解的根 DTO 形参补 `#[Param]`。原先用 `#[Param] OrderDto $order` 接收嵌套对象的地方要补 `key: 'order'`，否则读取层级会改变。重新生成 HTML 后再调试。
+**DTO 属性始终对应一个字段。** `#[Param] public OrderFilter $filter;` 读取 `filter` 内的对象。嵌套对象和列表元素的子字段只读当前对象，不能再指定 `from`。详见[同一个 DTO 的三种用法](docs/guide/dto-examples.md)。
+
+**升级旧写法时**，给原先无注解的根 DTO 形参补 `#[Param]`。原先用 `#[Param] OrderDto $order` 接收嵌套对象的地方要补 `key: 'order'`，否则读取层级会改变。重新生成 HTML 后再调试。
 
 ## 读取表单和请求头
 
@@ -62,7 +73,7 @@ public function update(
 
 **请求头。** `#[Param(from: ParamFrom::HEADER, key: 'X-Tag')]` 按 PHP 类型读取同名请求头。收到两行 `X-Tag: red` 和 `X-Tag: blue` 时，`?string $tag = null` 得到 `'red'`，`?array $tags = null` 得到 `['red', 'blue']`。没传时两种声明都使用默认值 `null`。一行 `X-Tag: red,blue` 只算一个值。
 
-数组字段的 `preHandler` 一次接收全部值。需要整数列表时，加上 `#[ListItems(ParamType::INT)]` 即可逐项转换。详见[多值请求头、逐项校验与 curl 示例](docs/guide/reference.md#headers)。
+请求头绑定到数组字段时，`preHandler` 一次接收全部值。需要整数列表时，加上 `#[ListItems(ParamType::INT)]` 即可逐项转换。详见[多值请求头、逐项校验与 curl 示例](docs/guide/reference.md#headers)。
 
 ## 校验消息与文档语言
 
@@ -105,7 +116,7 @@ composer install
 vendor/bin/phpunit
 ```
 
-可对照[控制器](tests/Integration/HttpController/Order.php)、[请求 DTO](tests/Integration/Dto/OrderChange.php)、[路由](tests/Integration/HttpController/Router.php)和[分发测试](tests/Integration/DispatcherTest.php)阅读完整调用过程。
+下面的分发测试使用独立的订单示例，查询和更新都要登录，路径均为 `/orders/{id}`。入门教程的查询接口则公开访问 `/order/detail?id=42`。可对照[控制器](tests/Integration/HttpController/Order.php)、[请求 DTO](tests/Integration/Dto/OrderChange.php)、[路由](tests/Integration/HttpController/Router.php)和[分发测试](tests/Integration/DispatcherTest.php)阅读完整调用过程。
 
 使用 Node.js 20+ 运行 `node --test tests/Document/request.test.js` 检查请求构造。安装桌面 Chrome 后执行 `node --test tests/Document/*.test.js` 可一并验证生成页面。可通过环境变量 `CHROME_BIN` 指定浏览器路径。
 

@@ -15,6 +15,7 @@
 
 | 现象 | 先检查什么 |
 | --- | --- |
+| 启动后调用接口提示 `undefined method …Response::send()` | 执行 `composer show easyswoole/http`。本教程使用 HTTP `4.0.2` 的 `send()`，`4.0.1` 的对应方法是 `__response()`。按[第 1 章](install.md#version)检查练习项目依赖 |
 | `Address already in use` | 端口已占用。停止之前启动的示例服务，或修改 `server.php` 的端口，并同步替换请求和文档地址中的 `9501` |
 | 连接不上服务 | 检查终端一是否还在运行。本例只监听本机，浏览器与 PHP 应在同一台机器上运行 |
 
@@ -27,6 +28,8 @@
 
 | 现象 | 先检查什么 |
 | --- | --- |
+| DTO 字段没取到，或提示 `requires Param` | 先[检查版本](install.md#version)。每个方法形参都写 `#[Param]`。接收 `{"status":0}` 用 `#[Param] OrderFilter $criteria`，接收 `{"filter":{"status":0}}` 用 `#[Param(key: 'filter')] OrderFilter $criteria` |
+| 扫描时提示 `Nested field … cannot declare from` | 嵌套对象和列表元素只从当前对象取值。把来源放在外层字段上。需要每个属性独立选择来源时，改用[根 DTO](dto-examples.md#mixed) |
 | 401 请先登录 | 第 5 章之后，修改接口需要请求头 `X-Demo-Session: demo`。查询接口出现 401 时检查 `ignoreOnRequest` |
 | 404 找不到接口 | 先访问 `/order/detail?id=42`。检查类名、公开方法和 `#[Api]`。更新接口还要确认路由已注册且路径中的编号是数字 |
 | 405 方法不允许 | 核对路由和 `allowMethod`。浏览器地址栏发的是 GET，试 POST 时用 `curl -d` 或「立即尝试」 |

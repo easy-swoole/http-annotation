@@ -90,7 +90,9 @@ public function update(#[Param] OrderChange $input): void
 }
 ```
 
-这里的 `#[Param] OrderChange $input` 是**根 DTO**，各属性直接读取顶层字段。请求里不用再包一层 `input`。要接收 `{"address":{"city":"杭州"}}`，可在方法上写 `#[Param(key: 'address')] AddressDto $address`，也可以在根 DTO 中写 `#[Param] public AddressDto $address;`。普通形参和多个根 DTO 可以并列，见[根 DTO 与嵌套 DTO](../rfc/controller.md#signature)。
+`#[Param] OrderChange $input` 是**根 DTO**。`id` 来自路由，`remark` 和 `notify` 直接从 JSON 顶层取值。提交 `{"input":{"notify":1}}` 时，顶层找不到 `notify`，因此不会修改通知设置。想让客户端多传一层对象，才给 DTO 形参指定 `key`。
+
+同一个接口也能接收[普通形参与多个根 DTO](dto-examples.md#mixed)。要接收 `{"filter":{"status":0}}`，可以在形参上写 `#[Param(key: 'filter')] OrderFilter $criteria`，或在根 DTO 里写 `#[Param] public OrderFilter $filter;`。两种写法都从 `filter` 对象读取 `status`，具体请求见[可选对象](dto-examples.md#nested)和[对象列表](dto-examples.md#lists)。
 
 `FILTER_PROVIDED` 只导出这次实际提交的字段，`only` 再限定允许修改的属性名。这样订单编号只用于定位订单，不会混进更新数据。
 
@@ -118,7 +120,7 @@ curl -i 'http://127.0.0.1:9501/orders/42' \
 | `{}` | `[]`，没有要修改的字段，PHP 空数组编码成 `[]` |
 | `{"notify":2}` | HTTP 422，`notify` 未通过 `rule.InArray` |
 
-队列任务和数据库记录也能复用这个类，见[在 HTTP 之外使用 DTO](reference.md#restore)。
+`$input->hasProvided('remark')` 可区分没传（`false`）与主动清空（`true`）。`FILTER_PROVIDED` 只过滤当前一层，子对象的局部更新见[嵌套字段导出](../rfc/dto.md#partial)。队列任务和数据库记录也能复用这个类，见[在 HTTP 之外使用 DTO](reference.md#restore)。
 
 ---
 

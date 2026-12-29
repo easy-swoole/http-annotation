@@ -291,6 +291,39 @@ async function checkPage() {
     fill('POST · columns', '["id","name"]');
     await find('.debug .primary').onclick();
     checks.formArray = sent.init.body.get('columns[0]') === 'id' && sent.init.body.get('columns[1]') === 'name';
+    open('inspect');
+    checks.lastDeclaration = fields() === 'id,codes,X-TOKEN'
+        && all('.request .tag').at(-1).textContent === '可省略'
+        && !find('.request .sample') && !find('.request').textContent.includes('凭证');
+    find('.try-open').click();
+    checks.finalGuides = all('.try-fields .input-name,.try-fields .input-guide').length === 3
+        && !find('.try-fields').textContent.includes('预处理')
+        && find('select[aria-label="JSON · codes 格式"]').value === 'JSON';
+    const token = find('input[aria-label="HEADER · X-TOKEN"]');
+    token.value = 'abc';
+    token.dispatchEvent(new Event('input'));
+    fill('JSON · id', '7');
+    fill('JSON · codes', '["1","2"]');
+    await find('.debug .primary').onclick();
+    checks.onePayload = sent.init.headers.get('X-Token') === 'abc'
+        && sent.init.body === '{"id":"7","codes":["1","2"]}';
+    open('bothGuards');
+    find('.try-open').click();
+    checks.lastGuard = fields() === 'x-token,id,codes' && find('.request').textContent.includes('登录凭证')
+        && !find('.request').textContent.includes('租户凭证')
+        && find('select[aria-label="JSON · codes 格式"]').value === '文本';
+    open('tenantOnly');
+    find('.try-open').click();
+    checks.firstGuard = fields() === 'X-Token' && inputs() === 'HEADER · X-Token'
+        && find('.try-fields').textContent.includes('租户凭证');
+    open('noGuards');
+    find('.try-open').click();
+    checks.noGuards = fields() === '' && inputs() === '';
+    open('partialMatch');
+    find('.try-open').click();
+    checks.partialMatch = fields() === 'x-token,id,codes,id'
+        && all('textarea[aria-label="JSON · id"]').length === 1
+        && all('textarea[aria-label="GET · id"]').length === 1;
     open('searchOrders');
     checks.flattenedRoots = fields() === 'page,X-Shop,id,filter,filter.id,note'
         && all('.request .source').map(n => n.textContent).join() === 'GET,HEADER,JSON,GET → JSON,随父级,JSON';

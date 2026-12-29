@@ -143,13 +143,14 @@ final class MixedArgumentsTest extends TestCase
         $schema = ControllerSchema::get(MixedArguments::class);
         $doc = new RequestSchema();
         $fields = $doc->build($schema, $schema->actions['search'])['fields'];
-        self::assertSame(['page', 'X-Store', 'token', 'num', 'page', 'X-Store', 'order_id', 'options', 'confirm'],
-            array_column($fields, 'key'));
-        self::assertSame(['GET'], $fields[4]['sources']);
-        self::assertSame('页码', $fields[4]['description']);
-        self::assertSame(['field' => 'confirm'], $fields[3]['rules'][0]['params']);
-        self::assertSame(['state', 'page'], array_column($fields[7]['fields'], 'key'));
-        self::assertTrue($fields[7]['autoCreate']);
+        self::assertSame(['token', 'num', 'page', 'X-Store', 'order_id', 'options', 'confirm'], array_column($fields, 'key'));
+        self::assertSame('guard', $fields[0]['method']);
+        self::assertSame('search', $fields[2]['method']);
+        self::assertSame(['GET'], $fields[2]['sources']);
+        self::assertSame('页码', $fields[2]['description']);
+        self::assertSame(['field' => 'confirm'], $fields[1]['rules'][0]['params']);
+        self::assertSame(['state', 'page'], array_column($fields[5]['fields'], 'key'));
+        self::assertTrue($fields[5]['autoCreate']);
         $flat = $doc->build($schema, $schema->actions['flat']);
         self::assertSame(['state', 'page'], array_column($flat['fields'], 'key'));
         self::assertSame(['GET', 'JSON'], $flat['fields'][0]['sources']);

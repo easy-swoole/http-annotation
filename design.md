@@ -397,6 +397,8 @@ XML 文档树属于当前 `RequestInput`，libxml 的错误缓冲区则可能由
 
 [Document::scan()](src/Document/Document.php) 从指定目录发现带 `#[ApiGroup]` 的具体控制器。`RequestSchema` 按生效的前置方法及 action 的签名顺序展开根 DTO，分别用各自的同级字段解释规则和读取 `ParamDoc`。普通形参即使分隔在根 DTO 两侧也共享引用范围。文档和调试页使用实际外部键，嵌套对象及列表的子字段跟随父级来源。生成文档不执行鉴权、预处理、校验或业务方法。
 
+[RequestSchema](src/Document/RequestSchema.php) 在读取 `ParamDoc` 和展开子字段前，按有序来源及各来源的实际读取位置识别[重复参数](docs/rfc/document.md#repeated-input)。只保留最后一次声明及其位置和同级字段范围，运行时缓存保持不变。参数表和「立即尝试」共用 `request.fields`。候选来源仅部分重合时，参数表保留两份说明，调试页在相同的来源和路径上共用一个输入框。
+
 ```mermaid
 flowchart TD
     C["具体控制器与 ApiGroup"] --> A["已解析的 action 定义"]

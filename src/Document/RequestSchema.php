@@ -36,19 +36,40 @@ final class RequestSchema
             isset($body['RAW_POST']) => 'raw',
             default => 'none',
         };
-        $fields = [];
+        $selected = [];
         foreach ([...$action->onRequests, $action->method] as $method) {
-            $ref = new ReflectionMethod($controller->class, $method->name);
-            foreach ($method->parameters as $name => $parameter) {
-                if ($parameter instanceof RootDtoDefinition) {
-                    $entries = $this->fields($parameter->fields, $method->name, new ReflectionClass($parameter->class));
-                } else {
-                    $entries = $this->fields([$name => $parameter], $method->name, $ref, scope: $method->fields);
+            $methodRef = new ReflectionMethod($controller->class, $method->name);
+            foreach ($method->parameters as $parameter) {
+                $root = $parameter instanceof RootDtoDefinition;
+                $ref = $root ? new ReflectionClass($parameter->class) : $methodRef;
+                $scope = $root ? $parameter->fields : $method->fields;
+                foreach ($root ? $scope : [$parameter] as $field) {
+                    $key = self::inputKey($field);
+                    // 替换时移到最后一次声明的位置，规则仍引用原方法或 DTO 的同级字段。
+                    unset($selected[$key]);
+                    $selected[$key] = [$field, $method->name, $ref, $scope];
                 }
-                array_push($fields, ...$entries);
             }
         }
+        $fields = [];
+        foreach ($selected as $declaration) {
+            $fields[] = $this->field(...$declaration);
+        }
         return compact('bodyMode', 'fields');
+    }
+
+    private static function inputKey(FieldDefinition $field): string
+    {
+        $positions = [];
+        foreach ($field->sources as $source) {
+            $positions[$source->name] = match ($source) {
+                ParamFrom::HEADER => strtolower($field->key),
+                ParamFrom::XML => $field->xmlKey(),
+                ParamFrom::RAW_POST => null,
+                default => $field->key,
+            };
+        }
+        return serialize($positions);
     }
 
     private function children(?string $class, array $sources, string $method): array
@@ -56,65 +77,68 @@ final class RequestSchema
         if (!$class) {
             return [];
         }
-        return $this->fields(DtoSchema::get($class), $method, new ReflectionClass($class), $sources);
+        $ref = new ReflectionClass($class);
+        $scope = DtoSchema::get($class);
+        $children = [];
+        foreach ($scope as $field) {
+            $children[] = $this->field($field, $method, $ref, $scope, $sources);
+        }
+        return $children;
     }
 
-    private function fields(
-        array $fields,
+    private function field(
+        FieldDefinition $field,
         string $method,
         ReflectionClass|ReflectionMethod $ref,
+        array $scope,
         ?array $parentSources = null,
-        ?array $scope = null,
     ): array {
-        $entries = [];
-        foreach ($fields as $name => $field) {
-            $sources = $parentSources ?? $field->sources;
-            try {
-                $target = $ref instanceof ReflectionClass ? $ref->getProperty($name) : new ReflectionParameter([$ref->class, $ref->name], $name);
-                $doc = FieldScanner::attribute($target, ParamDoc::class);
-                $group = $this->rules->describe($field->group, $scope ?? $fields, $parentSources);
-                [$required, $autoCreate] = $this->presence($field, $group);
-                $enum = $field->enumClass === null ? [] : ['enum' => FieldFormat::enumCases($field->enumClass)];
-                $default = $enum ? $field->enumValues($field->defaultValue) : $field->defaultValue;
-                $items = $field->isList ? [
-                    'type' => $field->itemClass ? 'object' : ($field->scalarType ? strtolower($field->scalarType->name) : null),
-                    ...$enum,
-                    ...$this->rules->describe($field->itemGroup, []),
-                    'fields' => $this->children($field->itemClass, $sources, $method),
-                ] : null;
-                $entries[] = [
-                    'method' => $method, 'key' => $field->key, 'sources' => array_column($sources, 'name'),
-                    'description' => FieldFormat::description($doc?->description)['description'],
-                    'examples' => $doc ? FieldFormat::normalizeExamples($doc->examples) : [],
-                    'deprecated' => $doc?->deprecated ?? false,
-                    'type' => match (true) {
-                        $field->dtoClass !== null => 'object',
-                        $field->isList => 'array',
-                        $field->enumClass !== null => strtolower($field->scalarType->name),
-                        default => $field->type,
-                    },
-                    ...($field->isList ? [] : $enum),
-                    'nullable' => $field->nullable, 'hasDefault' => $field->hasDefault,
-                    'default' => $default, 'defaultText' => $field->hasDefault ? FieldFormat::text($default) : null,
-                    'preHandler' => $field->preHandler !== null,
-                    'treatAsMissing' => array_map(FieldFormat::matchValue(...), $field->treatAsMissing),
-                    'treatAsNull' => array_map(FieldFormat::matchValue(...), $field->treatAsNull),
-                    'required' => $required, 'autoCreate' => $autoCreate,
-                    'xml' => !in_array(ParamFrom::XML, $sources, true) ? null : match (true) {
-                        $field->xml instanceof XmlAttribute => ['kind' => 'attribute'],
-                        $field->xml instanceof XmlText => ['kind' => 'text'],
-                        $field->xml instanceof XmlItem => ['kind' => 'item', 'name' => $field->xml->name],
-                        default => null,
-                    },
-                    ...$group,
-                    'fields' => $this->children($field->dtoClass, $sources, $method),
-                    'items' => $items,
-                ];
-            } catch (Throwable $e) {
-                throw new Annotation("$method.$name: " . $e->getMessage(), previous: $e);
-            }
+        $name = $field->name;
+        $sources = $parentSources ?? $field->sources;
+        try {
+            $target = $ref instanceof ReflectionClass ? $ref->getProperty($name) : new ReflectionParameter([$ref->class, $ref->name], $name);
+            $doc = FieldScanner::attribute($target, ParamDoc::class);
+            $group = $this->rules->describe($field->group, $scope, $parentSources);
+            [$required, $autoCreate] = $this->presence($field, $group);
+            $enum = $field->enumClass === null ? [] : ['enum' => FieldFormat::enumCases($field->enumClass)];
+            $default = $enum ? $field->enumValues($field->defaultValue) : $field->defaultValue;
+            $items = $field->isList ? [
+                'type' => $field->itemClass ? 'object' : ($field->scalarType ? strtolower($field->scalarType->name) : null),
+                ...$enum,
+                ...$this->rules->describe($field->itemGroup, []),
+                'fields' => $this->children($field->itemClass, $sources, $method),
+            ] : null;
+            return [
+                'method' => $method, 'key' => $field->key, 'sources' => array_column($sources, 'name'),
+                'description' => FieldFormat::description($doc?->description)['description'],
+                'examples' => $doc ? FieldFormat::normalizeExamples($doc->examples) : [],
+                'deprecated' => $doc?->deprecated ?? false,
+                'type' => match (true) {
+                    $field->dtoClass !== null => 'object',
+                    $field->isList => 'array',
+                    $field->enumClass !== null => strtolower($field->scalarType->name),
+                    default => $field->type,
+                },
+                ...($field->isList ? [] : $enum),
+                'nullable' => $field->nullable, 'hasDefault' => $field->hasDefault,
+                'default' => $default, 'defaultText' => $field->hasDefault ? FieldFormat::text($default) : null,
+                'preHandler' => $field->preHandler !== null,
+                'treatAsMissing' => array_map(FieldFormat::matchValue(...), $field->treatAsMissing),
+                'treatAsNull' => array_map(FieldFormat::matchValue(...), $field->treatAsNull),
+                'required' => $required, 'autoCreate' => $autoCreate,
+                'xml' => !in_array(ParamFrom::XML, $sources, true) ? null : match (true) {
+                    $field->xml instanceof XmlAttribute => ['kind' => 'attribute'],
+                    $field->xml instanceof XmlText => ['kind' => 'text'],
+                    $field->xml instanceof XmlItem => ['kind' => 'item', 'name' => $field->xml->name],
+                    default => null,
+                },
+                ...$group,
+                'fields' => $this->children($field->dtoClass, $sources, $method),
+                'items' => $items,
+            ];
+        } catch (Throwable $e) {
+            throw new Annotation("$method.$name: " . $e->getMessage(), previous: $e);
         }
-        return $entries;
     }
 
     private function presence(FieldDefinition $field, array $group): array

@@ -147,7 +147,7 @@ final class Order extends AnnotationController
 
 文件为 `server.php`。
 
-示例使用全局路由模式，只公开已匹配的路径。已有 HTTP 服务入口的项目可直接复用其 Dispatcher 和响应提交逻辑，省略本文件。
+示例使用 HTTP `4.0.2` 的 `Response::send()` 提交响应，开启全局路由模式，只公开已匹配的路径。已有 HTTP 服务入口的项目可直接复用其 Dispatcher 和响应提交逻辑，省略本文件。
 
 ```php
 <?php
@@ -173,7 +173,7 @@ $server->on('request', static function (
         $request = new Request($incoming);
         $response = new Response($outgoing);
         $dispatcher->dispatch($request, $response);
-        if (!$response->__response()) {
+        if (!$response->send()) {
             error_log('Response submission failed');
         }
     } catch (Throwable $error) {
@@ -188,7 +188,7 @@ $server->start();
 <a id="requests"></a>
 ## 请求与预期结果
 
-完成 5.x 实现后，在示例项目执行 `php server.php`，再在另一终端发起以下请求。
+在示例项目执行 `php server.php`，再在另一终端发起以下请求。
 
 ```sh
 base=http://127.0.0.1:9501

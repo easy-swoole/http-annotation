@@ -28,14 +28,18 @@ cd order-demo
 mkdir -p App/HttpController App/Dto public
 ```
 
-## 1.3 配置自动加载
+<a id="version"></a>
+## 1.3 选择版本并配置自动加载
+
+本教程对应仓库的 `5.x` 分支。`5.0.4` 使用旧的根 DTO 写法，同名请求头也只取首值。要跟着本页运行普通形参与多个根 DTO 混用、多值请求头等示例，在独立练习项目中指定 `5.x-dev`。这是开发分支，代码会随分支更新。
 
 新建 `composer.json`，填写以下内容。`App\\` 这一行告诉 Composer 去 `App/` 目录查找你写的类。
 
 ```json
 {
     "require": {
-        "easyswoole/http-annotation": "^5.0"
+        "easyswoole/http-annotation": "5.x-dev",
+        "easyswoole/http": "^4.0.2"
     },
     "autoload": {
         "psr-4": {
@@ -47,11 +51,13 @@ mkdir -p App/HttpController App/Dto public
 
 ## 1.4 安装依赖
 
-`^5.0` 允许安装符合约束的 5.x 正式版。Composer 会同时安装 `easyswoole/http` 4.x。请先确认使用的 Composer 源已提供 5.x 正式版，再在 `order-demo/` 下执行以下命令。
+第 2 章的独立服务入口直接调用 `Response::send()`，所以练习项目显式要求 HTTP `4.0.2` 或更高的 4.x 版本。在 `order-demo/` 下执行以下命令，最后两条查看实际安装的版本。
 
 ```bash
 composer install
 composer check-platform-reqs
+composer show easyswoole/http-annotation
+composer show easyswoole/http
 ```
 
 安装成功后会生成 `vendor/autoload.php` 和 `composer.lock`。保留锁文件，以后执行 `composer install` 可以安装相同的版本。下文所有文件路径都从 `order-demo/` 算起。
@@ -70,7 +76,7 @@ composer show easyswoole/http
 
 本教程使用注解组件 5.x 和 HTTP 4.x。若项目依赖的主框架仍要求注解组件 `^4.0`，请保留现有依赖，另建目录体验 5.x。使用 4.x 时可参考官网的[注解控制器教程](https://www.easyswoole.com/Http/AnnotationController/index.md)。
 
-确认项目依赖兼容后执行以下命令。若遇到版本冲突，可用 `composer why-not easyswoole/http-annotation 5.0.1` 定位限制版本的包。
+已有项目需要正式版时使用 `^5.0`，并按所安装版本对应的标签阅读文档。请先确认该版本支持要用的功能。若遇到版本冲突，可用 `composer why-not easyswoole/http-annotation 5.0.4` 定位限制版本的包。
 
 ```bash
 composer require "easyswoole/http-annotation:^5.0"

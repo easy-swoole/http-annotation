@@ -64,6 +64,46 @@ curl -i 'http://127.0.0.1:9501/orders/42' \
 
 多个 `#[OnRequest]` 都要写不同的 `order`，例如先执行 `#[OnRequest(order: 10)]`，再执行 `#[OnRequest(order: 20)]`。跳过当前接口豁免的方法后，依次执行其余检查、控制器原生 `onRequest()`、接口参数绑定和 Action。任一前置检查返回 `false` 就中止后续步骤，响应内容由检查方法负责写入。继承与重写见[多级鉴权示例](../rfc/controller.md#inheritance)。
 
+<a id="dto"></a>
+## 5.5 选读　用 DTO 接收鉴权参数
+
+只读一个令牌时，保留 5.1 的普通形参就够了。多个控制器需要复用一组鉴权字段时，可以把它们放进根 DTO。下面的写法保留 5.3 的请求和结果。
+
+新建 `App/Dto/SessionInput.php`。
+
+```php
+<?php
+namespace App\Dto;
+
+use EasySwoole\HttpAnnotation\Attributes\Param;
+use EasySwoole\HttpAnnotation\Bean\AbstractDto;
+use EasySwoole\HttpAnnotation\Enum\ParamFrom;
+
+final class SessionInput extends AbstractDto
+{
+    #[Param(from: ParamFrom::HEADER, key: 'X-Demo-Session')]
+    public ?string $token = null;
+}
+```
+
+在 `Order.php` 顶部追加 `use App\Dto\SessionInput;`。保留 `$userId` 属性，把原有的 `checkSession()` 替换为下面的方法。
+
+```php
+#[OnRequest]
+protected function checkSession(#[Param] SessionInput $session): bool
+{
+    if ($session->token === 'demo') {
+        $this->userId = 7;
+        return true;
+    }
+
+    $this->writeJson(401, null, '请先登录');
+    return false;
+}
+```
+
+`#[OnRequest]` 和 `#[Api]` 遵循相同的[形参规则](dto-examples.md#mixed)，各自决定读取来源。这里缺少请求头时，`$session` 仍是对象，`$session->token` 为 `null`。前置方法不会继承 `update()` 的 `paramFrom`。若协议把凭证放在 JSON 的 `auth` 对象里，请参考[嵌套鉴权 DTO](../rfc/controller.md#hooks)。
+
 ---
 
 [上一章 · 用 DTO 接收 JSON 和路由参数](dto.md) · [教程目录](../../README.md#guide) · [下一章 · 生成文档与在线调试](document.md)
