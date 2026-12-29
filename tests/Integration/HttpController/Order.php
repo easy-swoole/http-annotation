@@ -42,7 +42,7 @@ final class Order extends AnnotationController
     }
 
     #[Api(allowMethod: HttpMethod::POST, paramFrom: ParamFrom::JSON)]
-    public function update(OrderChange $request): void
+    public function update(#[Param] OrderChange $request): void
     {
         $changes = $request->toArray(
             AbstractDto::FILTER_PROVIDED,

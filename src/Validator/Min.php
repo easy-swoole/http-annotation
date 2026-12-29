@@ -31,7 +31,10 @@ final class Min extends AbstractValidator
         if (!is_int($number) && !(is_float($number) && is_finite($number))) {
             return false;
         }
-        // 保留原整数参与比较，避免浮点舍入。
+        // 纯整数字符串经一元 + 转为 float 时，已超出 PHP 整数范围。
+        if (is_string($v) && strpbrk($v, '.eE') === false && !is_int(+$v)) {
+            return false;
+        }
         return $v >= $this->min;
     }
 }

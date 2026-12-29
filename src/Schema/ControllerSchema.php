@@ -7,6 +7,7 @@ namespace EasySwoole\HttpAnnotation\Schema;
 use EasySwoole\HttpAnnotation\AnnotationController;
 use EasySwoole\HttpAnnotation\Attributes\Api;
 use EasySwoole\HttpAnnotation\Attributes\OnRequest;
+use EasySwoole\HttpAnnotation\Attributes\Param;
 use EasySwoole\HttpAnnotation\Attributes\PreCall;
 use EasySwoole\HttpAnnotation\Attributes\Xml\XmlAttribute;
 use EasySwoole\HttpAnnotation\Attributes\Xml\XmlText;
@@ -19,6 +20,7 @@ use EasySwoole\Http\ReflectionCache;
 use ReflectionClass;
 use ReflectionMethod;
 use ReflectionNamedType;
+use ReflectionParameter;
 use Throwable;
 
 final class ControllerSchema
@@ -152,32 +154,55 @@ final class ControllerSchema
     private static function method(ReflectionMethod $method, Api|OnRequest $annotation): MethodDefinition
     {
         $location = "$method->class::$method->name";
-        $parameters = $method->getParameters();
-        $fields = [];
-        $dto = null;
-        foreach ($parameters as $p) {
-            if (FieldScanner::hasParam($p)) {
-                $fields[$p->name] = FieldScanner::fromParameter($p);
-                continue;
-            }
+        $defaults = self::defaultSources($annotation->paramFrom, $location);
+        if ($defaults === null && $annotation instanceof Api
+            && in_array($annotation->allowMethod, [HttpMethod::GET, HttpMethod::HEAD], true)) {
+            $defaults = [ParamFrom::GET];
+        }
+
+        $parameters = [];
+        foreach ($method->getParameters() as $p) {
+            $at = "$location.$p->name";
+            $param = FieldScanner::param($p) ?? throw new Annotation("$at requires Param");
             $type = $p->getType();
-            if (count($parameters) !== 1 || $p->isPassedByReference() || $p->isVariadic() || $p->isDefaultValueAvailable()
-                || !$type instanceof ReflectionNamedType || $type->allowsNull()
-                || !is_subclass_of($type->getName(), AbstractDto::class)) {
-                throw new Annotation("Invalid argument $location.$p->name");
+            if ($param->key === null && $type instanceof ReflectionNamedType && !$type->isBuiltin()
+                && is_subclass_of($type->getName(), AbstractDto::class)) {
+                $parameters[$p->name] = self::rootDto($p, $param, $type->getName(), $defaults, $at);
+            } else {
+                $parameters[$p->name] = self::resolveField(FieldScanner::fromParameter($p, $param), $defaults, $at);
             }
-            $dto = $type->getName();
-            $fields = DtoSchema::get($dto);
         }
-        if ($dto === null) {
-            FieldScanner::checkGroups($fields, $location);
-        }
-        $fields = self::resolveFields($annotation, $fields, $location);
-        self::checkPositions($fields, $location);
-        return new MethodDefinition($method->name, $fields, $dto);
+
+        $definition = new MethodDefinition($method->name, $parameters);
+        FieldScanner::checkGroups($definition->fields, $location);
+        self::checkPositions($definition->requestFields(), $location);
+        return $definition;
     }
 
-    private static function checkPositions(array $fields, string $location, ?array $parentSources = null): void
+    private static function rootDto(
+        ReflectionParameter $parameter,
+        Param $param,
+        string $class,
+        ?array $defaults,
+        string $location,
+    ): RootDtoDefinition {
+        if ($parameter->allowsNull() || $parameter->isDefaultValueAvailable()
+            || $parameter->isPassedByReference() || $parameter->isVariadic()) {
+            throw new Annotation("$location: Root DTO must be non-nullable, by value and without a default or variadic");
+        }
+        if ($param->preHandler !== null || $param->validate || $param->treatAsMissing || $param->treatAsNull) {
+            throw new Annotation("$location: Root DTO only accepts from, specify key to bind an object field");
+        }
+        FieldScanner::rejectFieldMarkers($parameter, 'cannot be applied to a root DTO');
+        $sources = self::defaultSources($param->from, $location) ?? $defaults;
+        $fields = DtoSchema::get($class);
+        foreach ($fields as $name => $field) {
+            $fields[$name] = self::resolveField($field, $sources, "$location.$name");
+        }
+        return new RootDtoDefinition($class, $fields);
+    }
+
+    private static function checkPositions(iterable $fields, string $location, ?array $parentSources = null): void
     {
         $seen = [];
         $text = $child = false;
@@ -206,7 +231,7 @@ final class ControllerSchema
                 }
                 $position = "$from->name.$key";
                 if (isset($seen[$position])) {
-                    throw new Annotation("$location: $name and $seen[$position] both read $position");
+                    throw new Annotation("$location: $seen[$position] and $name both read $position");
                 }
                 $seen[$position] = $name;
             }
@@ -227,35 +252,33 @@ final class ControllerSchema
         }
     }
 
-    private static function resolveFields(Api|OnRequest $declaration, array $fields, string $location): array
+    private static function defaultSources(ParamFrom|array|null $from, string $location): ?array
     {
-        $defaults = null;
-        if ($declaration->paramFrom !== null) {
-            $defaults = ParamFrom::normalize($declaration->paramFrom, $location);
-            foreach ($defaults as $source) {
-                if (!$source->allowsMethodDefault()) {
-                    throw new Annotation("Invalid paramFrom $source->name at $location");
-                }
-            }
-        } elseif ($declaration instanceof Api
-            && in_array($declaration->allowMethod, [HttpMethod::GET, HttpMethod::HEAD], true)) {
-            $defaults = [ParamFrom::GET];
+        if ($from === null) {
+            return null;
         }
+        $sources = ParamFrom::normalize($from, $location);
+        foreach ($sources as $source) {
+            if (!$source->allowsMethodDefault()) {
+                throw new Annotation("Invalid default source $source->name at $location");
+            }
+        }
+        return $sources;
+    }
 
-        foreach ($fields as $name => $field) {
-            if ($field->sources !== null) {
-                continue;
-            }
-            if ($defaults === null) {
-                throw new Annotation("$location.$name: Missing source");
-            }
-            try {
-                $fields[$name] = $field->withSources($defaults);
-            } catch (Annotation $e) {
-                throw new Annotation("$location.$name: " . $e->getMessage(), previous: $e);
-            }
+    private static function resolveField(FieldDefinition $field, ?array $defaults, string $location): FieldDefinition
+    {
+        if ($field->sources !== null) {
+            return $field;
         }
-        return $fields;
+        if ($defaults === null) {
+            throw new Annotation("$location: Missing source");
+        }
+        try {
+            return $field->withSources($defaults);
+        } catch (Annotation $e) {
+            throw new Annotation("$location: " . $e->getMessage(), previous: $e);
+        }
     }
 
     /** @return list<ParamFrom> */
@@ -263,7 +286,7 @@ final class ControllerSchema
     {
         $sources = [];
         foreach ([...$onRequests, $method] as $current) {
-            foreach ($current->fields as $field) {
+            foreach ($current->requestFields() as $field) {
                 foreach ($field->sources as $source) {
                     if ($source->isBodySource()) {
                         $sources[$source->name] = $source;

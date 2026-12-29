@@ -31,7 +31,7 @@ final class OrderLifetime extends AnnotationController
     public array $result;
 
     #[OnRequest(paramFrom: ParamFrom::JSON)]
-    protected function check(GuardInput $input): bool
+    protected function check(#[Param] GuardInput $input): bool
     {
         $this->guardInput = WeakReference::create($input);
         $this->request()->withAttribute('rawOrder', $input->order['raw']);

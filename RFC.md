@@ -1,6 +1,6 @@
 # RFC-0001 · HTTP Annotation 5.x
 
-**Revision 78 · 已实现**　[快速上手](README.md) · [设计与执行流程](design.md) · [完整调用示例](docs/rfc/examples.md)
+**Revision 84 · 重复请求参数的展示规则待实现**　[快速上手](README.md) · [设计与执行流程](design.md) · [完整调用示例](docs/rfc/examples.md)
 
 5.x 用 PHP 方法签名声明请求结构，用字段注解选择来源和约束。控制器决定鉴权、业务处理和响应，组件负责把声明的输入转换成可直接调用的方法参数。
 
@@ -11,8 +11,9 @@
 
 | 我想确认 | 详细约定与验收 | 对应测试 |
 | --- | --- | --- |
+| 普通参数如何与多个根 DTO 混用，嵌套对象如何取值 | [签名与输入层级](docs/rfc/controller.md#signature) | [混合形参](tests/Binding/MixedArgumentsTest.php) |
 | 父类鉴权如何继承，登录接口怎样部分豁免 | [控制器、前置处理与分发](docs/rfc/controller.md) | [HTTP 绑定](tests/Binding/HttpTest.php) |
-| 路由和查询串同名时取谁，如何接收 XML、上传与回调 | [请求来源与报文映射](docs/rfc/sources.md) | [分发集成](tests/Integration/DispatcherTest.php) |
+| 路由和查询串同名时取谁，如何接收请求头、XML、上传与回调 | [请求来源与报文映射](docs/rfc/sources.md) | [分发集成](tests/Integration/DispatcherTest.php) · [同名请求头](tests/Binding/HeaderTest.php) |
 | 数据库恢复、队列校验、局部更新如何复用 DTO | [DTO 构造、提交与导出](docs/rfc/dto.md) | [DTO](tests/Binding/DtoTest.php) |
 | 空值、默认值、对象、列表和枚举怎样交付 | [字段绑定、类型与异常](docs/rfc/binding.md) | [绑定顺序](tests/Binding/BindingOrderTest.php) · [错误消息](tests/Binding/ParamValidateFailTest.php) |
 | 哪条规则命中，分支跳过是否影响外层 | [验证器、条件分支与扩展](docs/rfc/validation.md) | [规则样例](tests/Validator/RuleTest.php) · [边界](tests/Validator/BoundaryTest.php) · [模板](tests/Validator/TemplateTest.php) |
@@ -29,16 +30,16 @@
 
 只绑定显式声明的参数和 DTO 字段。5.x 不提供 `Api::requestParam`，不自动收集整包数组，也不将前置方法的公共参数合并到 action。需要完整请求体时可显式读取 `RAW_POST`。
 
-`#[Api]` 与 `#[OnRequest]` 各自独立选择签名。下面假设 `SettingsDto` 只有一个 `enabled` 字段，默认来源为 JSON。
+`#[Api]` 和 `#[OnRequest]` 的形参都须标注 `#[Param]`。普通字段、多个根 DTO 和嵌套对象可以同时出现。下面假设 `SettingsDto` 只有一个 `enabled` 字段，默认来源为 JSON。
 
 | 方法形参 | 请求体示例 | 交付方式 |
 | --- | --- | --- |
 | 无参数 | 无需正文 | 直接调用 |
 | `#[Param] bool $enabled` | `{"enabled":true}` | 普通形参按声明顺序交付 |
-| `#[Param] SettingsDto $settings, #[Param] int $id` | `{"settings":{"enabled":true},"id":7}` | DTO 只占一个字段，可与其他标注形参组合 |
-| `SettingsDto $request` | `{"enabled":true}` | 根 DTO 独占签名，直接读取顶层字段 |
+| `#[Param(key: 'settings')] SettingsDto $settings, #[Param] int $id` | `{"settings":{"enabled":true},"id":7}` | 指定 `key` 的 DTO 只读取这个对象 |
+| `#[Param] SettingsDto $request, #[Param] int $id` | `{"enabled":true,"id":7}` | 根 DTO 的字段直接位于顶层，形参名不进入报文 |
 
-根 DTO 必须具体、非可空、无默认值，形参不加字段注解。普通形参全部标注 `#[Param]`。两种模式都不接受引用传递、变长参数、交叉类型或多类型联合。`?T` 可用。需要区分顶层字段是否提交时，选择根 DTO。
+**仅 DTO 形参用 `key` 区分层级。** 省略 `key` 表示具体、非可空、无默认值的根 DTO，只接受 `from` 作为局部默认来源。指定 `key` 表示嵌套字段。DTO 属性始终按字段读取，省略 `key` 使用属性名。禁止引用、变长参数、交叉类型和多类型联合。普通形参共享同级校验范围，各根 DTO 独立校验和记录提交状态。详见[签名与示例](docs/rfc/controller.md#signature)。
 
 <a id="dispatch"></a>
 ### 鉴权、豁免与中断
@@ -55,17 +56,19 @@
 <a id="sources"></a>
 ## 2. 先选来源，再处理输入
 
-字段 `Param::from` 完整覆盖当前方法的 `paramFrom`。仅 GET、HEAD 的 action 可以省略默认来源并隐式读 GET。前置方法独立声明来源。嵌套 DTO 从父字段内部读取，子字段不能重新选择 HTTP 来源。
+顶层字段依次检查字段 `from`、所属根 DTO 形参的 `from`、当前方法 `paramFrom`，采用第一份已声明的来源配置。每层完整覆盖下一层。仍未指定时，仅 GET、HEAD action 默认读 GET。嵌套对象或列表整体选定一次来源，子字段只读取当前对象。前置方法独立解析。
 
 | 需要的输入 | 声明约定 |
 | --- | --- |
-| 查询、表单、JSON、XML、Cookie | GET、POST、JSON、XML、COOKIE 可作为方法默认来源或字段来源 |
+| 查询、表单、JSON、XML、Cookie | GET、POST、JSON、XML、COOKIE 可作为方法默认来源、根 DTO 默认来源或字段来源 |
 | 请求头、路径、原文、单文件 | HEADER、ROUTE、RAW_POST、FILE 只在字段上声明 |
 | [同名请求头](docs/rfc/sources.md#headers) | `array`、`?array` 取指定键的全部值，其他类型取首值。空列表视为缺失，值内的逗号原样保留 |
 | 多个候选来源 | 按顺序取第一个命中的键。JSON 中显式 `null`、空字符串和零均可命中。来源读取失败直接报错 |
 | 同名输入 | HTTP 用 `key` 或默认 PHP 名，规则引用和业务数组始终使用 PHP 名。两类名称不相互回退 |
 
-扫描时合并当前 action 与未豁免前置方法的正文来源。GET、HEAD 禁止正文来源。JSON、XML、表单三选一，POST 可与 FILE 共用，RAW_POST 不能与 FILE 共用。运行时按需解析，同一次分发复用已解析的报文，各方法独立处理字段。JSON 顶层要求对象，复杂 XML 可交给业务处理。
+扫描时合并当前 action 与未豁免前置方法的正文来源。GET、HEAD 禁止正文来源。JSON、XML、表单三选一，POST 可与 FILE 共用，RAW_POST 不能与 FILE 共用。
+
+`ParamFrom::POST` 只读取 HTTP 组件已解析的表单。`JSON` 和 `XML` 在首次读取时解析，同一次分发复用解析结果，各方法独立处理字段。JSON 顶层要求对象，复杂 XML 可交给业务处理。
 
 例如 `from: [ParamFrom::JSON, ParamFrom::GET]` 先读到 JSON 的 `null`，就算后续把它视为缺失，也不会再使用查询串里的同名值。
 
@@ -106,9 +109,11 @@ PHP 类型决定交付要求。普通数组允许关联键，`#[ListItems]` 要�
 
 [`DistinctInArray()`](docs/rfc/binding.md#distinct) 固定按转换后的类型和值判重，不提供 `strict` 参数。批量 ID 用 `ListItems(ParamType::INT)` 统一为整数，需要保留前导零的编码用 `ListItems(ParamType::STRING)`。
 
+[数值大小比较](docs/rfc/validation.md#number)遇到超出 PHP 整数范围的纯整数字符串时校验失败。需要精确比较更大的整数时，用字符串接收并交给[自定义验证器](docs/rfc/validation.md#custom-rules)处理。
+
 [日期比较](docs/rfc/validation.md#dates)使用 PHP 解析出的日期或时刻，保留传入校验器的字符串。需要固定输入格式时，先用 `DateFormat` 校验，再按需比较。
 
-[规则组与自定义验证器](docs/rfc/validation.md#groups) · [必填与跳过](docs/rfc/validation.md#presence) · [条件分支](docs/rfc/validation.md#branches) · [内置验证器对照表](docs/rfc/validation.md#rules)
+[规则组](docs/rfc/validation.md#groups) · [自定义验证器与模板参数](docs/rfc/validation.md#custom-rules) · [必填与跳过](docs/rfc/validation.md#presence) · [条件分支](docs/rfc/validation.md#branches) · [内置验证器对照表](docs/rfc/validation.md#rules)
 
 <a id="dto"></a>
 ## 5. DTO 的三个入口与局部更新
@@ -156,6 +161,8 @@ final class UpdateProfile extends AbstractDto
 
 运行时由业务写入响应，HTTP 服务入口安排一次最终提交。组件不规定响应包装、状态码或序列化方式。文档生成使用相同的有效 action 和前置方法定义。
 
+**同一请求参数只展示最后一份生效声明。** 先应用 `ignoreOnRequest`，再按 `order` 升序查看各 `#[OnRequest]`，最后查看 action。action 声明了该参数就以它为准，否则取最后一个声明该参数的前置方法。运行时各方法仍按自己的声明独立绑定和校验。详见[重复参数的展示规则](docs/rfc/document.md#repeated-input)。
+
 | 需求 | 入口 |
 | --- | --- |
 | 说明接口、字段及规则 | `ApiGroup`、`Api`、`ParamDoc`、`ResponseField` 和[规则说明模板](docs/rfc/document.md#templates)。`RULES` 与校验消息 `MESSAGES` 独立配置，默认英文。缺少某条内置规则说明时，整条说明回退英文 |
@@ -165,6 +172,8 @@ final class UpdateProfile extends AbstractDto
 | 对外路径和调试 | `pathMap` 按控制器类和方法覆盖文档路径，路由由应用注册。在线调试会发送真实请求 |
 
 响应字段优先使用显式声明的 `type` 或 `items`，两者互斥。都省略时从 DTO 属性推断。没有类型信息时，文档保留 `type: null`，HTML 显示“未指定”。请求和响应共用[字段示例规则](docs/rfc/document.md#description)。`description` 解释字段及取值含义，`examples` 列举实际值。字段类型和示例互不推断。
+
+“立即尝试”按[实际外部键](docs/rfc/document.md#request)展示根 DTO 的顶层字段，嵌套对象单列父键。多来源对象的子字段随父级。JSON 正文的字段选择「JSON」时保留通过检查的输入原文，包括嵌套数字的写法。选择「文本」时发送字符串。需要保留整份报文时使用原文模式。
 
 [必填与规则说明](docs/rfc/document.md#request) · [响应结构](docs/rfc/document.md#response) · [报文示例](docs/rfc/document.md#examples) · [路径与调试](docs/rfc/document.md#paths)
 

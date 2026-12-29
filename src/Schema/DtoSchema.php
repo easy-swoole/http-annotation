@@ -33,8 +33,8 @@ final class DtoSchema
         }
         $fields = [];
         foreach ($ref->getProperties() as $property) {
-            if (FieldScanner::hasParam($property)) {
-                $fields[$property->name] = FieldScanner::fromProperty($property);
+            if ($param = FieldScanner::param($property)) {
+                $fields[$property->name] = FieldScanner::fromProperty($property, $param);
             }
         }
         if (!$fields) {

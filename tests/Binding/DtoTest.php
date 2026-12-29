@@ -47,10 +47,10 @@ final class StateFilter extends AbstractDto
 final class FilterController extends AnnotationController
 {
     #[Api]
-    public function search(StateFilter $filter): void {}
+    public function search(#[Param] StateFilter $filter): void {}
 
     #[Api(HttpMethod::POST, ParamFrom::JSON)]
-    public function export(StateFilter $filter): void {}
+    public function export(#[Param] StateFilter $filter): void {}
 
     #[Api(HttpMethod::POST, ParamFrom::JSON)]
     public function batch(
@@ -193,7 +193,7 @@ final class DtoTest extends TestCase
         $actions = ControllerSchema::get(FilterController::class)->actions;
         self::assertSame([State::Off, State::On], $original->defaultValue);
         foreach (['search' => ParamFrom::GET, 'export' => ParamFrom::JSON] as $name => $source) {
-            $field = $actions[$name]->method->fields['states'];
+            $field = $actions[$name]->method->parameters['filter']->fields['states'];
             $expected = get_object_vars($original);
             $expected['sources'] = [$source];
             self::assertSame($expected, get_object_vars($field));
@@ -234,6 +234,23 @@ final class DtoTest extends TestCase
         $dto->ids[0] = 9;
         self::assertSame([1, 2], BatchValues::validate([])->ids);
         self::assertSame([3, 4], BatchValues::validate(['ids' => ['3', '4']])->ids);
+    }
+
+    public function testNestedArraysPreserveKeysAndOnlyConvertObjectsInTheResult(): void
+    {
+        $input = ['extra' => [
+            'lines' => [7 => ['qty' => 0, 'flags' => [false, null]]],
+            'address' => ['city' => (object) ['name' => '杭州']],
+        ]];
+        $dto = BatchValues::validate($input);
+
+        self::assertSame($input['extra']['lines'], $dto->extra['lines']);
+        self::assertSame(['city' => ['name' => '杭州']], $dto->extra['address']);
+
+        $dto->extra['lines'][7]['qty'] = 2;
+        $input['extra']['address']['city']->name = '北京';
+        self::assertSame(0, $input['extra']['lines'][7]['qty']);
+        self::assertSame('杭州', $dto->extra['address']['city']['name']);
     }
 
     public function testAlreadyTypedListsRemainIndependentAfterMutation(): void

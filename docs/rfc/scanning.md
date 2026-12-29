@@ -41,11 +41,11 @@ AnnotationChecker::check(EASYSWOOLE_ROOT . '/App/HttpController');
 1. **按具体控制器。** 检查保留名及注解组合，收集最终注册的 action，逐层检查前置方法声明及重写。每个生效前置方法只建立一份 `MethodDefinition`，按[前置方法继承](controller.md#inheritance)排序一次。两种方法都在建立定义时独立解析顶层来源。
 2. **按 action。** 检查 `ignoreOnRequest` 并按原顺序保留未豁免的方法引用。汇总 `bodySources`，按[来源优先级](sources.md#priority)检查 HTTP 方法和正文冲突，通过后生成 `ActionDefinition`。
 
-**扫描异常定位。** 若 `Annotation` 消息以当前控制器完整类名和 `::` 开头，直接传播该异常。父类声明和 DTO 字段错误仍在外层注明当前控制器，并通过 `getPrevious()` 保留原异常。例如本类声明显示 `Order::create.price`，子类继承该方法时显示 `ChildOrder: Order::create.price`。形参缺少配套的 `Param`、使用引用或变长参数时也须指出具体声明。字段继承方法默认来源后发生冲突，错误定位到使用它的方法和字段，保留原异常。例如 `Search` 的列表字段 `ids` 在 `Orders::read` 继承 `COOKIE` 时，报告 `Orders::read.ids: Invalid list source COOKIE`。
+**扫描异常定位。** 若 `Annotation` 消息以当前控制器完整类名和 `::` 开头，直接传播该异常。父类声明和 DTO 字段错误仍在外层注明当前控制器，并通过 `getPrevious()` 保留原异常。例如本类声明显示 `Order::create.price`，子类继承该方法时显示 `ChildOrder: Order::create.price`。形参缺少配套的 `Param`、使用引用或变长参数时也须指出具体声明。字段继承方法默认来源后发生冲突，错误定位到使用它的方法和字段，保留原异常。例如 根 DTO 形参 `#[Param] Search $request` 的列表字段 `ids` 在 `Orders::read` 继承 `COOKIE` 时，报告 `Orders::read.request.ids: Invalid list source COOKIE`。
 
-**来源只规范化一次。** `FieldScanner` 对显式 `from`、`ControllerSchema` 对方法 `paramFrom` 分别调用 `ParamFrom::normalize()`。未指定时保留 `null`。`ParamFrom` 只描述来源本身，不访问请求或 DTO。`ControllerSchema` 按当前方法独立解析顶层字段，`$location` 标识具体控制器和方法。
+**来源只规范化一次。** `FieldScanner::param()` 读取每个形参或属性的 `Param`。`ControllerSchema::defaultSources()` 处理方法 `paramFrom` 和根 DTO 形参的 `from`，`FieldScanner` 处理实际字段的 `from`。两处都用 `ParamFrom::normalize()`，未指定时保留 `null`。
 
-**补齐方法来源。** 对未声明来源的顶层字段，`withSources()` 只替换 `sources`，复用已准备的默认值、规则组和处理器。新定义仍须通过来源检查。原 DTO 定义及其他入口已生成的定义保持不变。
+**补齐顶层字段来源。** 仅为没有显式来源的字段调用 `withSources()`。根 DTO 形参的默认来源只作用于自己的属性，优先于方法默认来源。新定义复用已准备的默认值、规则组和处理器，仍须通过来源检查。`DtoSchema` 的缓存和其他形参已解析的定义保持不变。
 
 **正文来源只分析一次。** `ControllerSchema` 先按执行顺序遍历生效前置方法的顶层字段，再遍历 action 的顶层字段，保留首次出现的正文来源。结果仅用于组合检查和文档生成，不改变单字段候选顺序，不触发请求读取。
 
@@ -55,7 +55,7 @@ AnnotationChecker::check(EASYSWOOLE_ROOT . '/App/HttpController');
 | --- | --- |
 | `DtoSchema` 首次读取 DTO | 检查 DTO 类及属性，按[DTO 继承](dto.md#inheritance)收集最终映射字段，逐个调用 `FieldScanner::fromProperty()`。检查本层引用，沿嵌套 DTO 和 列表元素 DTO 当前路径检查循环，退出后移出路径。兄弟字段可复用同一 DTO |
 | `new SomeDto($data)`、`SomeDto::validate($data)` | 直接读取 `DtoSchema`，保留显式来源与单字段声明检查。按属性名取值，不读取请求，不做 HTTP 默认来源解析、外部键查重、请求体冲突或嵌套位置检查。直接构造按[DTO 构造](dto.md#construction)恢复，只有 `validate()` 执行预处理、空值匹配及规则 |
-| `ControllerSchema` 构建方法 | 按[方法签名](controller.md#signature)一次判定签名。全部标注 `Param` 时逐个调用 `FieldScanner::fromParameter()`，即使只有一个 DTO 也按字段处理。仅根 DTO 模式直接取 `DtoSchema` 作为本层字段。两种方法均按上例解析来源。按[外部键](sources.md#keys)检查同层重复映射 |
+| `ControllerSchema` 构建方法 | 按[方法签名](controller.md#signature)逐个检查 `Param`。在补字段名之前，若 DTO 形参的 `key === null`，由 `DtoSchema` 取得属性并解析其来源，构建 `RootDtoDefinition`。其余形参经 `FieldScanner::fromParameter()` 生成字段。`MethodDefinition::$parameters` 保留签名顺序，`$fields` 只含一起校验的普通形参。`requestFields()` 展开所有顶层字段，供[外部键查重](sources.md#keys)和正文来源汇总使用 |
 | `ControllerSchema` 展开 HTTP 嵌套对象或列表元素 DTO | 形参与属性均按 `FieldDefinition` 的嵌套类名或元素类名读取 `DtoSchema`。拒绝子字段显式指定 `from`，检查当前层的读取位置冲突。命中 DTO 缓存也要检查该用法 |
 | 组装具体 action | `collectBodySources` 的结果经检查后原样写入 `ActionDefinition::$bodySources`。文档复用该列表，不重新计算豁免或检查正文冲突 |
 | `ControllerSchema` 检查 XML 用法 | 仅对有效来源含 XML 的方法字段及其嵌套层，检查文本与子元素互斥、同层文本唯一、按位置查重。若同时有其他候选来源，按各来源分别检查。单字段标记组合的合法性仍由 `FieldScanner` 检查 |
@@ -75,7 +75,7 @@ class SearchIds extends AbstractDto
 class SearchController extends AnnotationController
 {
     #[Api]
-    public function search(SearchIds $request): void
+    public function search(#[Param] SearchIds $request): void
     {
         $this->writeJson(200, $request->ids);
     }
@@ -95,7 +95,7 @@ $schema = ControllerSchema::get(SearchController::class);
 $action = $schema->findApi('search');
 $method = $action->method;
 $declared = DtoSchema::get(SearchIds::class)['ids'];
-$effective = $method->fields['ids'];
+$effective = $method->parameters['request']->fields['ids'];
 
 assert($declared->sources === null);
 assert($effective->sources === [ParamFrom::GET]);
@@ -107,7 +107,7 @@ assert($dto instanceof SearchIds && $dto->ids === [1, 2]);
 assert($dto->hasProvided('ids'));
 ```
 
-若签名改成 `search(#[Param] #[ListItems(type: ParamType::INT)] array $ids)`，同一调用返回 `[[1, 2]]`，`$method->dtoClass` 为 `null`。`#[OnRequest]` 直接复用 `arguments()`，按该方法自己的字段表取值。
+若签名改成 `search(#[Param] #[ListItems(type: ParamType::INT)] array $ids)`，同一调用返回 `[[1, 2]]`，字段直接取自 `$method->fields['ids']`。`#[OnRequest]` 直接复用 `arguments()`，按该方法自己的字段表取值。
 
 请求 URL、字段值和校验结果都不作为缓存键。HTTP 的 `Dispatcher::initialize()` 负责目录索引及路由，不能据此认定全部注解已经扫描。
 
@@ -124,14 +124,16 @@ assert($dto->hasProvided('ids'));
 
 | 数据 | 产生时机与持有者 | 复用范围与禁止项 |
 | --- | --- | --- |
-| 类反射 | HTTP `ReflectionCache`，传入已加载类的声明名 | 复用反射，不用路由字符串或用户提供的类名作为键 |
+| 控制器反射 | `ControllerScanner`、`ControllerSchema` 和 `Document` 通过 HTTP 的 `ReflectionCache` 读取 | 按已加载类的声明名复用反射，不用路由字符串或用户提供的类名作为键 |
 | 控制器定义 | `ControllerSchema` 首次扫描具体控制器，或由声明检查、文档生成提前触发 | 类级缓存。只在完整检查成功后发布，按原名查 action。不同子类分别计算，未命中不新增键 |
 | 文档专用声明 | 生成文档时按需实例化 `ApiGroup`、`ParamDoc`、`ApiResponse`、`ApiExample` 和 `ResponseField` | HTTP 分发和 `AnnotationChecker` 不实例化这些注解。示例对象、文件内容及格式化结果不写入运行时定义缓存，PHP 类自身的注解元数据仍随类加载 |
-| DTO 声明 | `DtoSchema` 按具体类读取本层映射属性 | 只缓存已检查的本层声明。入口来源、嵌套用途、展开路径和外部错误路径不回写 |
+| DTO 声明 | `DtoSchema` 首次扫描时反射具体类的本层映射属性 | 只缓存已检查的字段定义。入口来源、嵌套用途、展开路径和外部错误路径不回写 |
 | 生效字段与规则组 | `MethodDefinition` 保存生效字段，字段持有已分类的规则组和规则实例 | 框架不把本次输入、跳过结果或失败原因写回定义。内置动态时间规则只保存阈值表达式 |
 | 预处理和消息 | `FieldDefinition` 缓存已检查的处理器。失败时 `ParamValidateFail` 记录位置、原因和规则配置 | 调用方捕获后按需选择语言，消息表和格式化结果不写入定义 |
 | `RequestInput` 和 `ArgumentBinder` | HTTP 方法检查通过后为本次分发创建 | 前置方法与 action 绑定期间按需复用 JSON 和 XML 解析结果。action 参数绑定完成后、方法级 `PreCall` 前释放绑定器，解析结果不进入定义缓存 |
 | `FieldValue` 和提交集合 | `FieldValue` 及其数组视图只属于当前方法本次绑定或一次业务数组校验。DTO 构造器按[DTO 构造](dto.md#construction)登记本层提交键 | 每个 DTO 独立持有私有集合。已有子实例被复用时保留它自己的记录 |
+
+生成请求和响应字段文档时，`RequestSchema` 和 `ResponseSchema` 按需反射 DTO。规则校验失败时，`ParamValidateFail` 按需反射失败规则的公开配置。这些临时反射对象不写入 HTTP 的 `ReflectionCache`。
 
 前置方法返回后，框架不再保留该次调用的临时实参。业务主动保存到控制器实例属性的对象仍可使用。见[参数生命周期测试](../../tests/Binding/ArgumentLifetimeTest.php)。
 
@@ -177,7 +179,7 @@ class NameInput extends AbstractDto
 
 | 场景 | 输入或调用 | 组件行为 | 调用方责任 |
 | --- | --- | --- | --- |
-| 错误声明 | 必填形参缺少 `#[Param]`、互斥来源、未知同级引用 | 可由扫描识别的契约错误抛 `Annotation`，指出声明位置，失败的定义不进入缓存 | 修正声明。PHP 本身拒绝的语法、签名、属性实参由 PHP 报错 |
+| 错误声明 | 形参缺少 `#[Param]`、互斥来源、未知同级引用 | 可由扫描识别的契约错误抛 `Annotation`，指出声明位置，失败的定义不进入缓存 | 修正声明。PHP 本身拒绝的语法、签名、属性实参由 PHP 报错 |
 | 外部参数 | `int $page = 1` 缺键、传 `"abc"`、传 `null` | 缺键补 1，后两者在没有额外输入处理时抛 `ParamValidateFail`。不转成 0、不采用默认值 | 选择是否声明 `treatAsMissing`、`treatAsNull` 和业务规则 |
 | 额外输入 | 请求多传未声明的 `isAdmin` 或 `tenantId` | 只绑定声明的来源和字段，未映射键不进入 DTO 或形参。原始请求保持可读 | 鉴权、字段写入白名单及原文签名范围 |
 | 解析失败 | JSON 或 XML 损坏、单文件收到数组、上传中断 | 读取到该来源时按参数错误拒绝，不尝试其他格式，不跳过失败节点 | 决定面向客户端的错误内容和状态码 |
@@ -215,7 +217,7 @@ class NameInput extends AbstractDto
 | 对同一可空标量配置非默认外部键、实例 `preHandler`、`treatAsMissing: [null]`、`treatAsNull: ['']`，分别继承 GET 和 JSON | 全属性断言只允许 `sources` 改变。两份定义共用原处理器，后生成的定义不改写前者。另以嵌套对象和 DTO 列表覆盖 `dtoClass` 与 `itemClass` |
 | `SearchIds` 的列表显式指定 GET，方法默认 COOKIE | 只使用 GET，复用原字段定义。换为前置方法结果相同。移除字段来源后两者均因列表继承 COOKIE 被拒绝 |
 | 分别声明 `#[Param(from: ParamFrom::FILE)] #[ListItems]`、`Param(from: [ParamFrom::GET, ParamFrom::ROUTE])`、`Param(from: ParamFrom::RAW_POST, preHandler: 'trim')` | 直接构造、业务数组校验和 HTTP 扫描均在单字段检查时抛 `Annotation`。不读取来源、不执行处理器。三种声明改用普通形参也在扫描时拒绝 |
-| 普通形参与 DTO 属性各声明一组同级比较，引用排列在后的字段。另将目标改成不存在的名字并放进未命中的 `else` | 前者两种模式均通过，后者均在扫描时指出当前字段、分支和错误目标，不依赖运行时输入 |
+| 普通形参与 DTO 属性各声明一组同级比较，引用排列在后的字段。另将目标改成不存在的名字并放进未命中的 `else` | 前者两种声明均通过，后者均在扫描时指出当前字段、分支和错误目标，不依赖运行时输入 |
 | 对普通形参和 DTO 属性 `amount` 分别声明 `GreaterThanField('amount')`、`OptionalIfFieldUnset('amount')`、`RequiredWith(['mode', 'amount'])`，其中 `mode` 已声明 | 三种声明均在扫描时抛 `Annotation`，放入未命中的分支也一样。改用 `WhenIn` 或在 `Func` 中读取当前值不受此限制 |
 | 上例的 `UserDto` 作为子对象，显式声明 `from: ParamFrom::HEADER`。先校验业务数组，再扫描 HTTP 嵌套入口，交换顺序复测 | 数组按 `user.userId` 读取成功，HTTP 嵌套入口在同一路径拒绝显式来源。单独作为 HTTP 根 DTO 仍按请求头读取，三次复用同一份 `UserDto` 声明 |
 | 两个协程首次取得同一控制器，在首次扫描中让出执行权，第二个协程先发布 | 允许两次构建。两次成功返回值和后续 `get` 按 `===` 比较均相同。再次访问不增加扫描次数 |
@@ -227,7 +229,7 @@ class NameInput extends AbstractDto
 | 同一 DTO 的字段未指定来源，分别用作 GET、POST 表单、POST JSON 的根 DTO，交换扫描顺序 | 三份接口的字段分别读取 `GET`、`POST`、`JSON`，原声明仍未指定来源 |
 | 同一未指定来源的 DTO 分别用作 GET action 和 `#[OnRequest]` 的根 DTO，两个顺序各测一次 | 前者成功，后者因字段和方法均无来源而失败。不能借用另一个方法的生效来源 |
 | 同一 DTO 用作 GET action 及 `#[OnRequest(paramFrom: ParamFrom::COOKIE)]` 的根 DTO，各有一个未指定来源的字符串属性 | 两种扫描顺序下分别读 GET 和 COOKIE。重复请求和文档扫描结果相同，`DtoSchema` 的属性来源仍为 `null` |
-| 含请求头字段的 `UserDto` 先作为根，再分别作为 `#[Param] UserDto $user` 形参、同名属性和列表元素，逆序再测 | 两个顺序下根用法均成功，嵌套和元素用法均失败。错误指向对应的字段路径 |
+| 含请求头字段的 `UserDto` 先作为根，再分别作为 `#[Param(key: 'user')] UserDto $user` 形参、同名属性和列表元素，逆序再测 | 两个顺序下根用法均成功，嵌套和元素用法均失败。错误指向对应的字段路径 |
 | 两次请求复用含无状态自定义规则的同一字段定义，第一次失败，第二次通过，另测交错执行 | 复用规则实例。每次只读取各自的校验上下文，失败信息不进入另一次调用。生成文档不触发规则 |
 | 同一进程先后调用 `NameInput::validate(['name' => ' A '])`、`NameInput::validate(['name' => null])`、`NameInput::validate(['name' => ' B '])` | 交付 `'A'`、`null`、`'B'`。同一缓存字段的 `CountingTrim` 实例计数依次为 1、1、2。直接 `new NameInput(...)` 和生成文档均不增加计数 |
 | 分别给自定义验证器、跳过条件、`Func`、`PreCall` 和实例方法形式的 `preHandler` 加实例计数，连续两次请求均到达同一声明 | 每个回调每次请求各执行一次时，第二次请求后同一实例累计两次。框架不因扩展有可变属性而拒绝扫描，两个请求的输入和失败信息由框架各自保存 |
@@ -246,7 +248,7 @@ class NameInput extends AbstractDto
 | 入口与文档 | 覆盖[接口准入与重写](controller.md#api)、[前置方法继承](controller.md#inheritance)、[接口豁免](controller.md#exemptions)、[鉴权验收](controller.md#cases)的继承、重写、同序冲突和豁免。分发与文档使用同一份生效定义。带必填形参的合法 action 能调用，未注册方法不能进入业务流程 |
 | 动态时间阈值 | 按[规则对照表](validation.md#rules)复用同一缓存定义，在不同验证时刻重复提交同一时间戳。覆盖上下界相等、两侧及无效表达式，不依赖真实等待 |
 | 来源与错误定位 | 按[绑定错误](binding.md#errors)让鉴权和 action 的同名字段分别失败，断言方法、来源、外部路径和 `ruleClass`。同一来源同一路径只填写一次。另测 `[GET, JSON]` 首项命中 `null` 后被 `treatAsMissing` 忽略，`Required` 失败仍返回 `GET`。嵌套列表中的 `items[1].amount` 失败沿用根字段的 `JSON` |
-| 形参与 DTO | 对同一组扁平字段比较缺键、显式 `null`、默认值、类型错误、同级引用和字段别名。调换顺序时遵循 PHP 形参默认值约定。两种模式的字段交付和错误一致，文档按[请求文档](document.md#request)区分类型与规则 |
+| 形参与 DTO | 对同一组扁平字段比较缺键、显式 `null`、默认值、类型错误、同级引用和字段别名。调换顺序时遵循 PHP 形参默认值约定。两种声明的字段交付和错误一致，文档按[请求文档](document.md#request)区分类型与规则 |
 | 构造与缓存 | 普通数组默认值含对象时扫描失败。枚举列表可缓存目标成员，不能混入其他枚举。合法嵌套数组在一次请求中被修改后，下次缺键仍得到原始值。分别验证根、嵌套和列表元素 DTO 的 `initialize()` 各执行一次，派生字段不进入提交集合 |
 | 独立 DTO | [DTO 构造](dto.md#construction)的 `new PageRequest()` 与 `new PageRequest([])` 均得到 `page=1`、`offset=0` 和空提交集合。`new MerchantConfig()` 缺少 `merchantId`，抛 `InvalidArgumentException`。PHP 仍拒绝子类重写构造器。用独立用例覆盖不可公开写入的映射属性，PHP 8.4+ 加测 `get`、`set` 钩子，均在扫描时拒绝 |
 | 同名属性与严格赋值 | 子类分别映射 `public string $provided`、`public array $properties`、`public array $convertMap`，按提交值读写并导出。业务 `provided` 缺键但有默认值时，`hasProvided('provided')` 为 `false`。单测直接通过 `writeTo` 向 `int` 属性写入字符串应抛 `TypeError`，HTTP 绑定和业务数组均在写入前转换 |
@@ -269,7 +271,7 @@ class NameInput extends AbstractDto
 | 准备与交付 | 对照[字段状态表](binding.md#values)，步骤 5 完成后 `deliveredValue` 尚未初始化。步骤 6 核对规则所见的底层值和容器形态。步骤 7 交付枚举时复用成员，普通 `array` 接收的 JSON 对象交付 PHP 数组。转换或规则失败的字段不写入 `deliveredValue`。自动创建后不改写该字段的 `fieldMissing` 和 `validationValue()` 的结果 |
 | 按需读取 | 同层 `merchantId` 有 `Min(1)`，`items` 是 DTO 列表。只检查 `merchantId` 或查询列表的缺失、设置状态和形态时，列表字段不生成校验数组。分别加上 `NotEmpty` 或 `Optional` 配合 `MinLength(1)`，判空和取长度均无需递归展开列表。改用同级 `Func` 连续读取 `items` 两次，只生成一次。父层看到 `"7"`，进入子层后 `int` 字段得到 `7`。用单个嵌套 DTO 重测 |
 | 复用边界 | 普通数组与无类型列表分别测试只交付、先校验再交付，当前字段均只生成一次数组。`{}`、`{"0":"a"}`、`[]` 在读取前后形态不变。显式 `null` 不转换。前置方法、action 及两次 `validate()` 各自独立 |
-| 标量转换 | 两种绑定模式下，整数 `page` 收到 `"abc"`、`false` 或 `[]` 均立即报类型错误。`""` 配合 `SkipIfEmpty` 仍转换失败。改为 `?int $page = null` 且声明 `treatAsMissing: ['']`、`Optional` 后，可交付 `null` |
+| 标量转换 | 普通形参和 DTO 属性中的整数 `page` 收到 `"abc"`、`false` 或 `[]` 均立即报类型错误。`""` 配合 `SkipIfEmpty` 仍转换失败。改为 `?int $page = null` 且声明 `treatAsMissing: ['']`、`Optional` 后，可交付 `null` |
 | 字符串拒绝布尔值 | 对普通 `string` 形参、DTO 的 `string` 属性和 `ListItems(type: ParamType::STRING)` 的列表元素分别提交 JSON 布尔值 `true`、`false`，不配置预处理或空值匹配。均在转换时抛出 `ParamValidateFail`，消息键为 `type.string`。列表 `{"tags":["ok",false]}` 定位到 `tags[1]`，本层规则未执行 |
 | 规则输入 | `bool` 字段收到 `"false"` 时 `Func` 收到布尔值 `false`。收到 `"yes"` 时调用次数为 0。将[类型转换](binding.md#conversion)的布尔输入同时用于 `bool` 转换及仅声明 `ListItems(validate: [new IsBool()])` 的列表，接受范围一致，列表保留原值和类型。浮点字段及浮点列表元素遇到 `1e999` 时在规则前失败 |
 | 容器与回调 | 按[绑定顺序](binding.md#order)交换非法容器和带 `Func` 字段的顺序，本层 `Func` 调用次数均为 0。已在非法容器之前执行的预处理器不受影响。[规则组](validation.md#groups) `QuantityRequest` 通过 PHP 名访问后声明的字段，改在回调中读 `max_count` 时原样抛出 `InvalidArgumentException`。声明式规则引用同一别名则在扫描时失败 |

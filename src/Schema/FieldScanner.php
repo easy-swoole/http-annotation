@@ -25,36 +25,45 @@ use Throwable;
 
 final class FieldScanner
 {
-    public static function fromParameter(ReflectionParameter $parameter): FieldDefinition
+    public static function fromParameter(ReflectionParameter $parameter, Param $param): FieldDefinition
     {
         if ($parameter->isVariadic() || $parameter->isPassedByReference()) {
             $kind = $parameter->isVariadic() ? 'Variadic' : 'Reference';
             throw new Annotation(self::location($parameter) . ": $kind parameter is not supported");
         }
-        return self::build($parameter);
+        return self::build($parameter, $param);
     }
 
-    public static function fromProperty(ReflectionProperty $property): FieldDefinition
+    public static function fromProperty(ReflectionProperty $property, Param $param): FieldDefinition
     {
         if (!$property->isPublic() || $property->isStatic() || $property->isReadOnly()
             || (PHP_VERSION_ID >= 80400 && ($property->isPrivateSet() || $property->isProtectedSet() || $property->getHooks()))) {
             throw new Annotation(self::location($property) . ': Expected a writable public property');
         }
-        return self::build($property);
+        return self::build($property, $param);
     }
 
-    public static function hasParam(ReflectionParameter|ReflectionProperty $field): bool
+    public static function param(ReflectionParameter|ReflectionProperty $field): ?Param
     {
-        if ($field->getAttributes(Param::class, ReflectionAttribute::IS_INSTANCEOF)) {
-            return true;
+        try {
+            $param = self::attribute($field, Param::class);
+        } catch (Throwable $e) {
+            throw new Annotation(self::location($field) . ': ' . $e->getMessage(), previous: $e);
         }
+        if ($param === null) {
+            self::rejectFieldMarkers($field, 'requires Param');
+        }
+        return $param;
+    }
+
+    public static function rejectFieldMarkers(ReflectionParameter|ReflectionProperty $field, string $reason): void
+    {
         foreach ([ListItems::class, XmlAttribute::class, XmlItem::class, XmlText::class] as $extra) {
             if ($field->getAttributes($extra)) {
                 $name = substr($extra, strrpos($extra, '\\') + 1);
-                throw new Annotation(self::location($field) . ": $name requires Param");
+                throw new Annotation(self::location($field) . ": $name $reason");
             }
         }
-        return false;
     }
 
     public static function attribute(\Reflector $target, string $type): ?object
@@ -75,14 +84,13 @@ final class FieldScanner
         return "$owner.$field->name";
     }
 
-    private static function build(ReflectionParameter|ReflectionProperty $field): FieldDefinition
+    private static function build(ReflectionParameter|ReflectionProperty $field, Param $param): FieldDefinition
     {
         $name = $field->getName();
         try {
-            $param = self::attribute($field, Param::class);
             $list = self::attribute($field, ListItems::class);
             $type = $field->getType();
-            if (!$param || !$type instanceof ReflectionNamedType) {
+            if (!$type instanceof ReflectionNamedType) {
                 throw new Annotation('Expected Param and one named type');
             }
             $php = $type->getName();

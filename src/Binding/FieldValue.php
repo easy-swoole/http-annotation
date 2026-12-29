@@ -43,7 +43,11 @@ final class FieldValue
         $value = (array) $value;
         foreach ($value as $key => $item) {
             if (is_array($item) || $item instanceof \stdClass) {
-                $value[$key] = self::normalizeArray($item);
+                $converted = self::normalizeArray($item);
+                // 只写回发生转换的分支，避免复制未变化的父数组。
+                if ($converted !== $item) {
+                    $value[$key] = $converted;
+                }
             }
         }
         return $value;

@@ -83,14 +83,14 @@ use EasySwoole\HttpAnnotation\Enum\{HttpMethod, ParamFrom};
 
 ```php
 #[Api(allowMethod: HttpMethod::POST, paramFrom: ParamFrom::JSON, description: '预览订单修改')]
-public function update(OrderChange $input): void
+public function update(#[Param] OrderChange $input): void
 {
     $changes = $input->toArray(OrderChange::FILTER_PROVIDED, only: ['remark', 'notify']);
     $this->writeJson(200, ['id' => $input->orderId, 'changes' => $changes]);
 }
 ```
 
-这里的 `$input` 代表整个请求，叫作**根 DTO**。它是方法唯一的参数，直接声明类型即可。若要在普通参数旁接收 `{"address": {...}}` 中的 `address`，给该参数标记 `#[Param] AddressDto $address`，它就只代表一个字段。见[根 DTO 与字段 DTO](../rfc/controller.md#signature)。
+这里的 `#[Param] OrderChange $input` 是**根 DTO**，各属性直接读取顶层字段。请求里不用再包一层 `input`。要接收 `{"address":{"city":"杭州"}}`，可在方法上写 `#[Param(key: 'address')] AddressDto $address`，也可以在根 DTO 中写 `#[Param] public AddressDto $address;`。普通形参和多个根 DTO 可以并列，见[根 DTO 与嵌套 DTO](../rfc/controller.md#signature)。
 
 `FILTER_PROVIDED` 只导出这次实际提交的字段，`only` 再限定允许修改的属性名。这样订单编号只用于定位订单，不会混进更新数据。
 

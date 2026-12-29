@@ -357,7 +357,7 @@ if ($request->hasProvided('settings')) {
 #[Api(allowMethod: HttpMethod::POST, paramFrom: ParamFrom::JSON)]
 public function updatePreferences(
     #[Param(from: ParamFrom::ROUTE, key: 'id')] int $userId,
-    #[Param] ?SettingsDto $settings = null,
+    #[Param(key: 'settings')] ?SettingsDto $settings = null,
 ): void {
     $changes = $settings?->toArray(
         AbstractDto::FILTER_PROVIDED,
@@ -369,7 +369,7 @@ public function updatePreferences(
 }
 ```
 
-若改成 `#[Param] SettingsDto $settings`，缺键时自动创建，显式 `null` 则绑定失败。自动创建和提交 `{"settings":{}}` 得到的子对象均没有提交键。两者调用 `toArray()` 都会导出默认语言和通知设置，直接写库可能覆盖原值。上例只导出实际提交的子字段，空结果不写入。
+若改成 `#[Param(key: 'settings')] SettingsDto $settings`，缺键时自动创建，显式 `null` 则绑定失败。自动创建和提交 `{"settings":{}}` 得到的子对象均没有提交键。两者调用 `toArray()` 都会导出默认语言和通知设置，直接写库可能覆盖原值。上例只导出实际提交的子字段，空结果不写入。
 
 <a id="inheritance"></a>
 ## 继承、重写与 Trait
@@ -381,7 +381,7 @@ public function updatePreferences(
 | `extends PassageInfo`，未重写属性 | 父类字段与子类新增字段同层 | 保留原字段注解。根 DTO 的字段可分别读取查询串和表单，也可互相引用 |
 | 子类重新声明同名属性 | 该属性在当前层最多映射一次 | 只读最终声明。省略字段注解会移除该属性的请求映射 |
 | `use HasPassageId` | Trait 字段与使用它的类的字段同层 | 按所在层确定来源，与同层其他字段共享引用范围 |
-| `public PassageRef $passage` 或 `#[Param] #[ListItems(PassageRef::class)] public array $passages` | 对象或每个列表元素各有独立层级 | 子字段只读所属对象，禁止显式 `from`，同级引用限于该对象内部 |
+| `#[Param] public PassageRef $passage` 或 `#[Param] #[ListItems(PassageRef::class)] public array $passages` | 对象或每个列表元素各有独立层级 | 子字段只读所属对象，禁止显式 `from`，同级引用限于该对象内部 |
 
 ### 查询和更新共用通道编号
 
@@ -405,13 +405,13 @@ class PassageDetail extends PassageInfo
 class Passage extends AnnotationController
 {
     #[Api]
-    public function passageInfo(PassageInfo $request): void
+    public function passageInfo(#[Param] PassageInfo $request): void
     {
         $this->showPassage($request->passageId);
     }
 
     #[Api(allowMethod: HttpMethod::POST)]
-    public function update(PassageDetail $request): void
+    public function update(#[Param] PassageDetail $request): void
     {
         $changes = $request->toArray(AbstractDto::FILTER_PROVIDED, only: ['content']);
         $this->updatePassage($request->passageId, $changes);
@@ -536,7 +536,7 @@ class UpdateMerchant extends AbstractDto
 class MerchantUpdates extends AnnotationController
 {
     #[Api(allowMethod: HttpMethod::POST, paramFrom: ParamFrom::JSON)]
-    public function update(UpdateMerchant $request): void
+    public function update(#[Param] UpdateMerchant $request): void
     {
         $changes = $request->toArray(
             filter: AbstractDto::FILTER_PROVIDED,
@@ -743,7 +743,7 @@ class UpdateMerchantRequest extends AbstractDto
 class MerchantSettings extends AdminBase
 {
     #[Api(allowMethod: HttpMethod::POST, paramFrom: ParamFrom::JSON)]
-    public function update(UpdateMerchantRequest $request): void
+    public function update(#[Param] UpdateMerchantRequest $request): void
     {
         $changes = $request->toArray(
             filter: AbstractDto::FILTER_PROVIDED,

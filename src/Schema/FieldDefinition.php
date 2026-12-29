@@ -223,7 +223,7 @@ final readonly class FieldDefinition
         return $value instanceof UploadFile ? $value : throw new ConversionFailure('type.object');
     }
 
-    public function assertList(mixed $value): void
+    private function assertList(mixed $value): void
     {
         if (!is_array($value) || !array_is_list($value)) {
             throw new ConversionFailure('type.list');

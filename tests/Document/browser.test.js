@@ -291,13 +291,36 @@ async function checkPage() {
     fill('POST · columns', '["id","name"]');
     await find('.debug .primary').onclick();
     checks.formArray = sent.init.body.get('columns[0]') === 'id' && sent.init.body.get('columns[1]') === 'name';
+    open('searchOrders');
+    checks.flattenedRoots = fields() === 'page,X-Shop,id,filter,filter.id,note'
+        && all('.request .source').map(n => n.textContent).join() === 'GET,HEADER,JSON,GET → JSON,随父级,JSON';
+    find('.try-open').click();
+    const parentGuide = find('[aria-label="GET · filter"]').closest('.control').textContent;
+    const nestedGuide = find('[aria-label="GET · filter.id"]').closest('.control').textContent;
+    checks.objectPriority = parentGuide.includes('GET → JSON') && parentGuide.includes('不跨来源合并')
+        && !nestedGuide.includes('→') && !nestedGuide.includes('首个存在');
+    const shop = find('input[aria-label="HEADER · X-Shop"]');
+    shop.value = '22';
+    shop.dispatchEvent(new Event('input'));
+    fill('GET · page', '3');
+    fill('JSON · id', '7');
+    fill('JSON · filter.id', '9');
+    await find('.debug .primary').onclick();
+    checks.mixedPayload = sent.url.search === '?page=3' && sent.init.headers.get('X-Shop') === '22'
+        && sent.init.body === '{"id":"7","filter":{"id":"9"}}';
     open('saveFilter');
     find('.try-open').click();
     fill('JSON · filter', '{"id":7}');
-    fill('JSON · settings', '{"compact":false}');
+    const settings = '{"compact":false,"amount":0.0,"items":[{"qty":1e0,"price":1.20}]}';
+    fill('JSON · settings', settings);
     await find('.debug .primary').onclick();
     const data = JSON.parse(sent.init.body);
     checks.jsonObject = data.filter.id === 7 && data.settings.compact === false;
+    checks.jsonNumbers = sent.init.body.includes('"settings":' + settings);
+    sent = null;
+    fill('JSON · settings', '{"id":9007199254740993}');
+    await find('.debug .primary').onclick();
+    checks.unsafeJson = !sent && find('.try-result').textContent.includes('安全整数');
     const settingsFormat = find('select[aria-label="JSON · settings 格式"]');
     settingsFormat.value = '文本';
     settingsFormat.dispatchEvent(new Event('change'));
@@ -410,7 +433,8 @@ test('desktop Chrome renders the standalone document and switches actions', asyn
     const chrome = process.env.CHROME_BIN || (process.platform === 'darwin'
         ? '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' : 'google-chrome');
     const dir = mkdtempSync(join(tmpdir(), 'annotation-doc-'));
-    t.after(() => rmSync(dir, {recursive: true, force: true}));
+    // Chrome helpers may finish writing the temporary profile after the browser exits.
+    t.after(() => rmSync(dir, {recursive: true, force: true, maxRetries: 3}));
     const html = execFileSync('php', ['-r', String.raw`
         require 'vendor/autoload.php';
         use EasySwoole\HttpAnnotation\Bean\Description\Markdown;

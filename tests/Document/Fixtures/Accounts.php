@@ -31,7 +31,7 @@ abstract class AccountBase extends AnnotationController
 final class Accounts extends AccountBase
 {
     #[OnRequest(order: 10)]
-    protected function checkTenant(Tenant $tenant): bool
+    protected function checkTenant(#[Param] Tenant $tenant): bool
     {
         return true;
     }
@@ -60,6 +60,15 @@ final class FilterInput extends AbstractDto
     public int $id;
 }
 
+final class SearchPage extends AbstractDto
+{
+    #[Param]
+    public int $page = 1;
+
+    #[Param(ParamFrom::HEADER, 'X-Shop')]
+    public int $shop;
+}
+
 // The child controller above is discovered before its parent directory.
 #[ApiGroup('后台', description: '后台公共说明')]
 final class Dashboard extends AnnotationController
@@ -79,14 +88,22 @@ final class Dashboard extends AnnotationController
 
     #[Api(HttpMethod::POST, ParamFrom::JSON)]
     public function saveFilter(
-        #[Param] FilterInput $filter,
+        #[Param(key: 'filter')] FilterInput $filter,
         #[Param(treatAsMissing: [''])] ?array $settings = null,
+    ): void {}
+
+    #[Api(HttpMethod::POST, ParamFrom::JSON)]
+    public function searchOrders(
+        #[Param(ParamFrom::GET)] SearchPage $pagination,
+        #[Param] FilterInput $order,
+        #[Param([ParamFrom::GET, ParamFrom::JSON], key: 'filter')] FilterInput $choice,
+        #[Param] ?string $note = null,
     ): void {}
 
     #[Api(HttpMethod::POST)]
     public function filter(
         #[Param(ParamFrom::ROUTE)] int $id,
-        #[Param([ParamFrom::COOKIE, ParamFrom::GET, ParamFrom::POST], preHandler: 'json_decode')]
+        #[Param([ParamFrom::COOKIE, ParamFrom::GET, ParamFrom::POST], key: 'filter', preHandler: 'json_decode')]
         #[ParamDoc('筛选条件')] FilterInput $filter,
     ): void {}
 }

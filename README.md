@@ -28,9 +28,39 @@
 - **接口文档**　[项目、分组与接口说明](docs/guide/reference.md#description) · [必填判断与空正文](docs/rfc/document.md#request) · [响应字段类型、说明与示例](docs/guide/document.md#response-fields) · [响应结构](docs/rfc/document.md#response) · [在线调试](docs/guide/reference.md#debug)
 - **遇到问题**　[安装与启动](docs/guide/faq.md) · [HTTP 错误码](docs/guide/faq.md#api) · [文档与调试](docs/guide/faq.md#docs)
 
-## 读取单值或多值请求头
+## 一个字段还是整个 DTO
 
-`#[Param(from: ParamFrom::HEADER, key: 'X-Tag')]` 按 PHP 类型读取同名请求头。收到两行 `X-Tag: red` 和 `X-Tag: blue` 时，`?string $tag = null` 得到 `'red'`，`?array $tags = null` 得到 `['red', 'blue']`。没传时两种声明都使用默认值 `null`。一行 `X-Tag: red,blue` 只算一个值。
+`#[Api]` 和 `#[OnRequest]` 的每个形参都要写 `#[Param]`。普通字段默认使用形参名。**DTO 形参省略 `key` 时直接读顶层字段，指定 `key` 才读取对应的嵌套对象。**
+
+假设 `OrderDto` 声明了 `#[Param] public string $title;`，接口默认读取 JSON。
+
+| 形参 | 客户端提交 |
+| --- | --- |
+| `#[Param] string $title` | `{"title":"新订单"}` |
+| `#[Param] OrderDto $order` | `{"title":"新订单"}` |
+| `#[Param(key: 'order')] OrderDto $order` | `{"order":{"title":"新订单"}}` |
+
+可以把查询参数和根 DTO 放在同一个方法里。例如 `POST /order/update?id=7` 携带 `{"title":"新订单"}`。
+
+```php
+#[Api(HttpMethod::POST, ParamFrom::JSON)]
+public function update(
+    #[Param(from: ParamFrom::GET)] int $id,
+    #[Param] OrderDto $order,
+): void {
+    $this->writeJson(200, ['id' => $id, 'title' => $order->title]);
+}
+```
+
+同一个方法可以接收多个根 DTO。给根 DTO 写 `from` 可指定这组字段的默认来源。属性自己的 `from` 优先。DTO **属性**始终对应一个字段，例如 `#[Param] public AddressDto $address;` 读取 `address` 内部的数据。详见[混合形参示例](docs/rfc/controller.md#signature)。
+
+**升级已有 5.x 代码时**，给原先无注解的根 DTO 形参补 `#[Param]`。原先用 `#[Param] OrderDto $order` 接收嵌套对象的地方要补 `key: 'order'`，否则读取层级会改变。重新生成 HTML 后再调试。
+
+## 读取表单和请求头
+
+**表单。** `#[Param(from: ParamFrom::POST)]` 只读取 HTTP 组件已经解析的表单字段。即使请求方法是 POST，发送 `{"id":42}` 这样的 JSON 正文也应使用 `ParamFrom::JSON`。表单字段没取到时，先检查 `$this->request()->getParsedBody()` 中是否有这个键。详见[来源选择与读取顺序](docs/rfc/sources.md#priority)。
+
+**请求头。** `#[Param(from: ParamFrom::HEADER, key: 'X-Tag')]` 按 PHP 类型读取同名请求头。收到两行 `X-Tag: red` 和 `X-Tag: blue` 时，`?string $tag = null` 得到 `'red'`，`?array $tags = null` 得到 `['red', 'blue']`。没传时两种声明都使用默认值 `null`。一行 `X-Tag: red,blue` 只算一个值。
 
 数组字段的 `preHandler` 一次接收全部值。需要整数列表时，加上 `#[ListItems(ParamType::INT)]` 即可逐项转换。详见[多值请求头、逐项校验与 curl 示例](docs/guide/reference.md#headers)。
 
@@ -56,6 +86,8 @@ try {
 跨字段规则用 PHP 名声明，例如 `new GreaterThanField('minPrice')`。若 `$minPrice` 映射到 `min_price`，HTTP 校验失败时 `$e->ruleParams['field']` 为 `min_price`，业务数组调用 `SomeDto::validate()` 时仍为 `minPrice`。详见[跨字段错误提示](docs/guide/messages.md#references)。
 
 生成文档时，用 `$config->setRuleDescriptions(ChineseMap::RULES)` [单独设置规则说明](docs/guide/messages.md#rules)。这个设置不影响接口返回的消息。
+
+在[自定义验证器](docs/rfc/validation.md#custom-rules)中，若错误消息和文档说明都用 `{status}` 表示订单状态码，可声明 `public readonly int $status`，在构造器中用 `$this->status = $status->value;` 保存传入的[订单状态枚举](docs/rfc/binding.md#conversion)的底层值。传入 `OrderStatus::Paid` 时，两处都显示 `1`。若直接保存枚举对象，文档会显示 `OrderStatus::Paid`，但异常的 `ruleParams` 会省略 `status`，错误消息中的 `{status}` 会原样保留。
 
 ## 组件开发
 

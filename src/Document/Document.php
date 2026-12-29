@@ -179,7 +179,8 @@ final class Document
         return strtr(file_get_contents(__DIR__ . '/doc.tpl'), [
             '{{title}}' => htmlspecialchars($doc->projectName ?? 'API 文档', ENT_QUOTES, 'UTF-8'),
             '{{styles}}' => file_get_contents(__DIR__ . '/assets/doc.css'),
-            '{{script}}' => file_get_contents(__DIR__ . '/assets/try-response.js') . "\n"
+            '{{script}}' => file_get_contents(__DIR__ . '/assets/try-request.js') . "\n"
+                . file_get_contents(__DIR__ . '/assets/try-response.js') . "\n"
                 . file_get_contents(__DIR__ . '/assets/doc.js'),
             '{{data}}' => json_encode(compact('doc', 'markdown', 'exampleParams'), JSON_UNESCAPED_UNICODE | JSON_HEX_TAG
                 | JSON_PRESERVE_ZERO_FRACTION | JSON_THROW_ON_ERROR),

@@ -79,7 +79,7 @@ flowchart TD
     CS --> A["每个 action 的 ActionDefinition"]
     A --> M["前置方法与 action 的 MethodDefinition"]
     M -->|普通形参| F["FieldScanner 解析字段"]
-    M -->|根 DTO| DS["DtoSchema::get"]
+    M -->|无 key 的 DTO 形参| DS["DtoSchema::get"]
     Other["直接构造或校验 DTO"] --> DS
     DS --> F
     F --> FD["FieldDefinition 类型、默认值与规则组"]
@@ -92,10 +92,12 @@ HTTP 已经选定具体控制器，首次使用时扫描该类的全部运行时
 | --- | --- | --- |
 | [ControllerSchema](src/Schema/ControllerSchema.php) | 类级 `PreCall`、实际可调用的 API | 控制器按 action 名查找 |
 | [ActionDefinition](src/Schema/ActionDefinition.php) | API、有效前置方法、方法级 `PreCall`、合并后的请求体来源 | 分发、来源冲突检查与文档 |
-| [MethodDefinition](src/Schema/MethodDefinition.php) | 方法名、字段集合、是否组装根 DTO | 绑定器决定如何生成形参列表 |
+| [MethodDefinition](src/Schema/MethodDefinition.php) | `parameters` 按形参名和签名顺序保存 `FieldDefinition` 或 [RootDtoDefinition](src/Schema/RootDtoDefinition.php)。`fields` 只含普通字段 | 普通字段共享同级引用，根 DTO 各有自己的类名和生效字段 |
 | [FieldDefinition](src/Schema/FieldDefinition.php) | PHP 名、外部键、类型、来源、默认值、列表项与规则 | 取值、转换、校验、文档说明 |
 
-**为什么 DTO 的默认来源要到方法上才能确定？** 同一个分页 DTO 可以在查询接口读 GET，在导出接口读 JSON。`DtoSchema` 保存类本身的字段。控制器解析方法时，`withSources()` 只为需要补齐来源的字段产生新定义，复用已准备的默认值和规则组。后扫描的接口不会改掉先前接口的来源。
+**同一份 DTO 如何复用？** 扫描时先识别 `Param` 的原始 `key`，再给普通字段补默认名。仅无 `key` 的 DTO 形参直接展开顶层。按字段 `from`、根 DTO 的 `from`、当前方法 `paramFrom` 的顺序选第一份已指定的配置。只有 GET/HEAD action 最后可默认读 GET。`withSources()` 只替换缺少来源的字段定义，复用已准备的默认值和规则组。`DtoSchema` 保留原声明。即使一个方法两次接收同一 DTO，也可以各自读查询串和 JSON。
+
+`MethodDefinition::requestFields()` 按签名展开实际顶层字段，供来源冲突检查和正文汇总使用。扫描诊断保留形参名，例如 `first.id`、`second.id`。绑定错误和请求文档使用客户端实际键，不添加根 DTO 形参名。
 
 继承和 Trait 参与当前 DTO 的同一层字段发现。子类重声明属性，以最终可见声明为准，去掉 `#[Param]` 会取消该属性的绑定。嵌套 DTO 处在父字段的值内部，HTTP 绑定时不能再为子字段另选请求来源。请求 DTO 的递归声明在扫描时拒绝。
 
@@ -195,18 +197,18 @@ flowchart TD
 
 参数绑定、文件上传、XML 解析和文档规则说明共用 [FieldDefinition::appendKey()](src/Schema/FieldDefinition.php)。调用方确定来源、键和列表下标，`appendKey()` 只把一个字面键接到已有路径上。这样 XML 动态节点也能使用同一规则，输入解析和文档生成无需调用绑定器。取值始终使用原始键。
 
-普通键用点连接，如 `items[0].price`。空键或包含 `.`、`[`、`]` 的键用方括号包住 JSON 字符串，如 `items[0]["price.tax/rate"]`。[文档页](src/Document/assets/doc.js) 的 `joinPath()` 遵循同一约定。路径和异常模板中的 JSON 值保留中文与斜杠，`{fields}` 仍显示为 JSON 数组。详见 [RFC · 字段路径](docs/rfc/sources.md#keys)。
+普通键用点连接，如 `items[0].price`。空键或包含 `.`、`[`、`]` 的键用方括号包住 JSON 字符串，如 `items[0]["price.tax/rate"]`。文档字段表与调试请求共用 [joinPath()](src/Document/assets/try-request.js)，遵循同一约定。路径和异常模板中的 JSON 值保留中文与斜杠，`{fields}` 仍显示为 JSON 数组。详见 [RFC · 字段路径](docs/rfc/sources.md#keys)。
 
 <a id="binding"></a>
 ## 5. 为什么字段要分三轮处理
 
-`#[Api]` 与 `#[OnRequest]` 都允许无参、普通形参或根 DTO 三种签名。普通形参逐个标注 `#[Param]`，其中可以包含代表某个字段的嵌套 DTO。根 DTO 独占一个非可空、无默认值的形参，形参上省略 `#[Param]`，它的属性直接对应请求顶层字段。
+`#[Api]` 与 `#[OnRequest]` 共用形参规则。扫描时每个形参都须声明 `#[Param]`。无 `key` 的 DTO 形参交付一个独立的根 DTO。其余参数（含有 `key` 的 DTO、列表和文件）是普通字段。DTO 属性无论类型都只表示本层字段。
 
 [ArgumentBinder](src/Binding/ArgumentBinder.php) 按取值方式分为两个入口，共用 `bindFields()`。
 
 | 入口 | 字段定义和输入 | 交付方式 |
 | --- | --- | --- |
-| `arguments()` | HTTP 普通形参和根 DTO 使用 `MethodDefinition::$fields`，保留方法的 `paramFrom` 和字段显式来源。顶层从 `RequestInput` 取值 | 普通形参按签名顺序提取 `deliveredValue`，保留 `null`、`false` 等值的位置。根 DTO 用整组字段状态构造一个实例 |
+| `arguments()` | 按 `MethodDefinition::$parameters` 遍历。首次遇到普通字段时一次绑定全部普通字段，允许跨过 DTO 引用后面的普通字段。遇到根 DTO 时单独绑定其属性 | 按签名顺序取普通字段的 `deliveredValue` 或构造根 DTO，保留 `null`、`false` 和原位置。无参直接得到空列表 |
 | `bindDto()` | `validateDto()` 传入业务数组，嵌套对象和 DTO 列表项传入当前对象。统一用 `DtoSchema::get()` 取字段定义 | 本层绑定成功后构造 DTO，嵌套时保留来源和路径前缀 |
 
 `bindDto()` 只将当前层的 `stdClass` 转成数组一次。`bindFields()` 和 `prepareField()` 接收 `?array $input`。`null` 表示从 HTTP 取值，`[]` 表示本层没有键，例如自动创建子对象时。绑定子 DTO 始终使用准备阶段保留的输入，下层对象仍能以原始形态传给 `preHandler` 和容器检查。这样即使父层规则已读取递归展开的数组，子层仍能区分 `{}` 和 `[]`。
@@ -240,7 +242,9 @@ flowchart TD
 
 普通形参按位置交付，不额外创建根 DTO 或顶层提交集合。其中的 DTO 字段仍按各自实例登记提交状态。
 
-普通标量通常可以复用同一个值。对象和数组按需生成校验视图。归一化时只递归处理数组和 `stdClass`，保留标量值和数组键。`containerType()` 从准备值判断容器形态，使 JSON 的 `{}` 和 `[]` 转成相同 PHP 空数组后仍能区分。
+普通标量通常可以复用同一个值。对象和数组按需生成校验视图。`containerType()` 从准备值判断容器形态，使 JSON 的 `{}` 和 `[]` 转成相同 PHP 空数组后仍能区分。
+
+`FieldValue::normalizeArray()` 递归将 `stdClass` 转为数组，保留原有数组键和标量值。仅当转换结果与原值严格不同时才写回父数组，避免对纯 PHP 数组触发写时复制。[嵌套数组测试](tests/Binding/DtoTest.php) 同时检查转换结果和原始输入的独立性。
 
 枚举列表的 `FieldValue` 引用字段定义，首次读取整列校验值时才调用 `enumValues()`，结果只留在本次绑定。判空和计数只看容器，元素规则直接取当前成员的底层值。交付标量与枚举列表时复用准备值，无元素类型的列表复用校验值。只有 DTO 列表逐项绑定并组装新列表。
 
@@ -391,7 +395,7 @@ XML 文档树属于当前 `RequestInput`，libxml 的错误缓冲区则可能由
 <a id="document"></a>
 ## 8. 文档如何复用运行时声明
 
-[Document::scan()](src/Document/Document.php) 从指定目录发现带 `#[ApiGroup]` 的具体控制器。文档只读实际分发使用的 action 定义，因此继承的鉴权参数、接口豁免和默认来源都可以反映到请求说明中。生成文档时不调用鉴权、预处理、校验或业务方法。
+[Document::scan()](src/Document/Document.php) 从指定目录发现带 `#[ApiGroup]` 的具体控制器。`RequestSchema` 按生效的前置方法及 action 的签名顺序展开根 DTO，分别用各自的同级字段解释规则和读取 `ParamDoc`。普通形参即使分隔在根 DTO 两侧也共享引用范围。文档和调试页使用实际外部键，嵌套对象及列表的子字段跟随父级来源。生成文档不执行鉴权、预处理、校验或业务方法。
 
 ```mermaid
 flowchart TD
@@ -419,7 +423,11 @@ flowchart TD
 
 [Document::scan()](src/Document/Document.php) 按具体控制器读取分组，跳过没有生效 action 的控制器。局部 `$groups` 以完整分组名为键，在解析该组说明和接口文档前检查冲突。已收录的 `GroupDto::controller` 可直接定位另一方。返回前用 `array_values()` 恢复列表，文档 DTO 不存菜单树，运行时不维护分组注册表。
 
-[doc.js](src/Document/assets/doc.js) 加载时用一个 `Map` 索引项目说明、分组说明和接口详情。链接取自页面类型、完整分组名和方法名，详见[导航约定](docs/rfc/document.md#navigation)。`navigation()` 只构造和过滤侧栏，按点号创建目录。分组说明插在目录标题后，直属接口排在子目录前。`page()` 根据 Hash 选择页面，说明页共用 `renderDescription()`，只有 `renderApi()` 创建调试窗口。切换页面会关闭正在使用的调试窗口，搜索不会重新渲染正文。
+[doc.js](src/Document/assets/doc.js) 加载时用一个 `Map` 索引项目说明、分组说明和接口详情。链接取自页面类型、完整分组名和方法名，详见[导航约定](docs/rfc/document.md#navigation)。`navigation()` 只构造和过滤侧栏，按点号创建目录。分组说明插在目录标题后，直属接口排在子目录前。`page()` 根据 Hash 选择页面，说明页共用 `renderDescription()`。搜索只过滤侧栏，不重新渲染正文。
+
+`renderApi()` 通过 `debugButton()` 在接口标题旁添加“立即尝试”按钮。首次点击才调用 `createDebugDialog()` 创建调试窗口。同一接口内关闭再打开会复用窗口并保留输入。切换页面时，`page()` 关闭已打开的窗口，替换正文时一并移除窗口。调试输入中只有项目地址跨接口保留。
+
+`Document::scan2Html()` 将三个脚本按顺序内联到同一份 HTML 中。[try-request.js](src/Document/assets/try-request.js) 负责 URL、请求头和正文构造，[try-response.js](src/Document/assets/try-response.js) 负责响应展示和文件下载。[doc.js](src/Document/assets/doc.js) 负责页面交互、发送请求、超时和取消。[请求构造测试](tests/Document/request.test.js) 可独立加载调试脚本，无需初始化页面。
 
 ### 路由和文档路径为什么要分开
 

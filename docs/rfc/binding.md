@@ -13,7 +13,7 @@
 
 [Param](../../src/Attributes/Param.php) · [ListItems](../../src/Attributes/ListItems.php) · [ParamDoc](../../src/Attributes/ParamDoc.php)
 
-运行时只从 `#[Param]` 建立字段，`#[ListItems]` 与 XML 标记缺少 `#[Param]` 时扫描报 `Annotation`。`#[ParamDoc]` 只在生成文档时读取，单独标在辅助属性上不会把它加入映射或文档，也不能补足普通形参缺少的 `#[Param]`。唯一的根 DTO 形参本身没有对应的字段，说明写在其映射属性上。5.x 移除公开的 `ObjectParam`、`Param::type`、`Param::value`、`ignoreAction` 和 `ignorePassArgWhenNotSet`。前置方法的豁免见[接口豁免](controller.md#exemptions)。
+运行时只从 `#[Param]` 建立字段，`#[ListItems]` 与 XML 标记缺少 `#[Param]` 时扫描报 `Annotation`。`#[ParamDoc]` 只在生成文档时读取，单独标在辅助属性上不会把它加入映射或文档，也不能补足形参缺少的 `#[Param]`。根 DTO 形参本身没有对应的字段，说明写在其映射属性上。5.x 移除公开的 `ObjectParam`、`Param::type`、`Param::value`、`ignoreAction` 和 `ignorePassArgWhenNotSet`。前置方法的豁免见[接口豁免](controller.md#exemptions)。
 
 ### 常用字段声明
 
@@ -23,7 +23,7 @@
 | `#[Param] public string $name` | 按[类型转换](#conversion)转换字符串，拒绝布尔值 |
 | `#[Param(preHandler: 'trim')] string $name` | 命中非 `null` 值时先去除首尾空白，处理器的调用与失败见[字段预处理](#handler) |
 | `#[Param] public array $extra` | 普通数组，允许关联数组 |
-| `#[Param] AddressDto $address` 或 `#[Param] public AddressDto $address` | 从 `address` 读取一个嵌套对象 |
+| `#[Param(key: 'address')] AddressDto $address` 或 `#[Param] public AddressDto $address` | 从 `address` 读取一个嵌套对象 |
 | `#[Param] public ?AddressDto $address` | 可空嵌套 DTO |
 | `#[Param] #[ListItems] public array $items` | 连续列表 |
 | `#[Param] #[ListItems(UserDto::class)] public array $users` | DTO 列表 |
@@ -32,10 +32,10 @@
 <a id="objects"></a>
 ## 普通字段与嵌套对象
 
-HTTP 绑定时，普通形参和根 DTO 的 `#[Param]` 属性先按[请求来源](sources.md#defaults)确定来源，再判断 PHP 声明类型。两者共用以下交付规则。
+HTTP 绑定时，普通形参和根 DTO 的 `#[Param]` 属性按[请求来源](sources.md#defaults)取值，按声明类型转换。两者共用以下交付规则。
 
 1. `FILE` 字段直接接收上传文件实例，仍须满足声明类型和显式校验规则。缺失时不自动创建文件。
-2. 其他来源的标量和普通数组按声明类型处理。具体 `BackedEnum` 按[类型转换](#conversion)作为单值转换，不展开子字段，也不在缺键时自动创建。普通形参和 DTO 属性声明为具体请求 DTO 时，从字段的外部键读取对象，按[DTO](dto.md#fields)递归绑定。`ListItems::$type` 指定的元素 DTO 逐项绑定。两种情况下子字段均不得显式指定 `from`。
+2. 其他来源的标量和普通数组按声明类型处理。具体 `BackedEnum` 按[类型转换](#conversion)作为单值转换，不展开子字段，也不在缺键时自动创建。带 `key` 的形参和映射属性声明为具体请求 DTO 时，从字段的外部键读取对象，按[DTO](dto.md#fields)递归绑定。`ListItems::$type` 指定的元素 DTO 逐项绑定。两种情况下子字段均不得显式指定 `from`。
 3. 需要框架从外部输入构造对象时，接口（包括 `BackedEnum` 本身）、抽象类、无底层值的枚举、`DateTimeInterface` 及其实现类、没有有效请求字段的普通类均在扫描时抛出 `Annotation`，指出字段路径、目标类及原因。这些场景可先接收标量，再由业务代码映射。
 
 ```php
@@ -66,7 +66,7 @@ class CreateUserRequest extends AbstractDto
 
 上例只提交 `{"name":"张三"}` 时，`address` 保持 `null`。`settings` 在字段规则通过后按空对象绑定，生成独立的 `SettingsDto`，`language` 为 `'zh-CN'`。如另有 `Required`、`NotEmpty` 等拒绝缺失的约束，先报字段错误。子字段缺少必填值也会导致绑定失败。
 
-下表中的 `settings` 既可为上例的属性，也可为 `#[Param] SettingsDto $settings` 形参。两者共用准备、同级引用、校验与交付流程。最后一列只适用于有父 DTO 的情形。
+下表中的 `settings` 既可为上例的属性，也可为 `#[Param(key: 'settings')] SettingsDto $settings` 形参。两者共用准备、同级引用、校验与交付流程。最后一列只适用于有父 DTO 的情形。
 
 | 输入 | `fieldMissing` | `hasSet` | 同级规则读取的值 | 最终交付 | `FILTER_PROVIDED` |
 | --- | --- | --- | --- | --- | --- |
@@ -615,9 +615,9 @@ class EditNote extends AbstractDto
 | 普通 `array $ids` 收到 JSON `{}`，显式声明 `IsList` | 准备成功，业务校验失败，`ruleClass` 为 `IsList::class` |
 | `#[Param(validate: [new NotEmpty()])] #[ListItems]`，输入 `{}` 或 `{"0":"bad"}` | 在列表字段报告结构错误，不转换元素，不执行 `NotEmpty` |
 | 同一字段输入 `[]` | 列表形态合法，`ruleClass` 为 `NotEmpty::class` |
-| `#[Param] SettingsDto $settings` 收到 `[]` 或字符串 | 在 `settings` 报结构错误。若声明 `treatAsNull: [[]]` 且收到空列表，则先按显式 `null` 处理 |
-| `#[Param] SettingsDto $settings` 收到 `{}` 或缺键 | 本层规则通过后才进入子字段。缺键时自动创建，提交空对象时 `fieldMissing` 为 `false`，仅父 DTO 登记 `settings` |
-| `#[Param(validate: [new Required()])] ?SettingsDto $settings` 显式提交 `null` | 保留 `null` 参加校验，报告 `Required` 失败 |
+| `#[Param(key: 'settings')] SettingsDto $settings` 收到 `[]` 或字符串 | 在 `settings` 报结构错误。若声明 `treatAsNull: [[]]` 且收到空列表，则先按显式 `null` 处理 |
+| `#[Param(key: 'settings')] SettingsDto $settings` 收到 `{}` 或缺键 | 本层规则通过后才进入子字段。缺键时自动创建，提交空对象时 `fieldMissing` 为 `false`，仅父 DTO 登记 `settings` |
+| `#[Param(key: 'settings', validate: [new Required()])] ?SettingsDto $settings` 显式提交 `null` | 保留 `null` 参加校验，报告 `Required` 失败 |
 | `#[Param] #[ListItems(UserDto::class)] array $users` 收到 `[123]` | 本层列表合法，列表规则通过后在 `users[0]` 报元素结构错误 |
 
 [批量订单验收](../../tests/Binding/HttpTest.php)使用同一个 `OrderBatch` 检查两个入口。HTTP 方法默认读 JSON，`tenant` 显式读 GET 的 `tenant_id`，`rows` 映射 `orders`，商品的 `productId` 映射 `id`。
@@ -685,7 +685,7 @@ class LimitRequest extends AbstractDto
 <a id="errors"></a>
 ## 交付保证与错误消息
 
-调用方法前，每个形参都必须有值，所有层级的 DTO 映射属性都必须已初始化。未映射属性由业务管理。下表均为 `#[Param]` 形参或映射属性，假设没有额外业务规则。根 DTO 自身不对应输入键。普通数组和列表共用缺键与可空规则，列表另须满足[列表与普通数组](#lists)的结构和元素约束。
+调用方法前，每个形参都必须有值，所有层级的 DTO 映射属性都必须已初始化。未映射属性由业务管理。下表均为 `#[Param]` 形参或映射属性（嵌套 DTO 形参显式指定 `key`），假设没有额外业务规则。根 DTO 自身不对应输入键。普通数组和列表共用缺键与可空规则，列表另须满足[列表与普通数组](#lists)的结构和元素约束。
 
 | 字段声明 | 缺键 | 显式 `null` |
 | --- | --- | --- |
@@ -693,8 +693,8 @@ class LimitRequest extends AbstractDto
 | `?string $name` 或 `?array $items` | `null` | `null` |
 | `string $name = 'abc'` 或 `array $items = []` | 声明的默认值 | 参数异常 |
 | `?string $name = 'abc'` 或 `?array $items = []` | 声明的默认值 | `null` |
-| `SettingsDto $settings` | 按[嵌套对象](#objects)自动创建，子字段仍须合法 | 参数异常 |
-| `?SettingsDto $settings` | `null` | `null` |
+| `#[Param(key: 'settings')] SettingsDto $settings` | 按[嵌套对象](#objects)自动创建，子字段仍须合法 | 参数异常 |
+| `#[Param(key: 'settings')] ?SettingsDto $settings` | `null` | `null` |
 
 [绑定顺序](#order)准备成功后，先执行字段规则，再检查最终交付要求。可空对象或列表的值为 `null` 且字段规则允许时直接交付，无需展开。非可空声明不会隐式增加 `Required`。显式 `Required` 仍可拒绝有默认值或能自动创建的缺失字段。
 

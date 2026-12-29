@@ -76,6 +76,8 @@ curl -i 'http://127.0.0.1:9501/order/detail?id=0'
 | `GET /order/detail?id=0` | 422，`rule.Min` | 整数转换成功，但小于 1 |
 | `POST /order/detail?id=42` | 405 | 当前方法只接受 GET |
 
+**订单编号很长时怎么处理？** 如果编号只用来标识订单，可以用 `string` 接收，配合 `AllDigital()` 和 `MaxLength(20)` 检查是否为最多 20 位的数字串，保留前导零。只有需要比较大小时才使用[数值比较规则](../rfc/validation.md#number)。纯整数字符串超出 PHP 整数范围时，即使是 `Min(0)` 也会失败。需要精确比较超大整数时请使用[自定义验证器](../rfc/validation.md#custom-rules)。
+
 ## 3.3 区分可空、必填和跳过校验
 
 | 写法 | 含义 |

@@ -15,7 +15,7 @@
 class CacheController extends AnnotationController
 {
     #[Api]
-    public function info(CacheInfoRequest $request): void
+    public function info(#[Param] CacheInfoRequest $request): void
     {
     }
 
@@ -47,13 +47,18 @@ class CacheController extends AnnotationController
 <a id="signature"></a>
 ## 普通形参与根 DTO
 
-`#[Api]` 和 `#[OnRequest]` 共用以下签名规则。每个方法独立判定。无参直接调用。有参时，所有形参均标注 `#[Param]` 就按形参模式绑定。DTO 模式仅接受一个未标注 `#[Param]` 的根 DTO。
+`#[Api]` 和 `#[OnRequest]` 的每个形参都必须有一个 `#[Param]`。可以无参，也可以任意组合普通字段、根 DTO 和嵌套对象。按签名顺序交付。形参不支持引用、变长参数、交叉类型或多类型联合。
 
-| 形式 | 声明示例 | 交付 |
-| --- | --- | --- |
-| 无参数 | `version()` | 空参数列表 |
-| 形参模式 | `detail(#[Param] int $id)` | 按声明顺序传递每个字段的最终值 |
-| DTO 模式 | `create(CreateUserRequest $request)` | 一个已完成校验和初始化的根 DTO |
+| 形参 | 绑定方式 |
+| --- | --- |
+| `#[Param] int $id` | 从顶层读 `id`。普通字段省略 `key` 时使用形参名 |
+| `#[Param] SettingsDto $settings` | 根 DTO。直接读 `{"notification":false}`，请求中没有 `settings` 这一层 |
+| `#[Param(key: 'settings')] SettingsDto $settings` | 对象字段。只读 `{"settings":{"notification":false}}` 中的 `settings` |
+| `#[Param] #[ListItems(SettingsDto::class)] array $items` | 数组字段。读取 `items`，逐项绑定 |
+
+**仅当形参是 `AbstractDto` 的子类且 `key === null` 时，按根 DTO 处理。** 根 DTO 须具体、非可空、无默认值，只接受 `from` 作为局部默认来源。字段预处理、空值策略、校验、列表和 XML 标记写在实际字段上。改动 `from` 或形参顺序不改变输入层级。DTO 属性始终是字段，省略 `key` 时用属性名，详见[对象规则](binding.md#objects)。
+
+普通形参支持 `string`、`int`、`float`、`bool`、`array`、具体 `BackedEnum`、带 `key` 的 DTO、显式 `FILE` 来源的 `UploadFile` 及以上类型的可空形式。`#[ListItems]` 只用于数组。见[表单与文件上传](sources.md#mixed)。
 
 ```php
 #[Api(allowMethod: HttpMethod::POST, paramFrom: ParamFrom::POST)]
@@ -72,30 +77,52 @@ public function search(
 }
 ```
 
-- **形参模式**要求每个形参显式声明一个 `#[Param]`。支持 `string`、`int`、`float`、`bool`、`array`、具体 `BackedEnum`、具体请求 DTO 及其可空形式。单个 DTO 读取一个嵌套对象，可与其他字段或同类型的 DTO 并列。数组附加 `#[ListItems]` 可限制列表结构、转换或校验元素，也可逐项构造 DTO。默认值遵循[形参顺序与默认值](#defaults)。
-- **单文件**可与上述形参按任意顺序组合。显式使用 `from: ParamFrom::FILE` 接收 `UploadFile` 或 `?UploadFile`，框架检查类型并执行显式规则。见[表单与文件上传](sources.md#mixed)。
-- **DTO 模式**要求唯一形参为具体、非可空的 `AbstractDto` 子类，不标注 `#[Param]`、`#[ListItems]` 或 XML 字段标记，不提供默认值。形参名不影响读取，根字段由 DTO 属性声明。根 DTO 不能与任何其他形参混用，`ROUTE` 和 `FILE` 也不例外。需要同时读取这些来源时可将它们声明为根 DTO 属性，见[订单更新 DTO](examples.md#dto)的订单更新。
-- 两种模式均禁止引用传递、可变参数、联合类型和交叉类型。`?T` 按可空的单一类型处理。
+### 在一个接口中使用多个根 DTO
 
-**同一个 DTO 的两种用法。** 以下为同一 POST JSON 接口的两种独立签名，`SettingsDto` 见[嵌套对象](binding.md#objects)。
+```php
+class PageDto extends AbstractDto
+{
+    #[Param]
+    public int $page = 1;
 
-| 方法签名 | 关闭通知的请求正文 | 字段路径 |
-| --- | --- | --- |
-| `save(SettingsDto $settings)` | `{"notification":false}` | `notification` |
-| `save(#[Param] SettingsDto $settings)` | `{"settings":{"notification":false}}` | `settings.notification` |
+    #[Param(from: ParamFrom::HEADER, key: 'X-Shop')]
+    public int $shopId;
+}
 
-增删 `#[Param]` 会改变请求结构。两种签名都合法，扫描器无法判断开发者是否漏写。运行时只按签名取值，不在根和子对象之间回退。形参模式可用 `key` 修改外层键名，子字段仍按各自声明读取。
+class OrderFilter extends AbstractDto
+{
+    #[Param]
+    public ?int $status = null;
+}
 
-| 拒绝的声明 | 原因 |
+class Order extends AnnotationController
+{
+    #[Api(HttpMethod::POST, ParamFrom::JSON)]
+    public function orderList(
+        #[Param(from: ParamFrom::GET)] PageDto $paging,
+        #[Param] OrderFilter $filter,
+        #[Param(key: 'settings')] ?SettingsDto $options = null,
+    ): void {
+        // $paging->page、$paging->shopId、$filter->status、$options?->notification
+    }
+}
+```
+
+`POST /order/orderList?page=3`，请求头 `X-Shop: 22`，正文 `{"status":0,"settings":{"notification":false}}`。方法得到页码 `3`、店铺编号 `22`、状态 `0` 和关闭通知的设置。省略 `settings` 时 `$options` 为 `null`。文档和错误路径使用实际的 `settings.notification`，不会生成 `paging`、`filter` 或 `options` 键。`SettingsDto` 见[嵌套对象](binding.md#objects)。
+
+普通形参共用一组同级字段，根 DTO 各自校验。禁止跨组引用。同一方法的所有顶层字段统一按[实际读取位置](sources.md#keys)查重。多个 `#[OnRequest]` 和 action 可以读取同一位置。每个方法执行到自身时才按自己的声明取值、预处理、转换和校验，后续声明不会覆盖前置方法的要求。只有[文档展示](document.md#repeated-input)采用最后一份生效声明。
+
+| 扫描拒绝的声明 | 原因 |
 | --- | --- |
-| `detail(int $id)`、`update(array $data)`、`search(#[Param] $q)` | 缺少字段注解或明确的类型 |
-| `import(#[ListItems] array $rows)`、`save(#[Param] SettingsDto $settings, int $id)` | 前者缺少 `#[Param]`，后者只标注了部分形参 |
-| `create(CreateUserRequest $dto, #[Param] int $id)`、`create(CreateUserRequest $dto, #[Param(from: ParamFrom::FILE)] UploadFile $file)` | 混合两种模式 |
-| `create(CreateUserRequest $dto, OtherRequest $other)` | 多个根 DTO |
-| `create(?CreateUserRequest $dto)`、`create(?CreateUserRequest $dto = null)` | 根 DTO 必须非可空且无默认值 |
-| `create(AbstractRequest $dto)`、`create(RequestInterface $dto)`、`create(PlainRequest $dto)` | 抽象类、接口或未继承 `AbstractDto` 的普通类 |
+| `detail(int $id)`、`create(OrderDto $dto)`、`search(#[Param] $q)` | 缺少 `#[Param]` 或明确类型 |
+| `import(#[ListItems] array $rows)` | 列表标记需要 `#[Param]` |
+| `#[Param] ?OrderDto $dto = null` | 根 DTO 无外层键，不支持可空类型或默认值。可选对象须给出 `key` |
+| `#[Param(validate: [new Required()])] OrderDto $dto` | 根 DTO 无独立原始值。`validate`、`preHandler`、`treatAsMissing`、`treatAsNull` 仅用于字段 |
+| `#[Param(from: ParamFrom::HEADER)] OrderDto $dto` | 请求头只能在具体字段上指定。默认来源范围见[来源表](sources.md#defaults) |
+| `#[Param] AbstractRequest $dto`、`#[Param] RequestInterface $dto` | 抽象类或接口无法构造 |
+| `#[Param] OrderDto $a, #[Param] OrderDto $b` 读取相同的 `JSON.id` | 同一方法中重复读取同一位置，指出 `a.id`、`b.id` 和 `JSON.id` |
 
-不合法的声明在扫描阶段抛出 `Annotation`，指出控制器、方法、形参和原因。禁止在某种模式解析失败后尝试另一种模式。
+不合法声明在扫描时抛出 `Annotation`。请求只按声明读取，缺键时不会尝试另一种层级。
 
 <a id="defaults"></a>
 ## 形参顺序与默认值
@@ -110,9 +137,9 @@ public function search(
 
 例如 `int $amount = 0` 声明 `Min(1)`，默认值类型合法，扫描通过。HTTP 绑定缺键或调用 `SomeDto::validate([])` 时仍执行 `Min(1)` 并失败。直接构造 DTO 时得到 `0` 且该字段未提交。
 
-形参模式为每个位置提供一个值，包括补入的默认值或 `null`。例如[方法签名](#signature)的 `search` 只传 `q=book`，调用参数为 `[1, 20, 'book']`。DTO 模式按 PHP 属性名组装数据并构造单个对象。没有参数时直接使用 `[]`。三个结果均可按位置展开调用，不按字段名猜测参数位置，也不向 action 追加前置参数。
+按形参出现顺序处理。首次遇到普通字段时一次绑定全部普通字段，包括后面参与同级引用的形参。遇到根 DTO 时独立绑定其全部属性，按 PHP 属性名构造实例。遇到异常立即中断。最终按签名顺序交付各位置的值，保留 `null` 和 `false`。例如 `search` 只传 `q=book` 时，调用参数为 `[1, 20, 'book']`。无参时交付 `[]`，不追加前置方法的参数。
 
-形参模式在校验时仍区分缺键和显式 `null`，业务方法只接收最终值，没有方法级提交集合。`#[Param] ?SettingsDto $settings = null` 无额外规则时，两种输入都交付 `null`。若交付了 DTO，该实例仍记录自己的子字段。需要区分外层 `settings` 是否提交时，用根 DTO 的 `hasProvided('settings')`，见[嵌套对象局部更新](dto.md#partial)。
+普通形参校验时区分缺键和显式 `null`，业务方法只接收最终值。`#[Param(key: 'settings')] ?SettingsDto $settings = null` 在两种输入下都交付 `null`。若需区分外层是否提交，将它声明为根 DTO 的属性并用 `hasProvided('settings')` 检查。见[嵌套对象局部更新](dto.md#partial)。
 
 <a id="attributes"></a>
 ## 公开注解与枚举
@@ -333,7 +360,7 @@ class OrderLookup extends AnnotationController
 {
     #[OnRequest]
     protected function checkLogin(
-        #[Param(from: ParamFrom::JSON, validate: [new Required()])]
+        #[Param(from: ParamFrom::JSON, key: 'auth', validate: [new Required()])]
         AuthDto $auth,
     ): bool {
         return $this->acceptToken($auth->token);
@@ -347,9 +374,9 @@ class OrderLookup extends AnnotationController
 }
 ```
 
-`checkLogin` 从 `auth` 读取一个对象，`token` 只从该对象取值。改成 `checkLogin(AuthDto $auth)` 时，`AuthDto` 是根 DTO。写 `#[OnRequest(paramFrom: ParamFrom::JSON)]` 时直接读顶层 `token`。只写 `#[OnRequest]` 时，`token` 自身也未声明来源，扫描失败。
+`checkLogin` 从 `auth` 读取一个对象，`token` 只从该对象取值。改成 `checkLogin(#[Param] AuthDto $auth)` 时，`AuthDto` 是根 DTO。写 `#[OnRequest(paramFrom: ParamFrom::JSON)]` 时直接读顶层 `token`。只写 `#[OnRequest]` 时，`token` 自身也未声明来源，扫描失败。
 
-### 多个前置方法与三种签名
+### 多个前置方法与混合形参
 
 业务字段优先通过 PHP 继承和 Trait 复用。例如分页字段可以放入抽象父类，租户信息可以放入 Trait。
 
@@ -376,12 +403,12 @@ readonly class OnRequest
 
 前置方法必须为 `protected`、非静态，显式返回 `bool`。每个方法只注册一次，遵循[接口准入与重写](#api)的保留方法限制，不能同时标注 `#[Api]` 或 `#[PreCall]`。按照[方法签名](#signature)检查签名，按[来源优先级](sources.md#priority)独立解析来源。`order` 保留为第一个参数，`#[OnRequest(10)]` 仍指定顺序。不合规的声明在扫描阶段抛出 `Annotation`。
 
-同一个控制器可以同时使用三种前置方法。每个方法的签名独立。形参模式下，一个嵌套 DTO 和一个 DTO 列表各占一个参数位置。
+每个前置方法独立声明形参，同一个方法可以同时接收根 DTO、对象字段和普通参数。
 
 | 声明方式 | 示例 | 方法收到的数据 |
 | --- | --- | --- |
-| 单一非可空根 DTO | `checkTenant(TenantRequest $request)` | 已完成校验和初始化的 `TenantRequest` |
-| 所有形参均标注 `#[Param]` | `FormAdminBase::checkLogin`、`OrderLookup::checkLogin` | 分别收到会话字符串、`AuthDto` 实例 |
+| 根 DTO | `checkTenant(#[Param] TenantRequest $request)` | 已完成校验和初始化的 `TenantRequest` |
+| 普通或嵌套字段 | `FormAdminBase::checkLogin`、`OrderLookup::checkLogin` | 分别收到会话字符串、`AuthDto` 实例 |
 | 无参数 | `checkPermission()` | 空参数列表，可读取当前控制器的属性 |
 
 <details>
@@ -399,7 +426,7 @@ abstract class AdminBase extends AnnotationController
     protected ?AdminUser $who = null;
 
     #[OnRequest(order: 10)]
-    protected function checkTenant(TenantRequest $request): bool
+    protected function checkTenant(#[Param] TenantRequest $request): bool
     {
         if (!$this->selectTenant($request->tenantId)) {
             $this->writeJson(403, null, '租户不可用');
@@ -473,7 +500,7 @@ abstract class AdminBase extends AnnotationController
 | 重写并指定 `order` | 子类实现 | 使用新值，显式 `0` 同样有效 |
 | 重写但遗漏 `#[OnRequest]` | 扫描失败 | 即使更下层重新标注也不能掩盖中间层错误 |
 
-重写遵循 PHP 签名兼容规则。直接继承方法时保留原 `paramFrom`。重写时只有 `order` 可沿用，省略 `paramFrom` 表示子类方法没有默认来源。形参模式必须完整重写字段注解，`Param`、`ListItems` 和 `ParamDoc` 均只读最终声明。框架只调用最终生效的方法。是否调用 `parent::方法名(...)` 由子类决定。`final` 禁止重写，仍允许接口显式豁免。
+重写遵循 PHP 签名兼容规则。直接继承方法时保留原 `paramFrom`。重写时只有 `order` 可沿用，省略 `paramFrom` 表示子类方法没有默认来源。必须完整重写形参注解，`Param`、`ListItems` 和 `ParamDoc` 均只读最终声明。框架只调用最终生效的方法。是否调用 `parent::方法名(...)` 由子类决定。`final` 禁止重写，仍允许接口显式豁免。
 
 **先确定控制器顺序，再按接口豁免。** 以具体控制器完成同名覆盖后的方法表为准，包含父类和子类的全部生效前置方法。
 
@@ -550,7 +577,7 @@ class Auth extends AdminBase
     }
 
     #[Api(allowMethod: HttpMethod::POST, paramFrom: ParamFrom::JSON)]
-    public function update(UpdateProfileRequest $request): void
+    public function update(#[Param] UpdateProfileRequest $request): void
     {
         $this->writeJson(200, ['id' => $request->id]);
     }
@@ -819,10 +846,10 @@ class ReportController extends AnnotationController
 | `#[OnRequest]` 的两个形参分别从请求头 `x-account`、`x-sign` 读取 `?string $account = null`、`?string $sign = null`。后者声明 `[new RequiredWith(['account']), new WhenIn([null], else: [new MinLength(1)], strict: true)]` | 两者都缺时方法收到 `[null, null]`。账号非空且缺签名时在 `RequiredWith` 失败，签名为空串时在 `MinLength` 失败。签名真实性由业务检查 |
 | 上例改引用 `x-account`、action 形参或另一个前置方法的形参，或在未设置前置默认来源时省略任一 `from` | 扫描抛出 `Annotation`。action 配置了 `paramFrom` 也不能补足前置来源 |
 | 前置方法和 action 的 `$token` 分别读 `COOKIE.token` 与 `GET.token`，值为 `a`、`b` | 两次调用分别收到 `['a']`、`['b']`，文档分来源展示 |
-| 两个方法同读 `GET.id`，前置形参为 `string`，action 为 `int` 且声明 `Min(2)`，传 `id=1` | 前置方法收到 `['1']` 并放行，action 在 `Min` 失败。错误指向 action，文档只填一次 `id` 并保留两套约束 |
-| [前置方法示例](#hooks) `OrderLookup` 的 `checkLogin` 使用 `#[OnRequest(paramFrom: ParamFrom::JSON)]` | 保留形参 `#[Param(validate: [new Required()])]` 时读 `auth.token`。去掉形参注解改为根 DTO 时读 `token`。两次均不在子字段上补 `from` |
+| 两个方法同读 `GET.id`，前置形参为 `string`，action 为 `int` 且声明 `Min(2)`，传 `id=1` | 前置方法收到 `['1']` 并放行，action 在 `Min` 失败。错误指向 action。文档仅展示 action 的 `int` 和 `Min(2)`，调试时只填一次 `id` |
+| [前置方法示例](#hooks) `OrderLookup` 的 `checkLogin` 使用 `#[OnRequest(paramFrom: ParamFrom::JSON)]` | 形参标注 `#[Param(key: 'auth', validate: [new Required()])]` 时读 `auth.token`。改成 `#[Param]` 时读顶层 `token`。两次均不在子字段上补 `from` |
 | 上例改为 `#[Param] #[ListItems(AuthDto::class)] array $auth`，提交 `{"auth":[{"token":"demo"}],"orderId":7}` | 前置方法拿到一个元素，其 `token` 为 `'demo'`。给元素属性另设 `from` 时扫描失败 |
-| [调用示例](examples.md#router)普通形参 `checkSession` 配合 `update(OrderChange $request)`，[接口豁免](#exemptions) `checkTenant(TenantRequest $request)` 配合 `login` | 分别覆盖形参到 DTO、DTO 到形参。只在到达对应方法时构造该 DTO，其他方法不接收它 |
+| [调用示例](examples.md#router)普通形参 `checkSession` 配合 `update(#[Param] OrderChange $request)`，[接口豁免](#exemptions) `checkTenant(#[Param] TenantRequest $request)` 配合 `login` | 分别覆盖形参到 DTO、DTO 到形参。只在到达对应方法时构造该 DTO，其他方法不接收它 |
 | [前置方法示例](#hooks) `OrderLookup::detail` 提交示例正文，再分别去掉 `auth` 和将 `auth` 改为 `{}` | 首次只解码一次，`checkLogin` 收到包含 `demo` 的 DTO，放行后 `detail` 只收到 `[7]`。后两次分别在 `auth` 报 `Required`、在 `auth.token` 报 `NotEmpty`，不调用鉴权方法或 action |
 | 让 `acceptToken` 拒绝格式合法的令牌并提交 `orderId="bad"`。另测移除 `auth` 的 `from` 或给 `token` 设置 `from` | 拒绝时不绑定 `orderId`。两种来源变体和直接改为 `checkLogin(AuthDto $auth)` 均在扫描时报错。豁免原声明的 `checkLogin` 后不读取或构造 `auth`，文档也不展示该字段 |
 
@@ -867,7 +894,7 @@ class AdminChange extends AbstractDto
 class AdminChanges extends FormAdminBase
 {
     #[Api(allowMethod: HttpMethod::POST, paramFrom: ParamFrom::POST)]
-    public function update(AdminChange $request): void
+    public function update(#[Param] AdminChange $request): void
     {
         $this->recordUpdate($request->adminId, $request->toArray(
             AbstractDto::FILTER_PROVIDED,
@@ -891,7 +918,7 @@ class WechatOrderInput extends AbstractDto
 class AgentPayments extends AgentApiBase
 {
     #[Api(allowMethod: HttpMethod::POST, paramFrom: ParamFrom::JSON)]
-    public function makeWechatOrder(WechatOrderInput $request): void
+    public function makeWechatOrder(#[Param] WechatOrderInput $request): void
     {
         $this->recordOrder($this->who, $request->toArray());
     }

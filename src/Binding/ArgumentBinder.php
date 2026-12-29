@@ -11,6 +11,7 @@ use EasySwoole\HttpAnnotation\Schema\ConversionFailure;
 use EasySwoole\HttpAnnotation\Schema\DtoSchema;
 use EasySwoole\HttpAnnotation\Schema\FieldDefinition;
 use EasySwoole\HttpAnnotation\Schema\MethodDefinition;
+use EasySwoole\HttpAnnotation\Schema\RootDtoDefinition;
 use EasySwoole\HttpAnnotation\Validator\RuleGroup;
 use EasySwoole\HttpAnnotation\Validator\ValidateRequest;
 use stdClass;
@@ -28,13 +29,18 @@ final class ArgumentBinder
 
     public function arguments(MethodDefinition $method): array
     {
-        if ($method->fields === []) {
-            return [];
+        $arguments = [];
+        foreach ($method->parameters as $name => $parameter) {
+            if ($parameter instanceof RootDtoDefinition) {
+                $class = $parameter->class;
+                $arguments[] = new $class($this->bindFields($parameter->fields, $method->name));
+            } else {
+                // Ordinary parameters can refer to each other across intervening DTOs.
+                $fields ??= $this->bindFields($method->fields, $method->name);
+                $arguments[] = $fields[$name]->deliveredValue;
+            }
         }
-
-        $data = $this->bindFields($method->fields, $method->name);
-        $class = $method->dtoClass;
-        return $class === null ? array_column($data, 'deliveredValue') : [new $class($data)];
+        return $arguments;
     }
 
     private function bindDto(

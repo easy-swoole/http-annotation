@@ -15,6 +15,7 @@ use EasySwoole\HttpAnnotation\Schema\ControllerSchema;
 use EasySwoole\HttpAnnotation\Validator\{Min, NotEmpty};
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
+use Swoole\Http\Request as SwooleRequest;
 
 final class StoreHeaders extends AbstractDto
 {
@@ -35,7 +36,7 @@ final class HeaderController extends AnnotationController
     public function tokens(#[Param(ParamFrom::HEADER, 'X-Token')] ?array $tokens = null): void {}
 
     #[Api]
-    public function stores(StoreHeaders $input): void {}
+    public function stores(#[Param] StoreHeaders $input): void {}
 
     #[Api]
     public function tags(
@@ -70,6 +71,19 @@ final class HeaderTest extends TestCase
         $binder = new ArgumentBinder(new RequestInput($request));
         self::assertSame([$first], $binder->arguments($action->onRequests[0]));
         self::assertSame([$all], $binder->arguments($action->method));
+    }
+
+    public function testNativeRepeatedHeadersKeepOrderDuplicatesAndCommas(): void
+    {
+        $native = SwooleRequest::create();
+        $native->parse("GET /tokens HTTP/1.1\r\nHost: localhost\r\n"
+            . "X-Token: 0\r\nx-token: a,b\r\nX-Token: 0\r\n\r\n");
+        self::assertTrue($native->isCompleted());
+
+        $action = ControllerSchema::get(HeaderController::class)->actions['tokens'];
+        $binder = new ArgumentBinder(new RequestInput(new Request($native)));
+        self::assertSame(['0'], $binder->arguments($action->onRequests[0]));
+        self::assertSame([['0', 'a,b', '0']], $binder->arguments($action->method));
     }
 
     public function testOnlyMissingHeaderFallsThroughToQuery(): void

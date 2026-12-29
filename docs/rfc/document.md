@@ -4,7 +4,7 @@
 
 先约定调用者能看到的字段、响应和报文，再检查目录、访问路径与导出结果。调试页按用户操作发出真实请求。
 
-[说明与字段示例](#description) · [请求字段与必填判断](#request) · [响应结构与媒体类型](#response) · [请求与响应情景](#examples) · [订单接口与多种响应](#orders) · [目录扫描与路径映射](#paths) · [文档对象与 HTML](#output) · [验收 · 文档与调试](#cases)
+[说明与字段示例](#description) · [请求字段与必填判断](#request) · [重复参数](#repeated-input) · [响应结构与媒体类型](#response) · [请求与响应情景](#examples) · [订单接口与多种响应](#orders) · [目录扫描与路径映射](#paths) · [文档对象与 HTML](#output) · [验收 · 文档与调试](#cases)
 
 <a id="description"></a>
 ## 说明与字段示例
@@ -67,23 +67,40 @@
 | `XML`，可同时有 `RAW_POST` | 直接编辑并发送一份完整 XML 文本，使用 `application/xml` |
 | 只有 `RAW_POST` | 直接编辑原文，默认 `text/plain`，允许手动指定 `Content-Type` |
 
-只发送当前模式的内容。原文模式保留用户输入的文本，包括空串，不解析后重新序列化，不追加字段或补成 `{}`。需要保留长整数、数字写法、重复表单键、百分号编码或签名覆盖的空白时使用原文模式。字段模式按实际传输格式提供输入。JSON 可以分别提交缺键、`null`、空串和 `[]`。查询串、表单和文件控件不提供原生 `null` 或空列表选项。`ids=` 表示空串，`ids[]=` 表示含一个空串的列表。
+只发送当前模式的内容。原文模式保留用户输入的完整正文，包括空串，不解析、不追加字段或补成 `{}`。需要保留整份报文的键顺序、签名覆盖的空白、重复表单键或百分号编码时使用原文模式。
 
-字段模式选择 JSON 格式时，调试页会检查解析结果，包括对象与列表中的数字。整数超出 JavaScript 安全范围（±9007199254740991）时提示字段并停止发送。查询串和表单可直接输入文本。JSON 正文需要保留数字类型和原始写法时使用原文模式，文本模式提交的是字符串。
+**JSON 正文的字段模式。** 未勾选的字段省略。选择「文本」时按 JSON 字符串编码，选择「null」时发送 `null`。选择「JSON」时，输入必须是一个合法的 JSON 值。检查通过后直接使用该字段的原文，保留 `0.0`、`1e0` 及对象和列表中的数字写法。调试页只组装勾选字段的外层结构，对字段名做 JSON 转义。服务端仍按[绑定顺序](binding.md#order)解码、匹配和转换。
 
-字段模式下，GET、POST 表单和 multipart 的文本字段无法表达 `null`、空列表或空对象。即使这些值出现在内部，也应提示具体位置并停止发送。仅勾选的字段参与检查。同一来源的父对象和子字段不能同时填写，JSON 字段模式也遵循此约定。不同来源可以使用同名键。直接填写表单或 JSON 原文时不检查原文结构，查询串仍独立处理。
+**字段输入检查。** 选择「JSON」时仍检查解析结果，包括对象与列表中的数字。整数超出 JavaScript 安全范围（±9007199254740991）时提示字段并停止发送。需要提交超出该范围的 JSON 数字时使用正文原文模式。查询串和表单可直接输入文本，选择「JSON」时仍按解析结果展开。
+
+字段模式下，GET、POST 表单和 multipart 的文本字段无法表达 `null`、空列表或空对象。`ids=` 表示空串，`ids[]=` 表示含一个空串的列表。遇到无法表达的值时，即使嵌套在内部，也应提示具体位置并停止发送。仅勾选的字段参与检查。同一来源的父对象和子字段不能同时填写，JSON 字段模式也遵循此约定。不同来源可以使用同名键。直接填写表单或 JSON 原文时不检查原文结构，查询串仍独立处理。
 
 查询串和表单文本分别按展开后的完整键名查重，限本次发送。两个输入都生成 `settings[name]` 时提示重复并停止发送。GET 查重包含手写地址中已解码的查询键。保留原查询串的编码、顺序和已有重复键，不重新序列化。文件不占用文本键名。调试页不模拟 PHP 对点号、空格等字符的改名行为。
 
-按各方法实际的读取顺序展示有效来源，保留外部键、类型、缺键时实际使用的默认值（如[DTO 构造](dto.md#construction)的 `roleIds` 展示为整数列表 `[1, 2]`）、`treatAsMissing` 与 `treatAsNull` 的匹配值，区分数字、字符串及枚举成员。同名字段按来源区分。多个方法读取同一来源的同一字段时，按逐层外部键及 XML 读取位置识别相同路径，分别展示各方法的约束。同一来源的相同路径只填写一次，仅顶层请求头名称忽略大小写，嵌套对象及其他来源按原键比较。即使交付类型不同也只发送一份原始值，例如 JSON 字符串 `"7"` 可分别交付给 `string` 和 `int`。约束不兼容时仍分别展示，不推断折中类型或替用户改写请求，可用原文模式指定正文。有 `preHandler` 时标明先预处理、后匹配。`ParamDoc` 说明与示例展示原始输入，PHP 类型展示最终交付要求。例如[来源验收](sources.md#cases)的 `permissions` 提交 JSON 字符串，方法接收 `array`。文档不执行处理器，也不推断用户函数的行为。
+<a id="repeated-input"></a>
+### 多个方法声明同一请求参数
 
-**调试按原始输入发送。** GET、POST 表单和 JSON 的字段模式按声明类型选择初始格式。普通 `array`、`#[ListItems]` 列表和嵌套 DTO 默认选「JSON」，其余字段默认选「文本」。同一位置只要有一个生效声明使用 `preHandler`，就优先选「文本」。用户可以手动切换格式。
+**以当前接口执行顺序中最后一个声明该参数的方法为准。** 文档生成按[继承与排序](controller.md#inheritance)和[接口豁免](controller.md#exemptions)确定的顺序处理，无需执行请求。先看生效的 `#[OnRequest]`（`order` 从小到大），再看 action。后续方法没有声明该参数时，保留已有定义。
 
-带 `preHandler` 的对象或列表只提供自身输入，其他方法对同一位置的独立结构声明仍可提供子字段。GET 和表单中，文本按单值发送，JSON 对象和数组展开成多个键。
+按签名展开普通形参和根 DTO 的顶层属性。**有序候选来源相同，且每个来源的实际读取位置都相同**，才视为同一参数。按外部键和 XML 读取位置比较，只有顶层请求头名称忽略大小写。PHP 内部名称和说明文字不参与判断。同一方法内的[重复映射](sources.md#keys)仍按扫描规则处理。
+
+`scan()` 的 `request.fields`、HTML 参数表和「立即尝试」共用最后一份完整定义，包括所属方法、类型、必填性、默认值、预处理标记、规则、说明、示例及子字段。早先的声明不参与合并，也不补齐最后一份声明省略的内容。各字段按保留下来的声明顺序展示。
+
+**运行时各方法独立绑定与校验。** 前置方法仍可先失败或中断请求。例如前置方法要求 `X-Token` 必填，action 将其声明为可选，文档显示可选，缺少请求头时仍在前置方法失败。开发者应让最终声明准确反映调用要求。
+
+### 字段展示与调试输入
+
+根 DTO 没有独立的请求键，说明和示例取自属性的 `ParamDoc`。同级规则中的字段名按各自校验范围解析。带 `key` 的 DTO 形参和 DTO 内部的对象字段均保留外层键。
+
+按最终声明的读取顺序展示有效来源，保留外部键、类型、缺键时实际使用的默认值（如[DTO 构造](dto.md#construction)的 `roleIds` 展示为整数列表 `[1, 2]`）、`treatAsMissing` 与 `treatAsNull` 的匹配值，区分数字、字符串及枚举成员。不同声明的候选来源仅部分重合时，参数表分别展示，调试时同一来源的相同路径只填写一次。可以用原文模式指定正文。有 `preHandler` 时标明先预处理、后匹配。`ParamDoc` 说明与示例展示原始输入，PHP 类型展示最终交付要求。例如[来源验收](sources.md#cases)的 `permissions` 提交 JSON 字符串，方法接收 `array`。文档不执行处理器，也不推断用户函数的行为。
+
+**调试按原始输入发送。** GET、POST 表单和 JSON 的字段模式按声明类型选择初始格式。普通 `array`、`#[ListItems]` 列表和嵌套 DTO 默认选「JSON」，其余字段默认选「文本」。展示的字段带 `preHandler` 时优先选「文本」。用户可以手动切换格式。
+
+带 `preHandler` 的对象或列表只提供自身输入。GET 和表单中，文本按单值发送，JSON 对象和数组展开成多个键。
 
 参数表保留交付类型、枚举成员及规则。未配置处理器时可提供枚举选项，选中后按来源填写底层值。有处理器时可按原始格式填写，例如[字段预处理](binding.md#handler)中的 `"SUCCESS"` 或 `"1,2"`。调试器不执行处理器，也不根据枚举或规则改写输入或阻止提交。
 
-多来源字段只标记一次必填性。若 XML 属性或文本的读取位置与其他来源不同，字段标题按优先级分别列出完整路径，如 `XML.@id → GET.id`。各来源使用相同键时只展示一次路径，另列来源顺序。[前置方法示例](controller.md#hooks) `FormAdminBase` 的 `admin_session` 是一个必填字段，依次查找 `COOKIE → POST → GET`。任何一处提供有效会话即可满足要求，前提是更高优先级的来源均缺键。Cookie 为空串时直接校验该空串。调试时可以填写候选的表单或查询串字段。若浏览器同时发送了同名 Cookie，它仍然优先，调试器不替换或清除它。
+多来源字段只标记一次必填性。顶层字段用 `→` 标明来源优先级。多来源的嵌套对象和列表整体选择一次来源，子字段标记「随父级」。若 XML 属性或文本的读取位置与其他来源不同，顶层列出 `XML.@id → GET.id`，子字段用 `XML.orders[].@id / GET.orders[].id` 列出路径差异。「立即尝试」只在顶层提示优先顺序，不暗示子字段可以各自回退。[前置方法示例](controller.md#hooks) `FormAdminBase` 的 `admin_session` 是一个必填字段，依次查找 `COOKIE → POST → GET`。任何一处提供有效会话即可满足要求，前提是更高优先级的来源均缺键。Cookie 为空串时直接校验该空串。调试时可以填写候选的表单或查询串字段。若浏览器同时发送了同名 Cookie，它仍然优先，调试器不替换或清除它。
 
 HTTP Router 决定 URL 是否匹配，字段必填只描述进入控制器后的绑定要求。仅替换最终 URL 路径中的 `{key}`，同名占位符全部替换。按路径段编码输入值，保留后缀。查询串和片段不参与替换。勾选的 ROUTE 键未匹配路径占位符时，提示修改地址或取消勾选，停止发送。同名 GET 字段单独生成查询串。即使 `ROUTE` 字段有默认值，模板中缺少必填路径值时也要提示填写并停止发送。`0` 和 `"0"` 均为有效路径值。
 
@@ -358,7 +375,7 @@ class OrderController extends AnnotationController
     #[Api(description: '订单列表')]
     #[ApiResponse(OrderListResponse::class, contentType: ContentType::JSON)]
     #[ApiExample(title: '查询第二页', request: new RequestExample(query: ['page' => 2]))]
-    public function list(OrderListRequest $request): void
+    public function list(#[Param] OrderListRequest $request): void
     {
         // 使用 $request->page、$request->pageSize 和 $request->orderNo 查询订单。
     }
@@ -389,7 +406,7 @@ class OrderController extends AnnotationController
         ),
         response: new JsonResponseExample(['message' => '请输入收货地址'], statusCode: 422),
     )]
-    public function create(CreateOrderRequest $request): void
+    public function create(#[Param] CreateOrderRequest $request): void
     {
         // 校验通过后可读取 $request->address->city 和 $request->items[0]->productId。
         // 实际响应由业务代码写入。
@@ -568,7 +585,7 @@ $result = $document->scan();
 
 1. 复用[声明检查](scanning.md#discovery)的 `ControllerScanner::classes()` 发现指定目录或文件内的具体注解控制器。文档入口不再自行加载目录中的文件。
 2. 仅对自身声明 `#[ApiGroup]` 的控制器调用 `ControllerSchema::get()`。按[接口准入与重写](controller.md#api)收录该类最终生效的 `#[Api]`，无需额外遍历父类。入选控制器的声明错误直接抛出。
-3. 从 `ControllerSchema::get($class)->actions` 读取每个接口的 `onRequests` 和 `method`，依次展开各方法的 `fields`，嵌套结构复用 `DtoSchema`。`RequestSchema` 按 PHP 名定位最终方法的 `ReflectionParameter` 或所属 DTO 的 `ReflectionProperty`，按需实例化 `ParamDoc`。继承未重写时沿用原声明，重写后只读新声明。已豁免的前置方法不参与当前接口的字段文档生成。无需重新解析绑定规则或计算豁免。生成文档不实例化控制器，不触发 `__hook`，也不初始化 Router。
+3. 从 `ControllerSchema::get($class)->actions` 读取每个接口的 `onRequests` 和 `method`，按签名展开普通形参和根 DTO 属性，按[重复参数规则](#repeated-input)选出每个参数的最终声明，嵌套结构复用 `DtoSchema`。`RequestSchema` 按 PHP 名定位最终方法的 `ReflectionParameter` 或所属 DTO 的 `ReflectionProperty`，按需实例化 `ParamDoc`。继承未重写时沿用原声明，重写后只读新声明。已豁免的前置方法不参与当前接口的字段文档生成。无需重新解析绑定规则或计算豁免。生成文档不实例化控制器，不触发 `__hook`，也不初始化 Router。
 4. 通过具体控制器的反射按 action 原名取得最终方法，分别遍历 `getAttributes(ApiResponse::class)` 与 `getAttributes(ApiExample::class)`，在文档生成时调用 `newInstance()`。用 `ResponseSchema` 展开结构，用示例自身的方法读取正文。只处理入选接口，失败时指出控制器、方法和对应的声明或字段位置，保留原始异常。
 
 例如[前置方法示例](controller.md#hooks) `FormOrders::list` 展示会话 `admin_session`、页码 `page` 和关键字 `q`，不展示 PHP 形参名 `session`、`keyword` 或控制器属性 `who`。
@@ -762,20 +779,20 @@ $match['text'];  // [OrderStatus::Paid, 1, "1", "OrderStatus::Paid"]
 - **复制。** 字段示例、报文示例及普通响应可复制当前展示文本。超出预览阈值的正文保留下载入口。
 - **预览与下载。** 明确声明 `attachment` 的响应优先下载，其余按媒体类型区分。仅有文件名不会把文本、JSON 或 XML 转成附件。空正文单独提示。普通文本按原文展示，JSON 对象和数组默认格式化并保留数字原文，可切回原文。以接收的 Blob 字节数判断，超过 256 KiB 的文本跳过自动格式化，预览前 16 KiB 内的完整 UTF-8 字符，可按需查看全文或下载。附件和二进制响应提供手动下载链接。各类下载均复用已收到的正文，重试或关闭时释放对象 URL。
 
-`RequestSchema` 按[请求文档](#request)从 `$action->bodySources` 确定 `bodyMode`。前置方法和 action 的字段仍分别展开，以保留各自的约束。示例中的查询串、请求头和正文不覆盖这些配置。
+`RequestSchema` 按[请求文档](#request)从 `$action->bodySources` 确定 `bodyMode`。[选择展示声明](#repeated-input)不改变正文来源和运行时方法定义。示例中的查询串、请求头和正文不覆盖这些配置。
 
 | 请求字段信息 | 结构化内容 |
 | --- | --- |
 | 标识与说明 | 外部键、按读取顺序排列的有效来源、`description`、`deprecated` 和 `examples` |
 | 类型与输入处理 | PHP 类型、可空性、默认值及其存在标记、`treatAsMissing` 与 `treatAsNull` 各自的 `value` 和 `text`。只标记是否配置 `preHandler`，不输出函数名或回调 |
-| 必填与校验 | 必填性及触发条件、跳过条件、普通约束与分支子组。按来源、逐层外部键及 XML 位置识别同一输入，按所属方法分别保留约束。展示路径不作为合并依据 |
-| 嵌套结构 | 根 DTO 直接展开顶层属性。嵌套对象保留外部键、缺键时的自动创建行为及子字段。列表单列元素类型、元素规则或元素 DTO 的字段，保留列表自身的约束。XML 额外区分属性、文本、直接子元素及可选包装内元素名 |
+| 必填与校验 | 必填性及触发条件、跳过条件、普通约束与分支子组。同一输入仅保留最后一份生效声明的要求 |
+| 嵌套结构 | 按签名顺序展开各个根 DTO 的顶层属性。嵌套对象保留外部键、缺键时的自动创建行为及子字段。列表单列元素类型、元素规则或元素 DTO 的字段，保留列表自身的约束。XML 额外区分属性、文本、直接子元素及可选包装内元素名 |
 
 `scan2Html(): string` 调用 `scan()`，将返回的 `DocumentDto` 交给模板。前端只展示结果和组织调试请求，不自行推断必填或重新解释规则。
 
 项目、分组与接口说明分别渲染，接口的独立 Markdown 说明位于路径标题下。报文示例的 `route` 和 `query` 由 PHP 生成展示文本以保留大整数和 `1.0` 等值，`scan()` 继续返回结构化数据。
 
-请求字段按字段名、类型、来源、必填性、说明与约束、示例分列。生效的前置方法名随来源显示。各响应声明单独列出字段、类型、可空性、说明和示例。嵌套字段保留完整路径，整张表没有字段示例时隐藏示例列。长示例在表格内单行省略，悬停提示和点击打开的详情使用原始展示文本。
+请求字段按字段名、类型、来源、必填性、说明与约束、示例分列。最终声明来自前置方法时，随来源显示该方法名。各响应声明单独列出字段、类型、可空性、说明和示例。嵌套字段保留完整路径，整张表没有字段示例时隐藏示例列。长示例在表格内单行省略，悬停提示和点击打开的详情使用原始展示文本。
 
 在项目说明文件可读时，本例得到“订单管理”下的 `GET /orders` 和 `POST /orders`，调试地址均为 `https://api.example.com/orders`。创建接口读取 Markdown，`items[].quantity` 的下界说明变为“至少为 1”，字段描述和运行时错误消息保持不变。同一配置也可为[规则组](validation.md#groups)的 `MerchantAccount` 提供业务说明。
 
@@ -813,7 +830,7 @@ $match['text'];  // [OrderStatus::Paid, 1, "1", "OrderStatus::Paid"]
 ```
 
 - `bodyMode` 对应[请求文档](#request)的正文发送方式。`none`、`form`、`multipart`、`json`、`json-raw`、`xml`、`raw` 依次表示无正文、表单、含文件字段、JSON、JSON 与原文共用、XML、仅原文。
-- `request.fields` 按方法执行顺序和字段顺序展开。`method` 是所属 PHP 方法名，`key` 是外部键，`sources` 为按[来源优先级](sources.md#priority)解析后的有序候选，包含从当前方法继承的来源。嵌套对象使用 `fields`，列表的 `items` 保存元素 `type`、`skipRules`、`rules` 与 `fields`，没有元素类型时 `type` 为 `null`。`xml` 有标记时记录 `kind`（`attribute`、`text`、`item`），包装列表另有 `name`。同一输入允许多组方法约束，调试界面仍只提交一次。
+- `request.fields` 按[重复参数规则](#repeated-input)保留每个参数的最终声明。`method` 是该声明所属的 PHP 方法名，`key` 是外部键，`sources` 为按[来源优先级](sources.md#priority)解析后的有序候选，包含从当前方法继承的来源。嵌套对象使用 `fields`，列表的 `items` 保存元素 `type`、`skipRules`、`rules` 与 `fields`，没有元素类型时 `type` 为 `null`。`xml` 有标记时记录 `kind`（`attribute`、`text`、`item`），包装列表另有 `name`。
 - 显式声明或推断出的枚举（含根响应）使用底层 `type`，附带 `enum` 成员列表，按 `cases()` 的声明顺序输出 `name`、`value` 和 `text`。请求和响应列表将 `type` 与 `enum` 写在 `items` 中。请求与响应复用 `FieldFormat::enumCases`，普通字段省略 `enum`。请求枚举默认值按 `FieldDefinition::enumValues` 导出。成员表示类型允许的全集，接口的 `InArray` 等限制另列在规则中，调试按[请求文档](#request)发送实际填写的原始值。
 - `required` 取 `required`、`optional`、`conditional` 或 `constrained`，分别对应必填、可省略、条件必填、受规则限制。自动创建单列。规则项保留 `name`、`description` 和可公开的 `params`，分支的 `then`、`else` 各含 `skipRules`、`rules`。
 - 响应字段按 `name`、`type`、`nullable`、`description`、`examples`、`deprecated`、`fields` 和 `items` 读取。根和字段的列表外层均为 `type: array`、`fields: []`。非列表的 `items` 为 `null`。字段示例和整份报文示例仍各自读取 `examples`。
@@ -896,12 +913,17 @@ foreach ($api->request['fields'] as $field) {
 | [多来源示例](sources.md#mixed) `User::detail` 映射到 `/users/{id}`，填写 `ROUTE.id=100` 和 `GET.id=200` | 发出 `GET /users/100?id=200`，分别交付整数 `100` 和 `200`，不使用 PHP 形参名替换占位符 |
 | [外部键](sources.md#keys)的两个字段均声明为 `string`，JSON 字面键 `user.name` 与嵌套的 `user` 下的 `name` 同时出现 | 两个输入分别填 `A` 和 `B`，发出 `{"user.name":"A","user":{"name":"B"}}`。逐一改为 `false`，`fieldPath` 分别为 `["user.name"]` 和 `user.name` |
 | [前置方法示例](controller.md#hooks) `FormOrders::profile`，表单填写有效的 `admin_session` | 浏览器未携带同名 Cookie 时命中 POST。携带同名空 Cookie 时命中 COOKIE 并在 `Length` 失败。页面展示候选顺序，不提供 Cookie 覆盖框 |
-| 前置方法和 action 各自默认读 JSON，同读 `id`，分别要求 `string` 和 `int`。另有两个字段分别读 `HEADER.X-Id` 与 `HEADER.x-id` | 调试页提供一个正文输入和一个请求头输入，各自保留两组要求。原文 `{"id":"7"}` 只发一次，正文分别交付 `'7'` 和 `7`。豁免后只展示 action 的要求 |
+| 前置方法 `checkTenant`（`order: 10`）、`checkLogin`（`order: 20`）和 action 都声明 `HEADER.X-Token`，分别写不同的说明和规则 | 导出、参数表和调试提示都只用 action 的声明。移除 action 的该形参后只展示 `checkLogin` 的声明，再豁免 `checkLogin` 后只展示 `checkTenant` 的声明。全部豁免且 action 未声明时无该字段 |
+| 前置方法声明 `HEADER.X-Id` 必填且有示例，action 声明 `HEADER.x-id` 可选、无示例 | 仅展示可选的 `x-id`，无示例，只有一个调试输入框。缺键时仍在前置方法失败，action 不执行 |
+| 前置方法按 `string` 读取 `JSON.id` 并配置 `trim`，action 声明同一字段为 `int`，没有预处理 | 仅展示 action 的 `int`，无预处理提示。原文 `{"id":"7"}` 只发一次，前置方法和 action 分别收到 `'7'` 和 `7` |
+| 前置方法读 `GET.id`，action 分别改用 `JSON.id`、`[GET, POST].id`，另测 `[GET, POST]` 与 `[POST, GET]` | 来源或优先级不同，均保留两条参数说明。重合的实际输入位置只填一次 |
 | 非可空 `settings` 缺键自动创建，子字段 `language` 必填 | 参数表标明外层自动创建及子字段必填，实际省略仍在 `settings.language` 失败。加外层 `Required` 后直接在 `settings` 失败 |
 | [多来源示例](sources.md#mixed)的 `FileController::create`、`update` 和 `UploadRequest`，另将 `create` 的 `IsFile` 换成 `Optional` 后重测 | `create` 和根 DTO 的 `file` 均标为必填，`update` 的 `cover` 可选。换成 `Optional` 后 `file` 仍必填，缺文件时跳过规则，在交付阶段报 `field.missing` |
 | 表单 action 的前置方法声明可选 `FILE`，分别保留和豁免该方法，均不选文件 | 保留时只有字段模式，仍发送 multipart。豁免后仅有 `POST`，可切换为表单原文。纯查询接口不发正文 |
 | `POST` 单独使用或配合 `RAW_POST`，先填写表单，再切换原文并输入 `amount=100.00&name=Hello%20World&tag=a&tag=b` | 只发一份 URL 编码正文，文本与输入完全相同。保留重复键和 `%20`，不二次编码、不拼接表单。验签读取的原文一致，解析后的字段以 HTTP 组件为准 |
 | 整数枚举值和默认值为 `9007199254740993`，另有枚举列表默认值 | `scan()` 保留整数，页面上的成员、单值和列表默认值均完整显示 `9007199254740993` |
+| JSON 正文的 `amount` 填写 `0.0`，`items` 填写 `[{"qty":1e0,"price":1.20}]`，均选择「JSON」 | 发送 `{"amount":0.0,"items":[{"qty":1e0,"price":1.20}]}`。PHP 解码后的 `amount` 不命中 `treatAsMissing: [0]`。改选「文本」后发送字符串 `"0.0"` |
+| JSON 正文子字段 `order.amount` 选择「JSON」并填写 `0,"extra":1` | 提示 `JSON · order.amount` 解析失败，不发送 |
 | 字段选择 JSON 格式填写 `9007199254740993` 或 `[{"id":-9007199254740993}]` | 提示超出安全整数范围并停止发送。`9007199254740991` 正常发送。正文原文 `{"id":9007199254740993}` 按原样发送 |
 | 调试查询串、表单及 multipart 文本字段，勾选 `ids` 后填 `[1,null,2]`、`[]` 或 `{}` | 分别提示 `ids[1]` 或 `ids` 无法表达，均不发送。合法的 `0`、`false`、空串照常发送。JSON 正文可保留上述结构 |
 | 同一来源同时填写 `settings` 和 `settings.name` | 无论顺序如何均停止发送，提示只选一种填写方式。不同来源的同名键不冲突 |
@@ -914,7 +936,8 @@ foreach ($api->request['fields'] as $field) {
 
 | 场景 | 核对结果 |
 | --- | --- |
-| 分别生成[方法签名](controller.md#signature)两个 `save` 和[来源验收](sources.md#cases)运费接口的文档并调试 | 根 DTO 展示 `notification`，嵌套形参展示 `settings.notification` 及外层自动创建行为。两个地址分别展示 `sender.city`、`receiver.city`，标明外层必填。按各自路径生成正文，不合并同类对象 |
+| 分别生成[方法签名](controller.md#signature)中的两种 `SettingsDto` 形参和[来源验收](sources.md#cases)运费接口的文档并调试 | 根 DTO 展示 `notification`，嵌套形参展示 `settings.notification` 及外层自动创建行为。两个地址分别展示 `sender.city`、`receiver.city`，标明外层必填。按各自路径生成正文，不合并同类对象 |
+| 调试 `Dashboard::searchOrders`，`GET.page=3`、`HEADER.X-Shop=22`，JSON 提交 `{"id":7,"filter":{"id":9}}` | 按序展示 `page`、`X-Shop`、`id`、`filter`、`filter.id` 和 `note`，请求无 `pagination`、`order` 或 `choice` 包装。`filter` 显示 `GET → JSON`，`filter.id` 随父级。若另提交 `filter[other]=1` 到 GET，缺少 `GET.filter.id`，不借用 JSON 中的 `9` |
 | 对 `ParamDoc`、无类型响应属性和未指定类型的内联 `ResponseField` 分别使用[字段示例表](#description) | 省略与 `[]` 均为零项，显式 `null` 为一项。核对五种标量或空值、带说明项和单个数组示例的数量、顺序与类型。三处都导出 `description`、`value`、`text`，`0`、`0.0`、`'0'` 和 `null` 的展示文本分别为 `0`、`0.0`、`"0"` 和 `null`。`deprecated: true` 只影响文档 |
 | 分别生成[响应结构](#response)对象、`ResponseType::ARRAY`、根 `items` 和包装列表的文档 | 对象读 `fields`，普通数组的 `items` 为 `null`，根列表从 `items.fields` 展开 `[].id`，包装列表从 `result` 字段的 `items.fields` 展开 `result[].id`。不生成额外响应层 |
 | [响应结构](#response) `MerchantResponse`、根整数列表与根枚举列表 | `roleIds.items.type` 为 `int`，`channels.items.type` 为 `string` 且有两个成员，`orders.items.fields` 展开 `orders[].id`。`channelInfo` 为 `object`，`fields` 为空，`items` 为 `null`，示例中的动态键保持原样。根整数列表与 `roleIds` 结构相同，根 `OrderStatus` 列表的 `items.enum` 有三个成员 |

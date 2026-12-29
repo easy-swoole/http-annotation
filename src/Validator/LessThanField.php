@@ -24,15 +24,16 @@ final class LessThanField extends AbstractValidator
     {
         $v = $request->value();
         $other = $request->value($this->field);
-        foreach ([$v, $other] as $number) {
-            if (is_string($number)) {
-                $number = filter_var($number, FILTER_VALIDATE_FLOAT);
-            }
+        foreach ([$v, $other] as $value) {
+            $number = is_string($value) ? filter_var($value, FILTER_VALIDATE_FLOAT) : $value;
             if (!is_int($number) && !(is_float($number) && is_finite($number))) {
                 return false;
             }
+            // 纯整数字符串经一元 + 转为 float 时，已超出 PHP 整数范围。
+            if (is_string($value) && strpbrk($value, '.eE') === false && !is_int(+$value)) {
+                return false;
+            }
         }
-        // 保留原整数参与比较，避免浮点舍入。
         return $v < $other;
     }
 }

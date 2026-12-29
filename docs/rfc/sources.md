@@ -9,15 +9,15 @@
 <a id="defaults"></a>
 ## 方法默认来源
 
-`Api::paramFrom` 和 `OnRequest::paramFrom` 分别指定当前 action 和前置方法的默认参数来源，均声明为 `ParamFrom|array|null $paramFrom = null`。`null` 表示未指定，可传单个来源或按优先顺序排列的非空来源数组。`Param::from` 可为单个字段完整覆盖默认来源。`Api::allowMethod` 独立限制 HTTP 方法，默认仍为 `HttpMethod::GET`。例如允许 POST 请求读取查询参数，不会同时开放 GET 请求。
+`Api::paramFrom` 和 `OnRequest::paramFrom` 分别指定当前 action 和前置方法的默认参数来源，均声明为 `ParamFrom|array|null $paramFrom = null`。`null` 表示未指定，可传单个来源或按优先顺序排列的非空来源数组。根 DTO 形参的 `Param::from` 可以为这一组属性指定默认来源。每个字段的 `from` 可以完整覆盖默认来源。`Api::allowMethod` 独立限制 HTTP 方法，默认仍为 `HttpMethod::GET`。例如允许 POST 请求读取查询参数，不会同时开放 GET 请求。
 
 `allowMethod` 与 `Request::getMethod()` 精确匹配。HTTP 路由可以把 HEAD 匹配到 GET 路由，但请求方法仍是 HEAD，`#[Api]` 默认的 GET 不接受它。需要处理 HEAD 时显式注册 HEAD 路由和 `allowMethod: HttpMethod::HEAD` 的 action。两者默认读取查询串的规则相同。路由层与注解层拒绝请求的区别见[执行顺序](controller.md#dispatch)。
 
 扫描时，`Api`、`OnRequest` 的 `paramFrom` 和 `Param::from` 都在有声明时调用 `ParamFrom::normalize()`。单个来源转为单元素列表，数组按 PHP 遍历顺序取值并从 0 重新编号，键不表示优先级。`null` 表示未声明。空数组、重复来源和非 `ParamFrom` 元素均报 `Annotation`。PHP 自身拒绝的参数类型仍按 PHP 的规则处理。
 
-`ControllerSchema` 按下表检查方法默认来源，即使所有字段都另有来源也检查该声明。`FieldScanner` 把规范化后的显式来源传给 `FieldDefinition`。字段定义按同一约定检查显式来源或继承值。候选来源不合法或混用独占来源时抛出 `Annotation`，指出声明位置及冲突来源。具体分工见[声明检查](scanning.md#discovery)。
+`ControllerSchema` 按下表检查方法及根 DTO 的默认来源，即使所有字段都另有来源也检查该声明。`FieldScanner` 把规范化后的显式来源传给 `FieldDefinition`。字段定义按同一约定检查显式来源或继承值。候选来源不合法或混用独占来源时抛出 `Annotation`，指出声明位置及冲突来源。具体分工见[声明检查](scanning.md#discovery)。
 
-| 来源 | 方法默认来源 | 仅 `Param` | `Param` 加 `ListItems` |
+| 来源 | 方法或根 DTO 的默认来源 | 普通字段 | 带 `ListItems` 的字段 |
 | --- | --- | --- | --- |
 | `GET`、`POST`、`JSON`、`XML` | 允许 | 可组合 | 可组合 |
 | `COOKIE` | 允许 | 可组合 | 禁止 |
@@ -31,12 +31,12 @@
 
 ```php
 #[Api(allowMethod: HttpMethod::POST, paramFrom: ParamFrom::JSON)]
-public function create(CreateUserRequest $request): void
+public function create(#[Param] CreateUserRequest $request): void
 {
 }
 
 #[Api(allowMethod: HttpMethod::POST, paramFrom: ParamFrom::POST)]
-public function import(CreateUserRequest $request): void
+public function import(#[Param] CreateUserRequest $request): void
 {
 }
 ```
@@ -66,11 +66,11 @@ class MerchantController extends AnnotationController
 
 | 条件 | 行为 |
 | --- | --- |
-| 字段显式声明 `from` | 只使用字段声明的来源，完整替换方法默认列表 |
-| 字段未声明 `from`，当前方法指定 `paramFrom` | 继承当前方法的默认列表 |
-| 两处均未指定，当前为 GET 或 HEAD action | 默认读取 `ParamFrom::GET` |
-| 两处均未指定，当前为其他 action 或任意前置方法 | 扫描时报告该字段缺少来源 |
-| 方法无参数或所有字段均显式指定来源 | 可以省略 `paramFrom` |
+| 顶层字段显式声明 `from` | 只使用该字段的来源，完整替换默认列表 |
+| 根 DTO 属性未声明来源，根 DTO 形参指定 `from` | 只继承该形参的来源，不影响同一方法的其他参数 |
+| 以上均未指定，当前方法指定 `paramFrom` | 继承当前方法的默认列表 |
+| 仍无来源，当前为 GET 或 HEAD action | 默认读取 `ParamFrom::GET` |
+| 仍无来源，当前为其他 action 或任意前置方法 | 扫描时报告该字段缺少来源 |
 
 按上表为每个字段确定最终来源。每个字段独立按声明顺序查找可组合来源，**首个存在对应读取位置的来源即命中**。仅当对应键或 XML 位置不存在时才尝试下一来源。显式 `null` 也算命中。选定来源后才执行[绑定顺序](binding.md#order)的字段预处理。即使预处理失败、命中 `treatAsMissing`、`treatAsNull` 或转换失败，也不回退。
 
@@ -89,6 +89,8 @@ class MerchantController extends AnnotationController
 | `XML` | 首次实际读取时解析正文，按[XML 字段映射](#xml)从根元素读取。节点或属性存在即命中，空值不回退 |
 | `FILE` | 通过 `getUploadedFile($key)` 取得上传值，区分未上传与上传失败，见[多来源示例](#mixed) |
 | `RAW_POST` | 用 `(string) $request->getBody()` 读取 HTTP 提供的完整正文，不按键查找。空正文命中 `''`，读取异常向上传播 |
+
+`ParamFrom::POST` 能读取哪些字段取决于 HTTP 解析器及其配置。即使原始正文含有 `id=42`，只要 `getParsedBody()` 中没有 `id`，表单来源就按缺键处理，有下一候选来源时继续查找。注解组件不重新解析表单，也不根据请求方法或 `Content-Type` 推断字段来源。
 
 ### 同一请求的请求体来源
 
@@ -171,7 +173,7 @@ class CreateOrderRequest extends AbstractDto
 
 在 `paramFrom: ParamFrom::JSON` 的接口上，`token` 读取请求头 `authorization`，`channel` 读取 URL 查询参数，`productId` 和 `quantity` 读取 JSON 请求体。
 
-HTTP 绑定时，action 和前置方法各自的默认来源只传给普通形参或根 DTO 的顶层字段。根 DTO 从父类或 Trait 取得的属性仍在顶层。`#[Param]` 形参和 DTO 属性上的嵌套对象都只从该字段命中的对象读取子字段，列表元素只读本项。若子字段显式声明 `from`，扫描该嵌套用法时抛出 `Annotation` 并指出字段路径。同一个类用作顶层请求 DTO 时仍可显式指定来源。扫描每个 HTTP 入口时均须检查 DTO 的当前用途，即使命中了类声明缓存。复用示例见[DTO 继承](dto.md#inheritance)，检查职责见[声明检查](scanning.md#discovery)。
+HTTP 绑定时，action 和前置方法各自的默认来源只传给普通形参或根 DTO 的顶层字段。根 DTO 从父类或 Trait 取得的属性仍在顶层。带 `key` 的 DTO 形参和 DTO 属性上的嵌套对象都只从该字段命中的对象读取子字段，列表元素只读本项。若子字段显式声明 `from`，扫描该嵌套用法时抛出 `Annotation` 并指出字段路径。同一个类用作顶层请求 DTO 时仍可显式指定来源。扫描每个 HTTP 入口时均须检查 DTO 的当前用途，即使命中了类声明缓存。复用示例见[DTO 继承](dto.md#inheritance)，检查职责见[声明检查](scanning.md#discovery)。
 
 嵌套层保留父级来源用于错误定位、XML 映射和文档展示，不再对每个子字段应用顶层读取限制。例如 `#[Param(from: ParamFrom::HEADER, key: 'X-Filter', preHandler: 'json_decode')] FilterDto $filter` 取首值解码。解码后按原键区分 `token` 和 `Token`，子字段 `ids` 可使用 `#[ListItems(ParamType::INT)]`。
 
@@ -229,7 +231,7 @@ class FileController extends AnnotationController
 class UploadController extends AnnotationController
 {
     #[Api(allowMethod: HttpMethod::POST, paramFrom: ParamFrom::POST)]
-    public function upload(UploadRequest $request): void
+    public function upload(#[Param] UploadRequest $request): void
     {
         $name = bin2hex(random_bytes(16)) . '.png';
         $request->file->moveTo(__DIR__ . '/../../storage/' . $name);
@@ -279,7 +281,7 @@ curl -i -F 'title=商品图片' -F 'file=@./demo.png' http://127.0.0.1:9501/uplo
 class WebhookController extends AnnotationController
 {
     #[Api(allowMethod: HttpMethod::POST)]
-    public function webhook(WebhookRequest $request): void
+    public function webhook(#[Param] WebhookRequest $request): void
     {
         // 用 $request->body 的原始字节和 $request->signature 验签。
     }
@@ -315,7 +317,7 @@ class PaymentCallback extends AnnotationController
     }
 
     #[Api(allowMethod: HttpMethod::POST, paramFrom: ParamFrom::JSON)]
-    public function notify(PaymentNotifyRequest $request): void
+    public function notify(#[Param] PaymentNotifyRequest $request): void
     {
     }
 }
@@ -334,7 +336,7 @@ class PaymentNotifyRequest extends AbstractDto
 <a id="keys"></a>
 ## 外部键与同级引用
 
-`Param` 移除 `name`，增加可选的 `?string $key = null`。下文的 PHP 字段名指形参模式的形参名或 DTO 模式的属性名。仅当来源中的键与字段名不一致时才指定 `key`。
+`Param` 的 `?string $key = null` 指定 HTTP 外部键。普通字段省略时用 PHP 字段名（形参名或属性名）。**DTO 形参省略 `key` 时直接读取顶层各字段。要读取嵌套对象，即使外部键与形参同名也须写 `key`。** 详见[方法签名](controller.md#signature)。
 
 | 使用场景 | 使用的名称 |
 | --- | --- |
@@ -343,7 +345,7 @@ class PaymentNotifyRequest extends AbstractDto
 | `new SomeDto($data)`、`SomeDto::validate($data)` 及其错误路径、DTO 赋值与属性访问 | 每一层只使用 PHP 属性名 |
 | `toArray()` 的输出键、`only`、`except` 和 `hasProvided()` | PHP 属性名 |
 
-**HTTP 按映射取值，业务数组按属性名取值。** HTTP 按键读取时，显式声明 `key` 就只查该外部键，省略时才使用 PHP 字段名。多来源按[来源优先级](#priority)依次查找。XML 属性按该键查属性，`XmlText` 直接读当前元素的文本。业务数组校验与直接构造只查 PHP 属性名。根 DTO、嵌套 DTO 和列表元素都遵守各自入口的约定。各入口都不回退到另一种键名，不转换命名风格，也不把点号解释成路径。
+**HTTP 按映射取值，业务数组按属性名取值。** HTTP 按键读取实际字段时，显式声明 `key` 就只查该外部键，省略时才使用 PHP 字段名。多来源按[来源优先级](#priority)依次查找。XML 属性按该键查属性，`XmlText` 直接读当前元素的文本。业务数组校验与直接构造只查 PHP 属性名。根 DTO、嵌套 DTO 和列表元素都遵守各自入口的约定。各入口都不回退到另一种键名，不转换命名风格，也不把点号解释成路径。
 
 例如 `#[Param(key: 'channel_id')] public ?int $channelId = 1;` 没有额外输入处理或校验。下表用相同的键值分别表示 JSON 对象和业务数组，结果依次列出属性值与 `hasProvided('channelId')`。
 
@@ -365,7 +367,7 @@ class PaymentNotifyRequest extends AbstractDto
 
 ### 同层重复映射
 
-同一方法的形参或同一 DTO 层中，两个字段的有效来源有交集且在该来源读取相同位置时，扫描抛出 `Annotation`，指出冲突字段、位置和来源。按字段覆盖后的候选来源逐个检查，嵌套对象和列表元素继承所属对象的来源。一般按外部键精确查重，HTTP 请求头忽略大小写。`RAW_POST` 不参与按键查重。XML 按[XML 字段映射](#xml)区分直接子元素、属性和当前节点文本。包装列表占用外层元素名。
+同一方法顶层（含所有根 DTO 展开的属性）或同一对象内部，两个字段的有效来源有交集且在该来源读取相同位置时，扫描抛出 `Annotation`，指出两个声明（根 DTO 带形参名）、位置和来源。按字段覆盖后的候选来源逐个检查，嵌套对象和列表元素继承所属对象的来源。一般按外部键精确查重，HTTP 请求头忽略大小写。`RAW_POST` 不参与按键查重。XML 按[XML 字段映射](#xml)区分直接子元素、属性和当前节点文本。包装列表占用外层元素名。
 
 | 两个字段的读取方式 | 结果 |
 | --- | --- |
@@ -520,7 +522,7 @@ class OrderInput extends AbstractDto
 class ImportOrders extends AnnotationController
 {
     #[Api(allowMethod: HttpMethod::POST, paramFrom: ParamFrom::XML)]
-    public function create(OrderInput $order): void
+    public function create(#[Param] OrderInput $order): void
     {
         $this->writeJson(200, $order->toArray());
     }
@@ -612,8 +614,8 @@ public function callback(
 ```php
 #[Api(allowMethod: HttpMethod::POST, paramFrom: ParamFrom::JSON)]
 public function calculateFreight(
-    #[Param(validate: [new Required()])] AddressDto $sender,
-    #[Param(validate: [new Required()])] AddressDto $receiver,
+    #[Param(key: 'sender', validate: [new Required()])] AddressDto $sender,
+    #[Param(key: 'receiver', validate: [new Required()])] AddressDto $receiver,
     #[Param(validate: [new Min(1)])] int $weight,
 ): void {
     // $sender 和 $receiver 独立，$weight 单位为克。
@@ -633,10 +635,12 @@ public function calculateFreight(
 | 上例原样提交，再让两个地址的内容完全相同 | 两次均依次交付两个不同的 `AddressDto` 实例和整数 `500`。各自记录子字段，修改其中一个实例不影响另一个 |
 | 去掉 `receiver`，再分别改为 `{}` 和 `[]` | 缺键在 `receiver` 报 `Required`。空对象通过外层规则，在 `receiver.province` 报 `NotEmpty`。空列表在 `receiver` 报 `type.object`，尚未执行本层规则 |
 | 仅将 `receiver` 的外部键改为 `key: 'shipTo'`，按新键提交且城市为空串 | 报错路径为 `shipTo.city`。即使额外提供顶层 `city` 或 `receiver.city` 也不补值 |
-| 分别用[方法签名](controller.md#signature)两种 `save` 签名提交 `{"notification":false}` | 根 DTO 的 `notification` 为 `false` 且已提交。形参模式下 `settings` 缺失，自动创建后 `$settings->notification` 仍为 `true`，`$settings->hasProvided('notification')` 为 `false` |
-| 对 `#[Param] SettingsDto $settings` 和同类型映射属性分别执行[嵌套对象](binding.md#objects)的必填、非空与跳过用例 | 字段规则与交付结果相同。将 `language` 设为必填，缺键且外层 `Optional` 命中时仍在 `settings.language` 失败 |
+| 对照[方法签名](controller.md#signature)，分别给 `#[Param] SettingsDto $settings` 和 `#[Param(key: 'settings')] SettingsDto $settings` 提交 `{"notification":false}` | 前者 `notification` 为 `false` 且已提交。后者缺少 `settings`，自动创建后 `notification` 仍为 `true`，`hasProvided('notification')` 为 `false` |
+| 对 `#[Param(key: 'settings')] SettingsDto $settings` 和同类型映射属性分别执行[嵌套对象](binding.md#objects)的必填、非空与跳过用例 | 字段规则与交付结果相同。将 `language` 设为必填，缺键且外层 `Optional` 命中时仍在 `settings.language` 失败 |
 | [嵌套对象局部更新](dto.md#partial) `updatePreferences` 的路由 `id=8`，依次提交 `{}`、`{"settings":null}`、`{"settings":{}}`、`{"settings":{"unknown":1}}` 和 `{"settings":{"notification":false}}` | 前四次不写入，仅最后一次调用 `updateSettings(8, ['notification' => false])`。另用根 DTO `UpdateUserRequest` 重测，显式 `null` 可由 `hasProvided('settings')` 识别并清空 |
-| 给根 DTO 增加第二个形参，分别使用普通字段、另一个 DTO、`ROUTE`、`FILE`，交换参数位置 | 即使来源互不重叠也在扫描时抛 `Annotation`。把原根 DTO 改成 `#[Param]` 后，所有形参都须标注，每个字段独立遵守来源与结构约束 |
+| 根 DTO 与另一根 DTO、普通字段、`ROUTE` 或 `FILE` 并列，每个形参标注 `#[Param]`，互换参数顺序 | 按签名交付。若两个参数同时读取 `GET.id`，扫描报告两处声明。分别读 `GET.id` 和 `JSON.id` 则允许 |
+| 根 DTO 以 `[GET, JSON]` 为默认来源，查询串 `state=0`，JSON 提交 `{"state":1,"page":2}` | 逐字段选择。`state` 取 GET 的 `0`，`page` 取 JSON 的 `2` |
+| 同样的来源列表用于 `key: 'filter'` 的对象，GET 提交 `filter[state]=0`，JSON 提交 `{"filter":{"page":2}}` | 整个 `filter` 选中 GET，`page` 按缺键处理。若为必填，错误定位到 `GET.filter.page` |
 
 ### 直接交付文件
 
@@ -648,7 +652,7 @@ public function calculateFreight(
 | `create` 缺文件，或分别传单元素文件数组、部分上传的文件 | 缺失时 `IsFile` 校验失败。后两者在读取阶段失败，均不调用方法 |
 | `update` 只提交 `title=A`，另测提交同名文本字段 `cover` | 两次均按位置交付 `['A', null]`，不从普通表单字段取文件。文档只提供 `title` 和文件控件 `cover` |
 | `update` 的 `cover` 为 `UPLOAD_ERR_NO_FILE`、`UPLOAD_ERR_PARTIAL` | 前者交付 `null`，后者报 `input.upload`。可空性不掩盖上传失败 |
-| `create(Upload $file)` 缺少注解、`#[Param] Upload $file` 继承 POST 来源、`FILE` 形参声明为数组，或与未标注的根 DTO 混用 | 各自扫描失败。普通形参和根 DTO 文件属性共用[多来源示例](#mixed)的文件约束 |
+| `create(Upload $file)` 缺少注解、`#[Param] Upload $file` 继承 POST 来源、`FILE` 形参声明为数组，或根 DTO 形参缺少 `#[Param]` | 各自扫描失败。普通形参和根 DTO 文件属性共用[多来源示例](#mixed)的文件约束 |
 
 ### 通道 DTO 的复用与嵌套验收
 
@@ -699,7 +703,7 @@ class OrderController extends AnnotationController
         allowMethod: HttpMethod::POST,
         paramFrom: [ParamFrom::GET, ParamFrom::POST],
     )]
-    public function orderList(OrderQuery $request): void
+    public function orderList(#[Param] OrderQuery $request): void
     {
         $where = $request->toArray(
             filter: AbstractDto::FILTER_PROVIDED | AbstractDto::FILTER_NOT_NULL,
@@ -729,16 +733,17 @@ class OrderController extends AnnotationController
 | `#[Param] ?string $targetUrl = null` 继承上例来源，查询串与表单给出不同值 | 形参接收查询串的值，文档按 GET、POST 排列。业务可使用该形参重定向 |
 | `?string $id = null` 的 `#[Param]` 声明 `from: [ParamFrom::GET, ParamFrom::COOKIE], treatAsMissing: ['']`，Cookie 含 `id=7` | 查询串缺键时交付 `'7'`，查询串为 `id=` 时交付 `null` |
 | `Api` 或 `OnRequest` 的 `paramFrom` 含 `HEADER` 或 `ROUTE` | 扫描报 `Annotation`，即使未被字段使用。改为在字段上单独指定则合法 |
-| 两种 `paramFrom` 与字段 `from` 分别传 `[]`、`[GET, GET]` 或含非枚举元素的数组 | 均在扫描时报 `Annotation`，指出声明位置 |
+| 方法 `paramFrom`、根 DTO 或字段 `from` 分别传 `[]`、`[GET, GET]` 或含非枚举元素的数组 | 均在扫描时报 `Annotation`，指出声明位置 |
 | 三处分别传 `[3 => GET]` 和 `['first' => COOKIE, 2 => GET]` | 规范化为 `[GET]` 和 `[COOKIE, GET]`。必填字段全部缺键时前者 `source` 为 `ParamFrom::GET`，后者为 `null` 且诊断按 COOKIE、GET 排列 |
 | 字段来源为 `[RAW_POST, GET]`、`[ROUTE, GET]` 或 `[FILE, POST]` | 均在扫描时拒绝。不同字段分别使用 `POST` 和 `FILE` 时允许上传 |
 | 字符串字段读取 `X-Channel`，`x-channel` 提供 `['', 'web']`，候选顺序为 HEADER、GET，查询串也有值 | 命中首值 `''`。若配置 `treatAsMissing: ['']` 则按缺失处理，不再读取第二个值或查询串 |
+| [Swoole 解析原始报文](../../tests/Binding/HeaderTest.php)，依次收到 `X-Token: 0`、`x-token: a,b`、`X-Token: 0` | 同一请求中，前置方法的 `?string` 取 `'0'`，action 的 `?array` 取 `['0', 'a,b', '0']`，保留顺序、重复值和逗号 |
 | [同名请求头](#headers)的 `stores` 未收到任何请求头，或分别收到 `X-Token` 的 `['a', 'b']`、`X-Tag` 的 `['a,b']` 和 `X-Store-Id` 的 `['12', '34']` | 缺失时使用默认值 `null`、`null`、`[]`。有值时分别交付 `'a'`、`['a,b']`、`[12, 34]`。第二个 ID 改为 `'x'` 报 `type.int`，改为 `'0'` 在 `Min` 失败，路径均为 `X-Store-Id[1]` |
 | `array` 字段候选顺序为 HEADER、GET，配置 `treatAsMissing: [['']]`，查询串提供列表 | 请求头缺键才读查询串。`['']` 命中后按缺失处理，不回退。`['0']` 保留原值 |
 | `X-Tag` 配置 `preHandler: 'array_reverse'` 和 `#[ListItems(validate: [new NotEmpty()])]`，收到 `['', 'b']` | 整个数组只逆序一次，空串在 `X-Tag[1]` 失败 |
 | 同一方法两个字段分别读取 `HEADER.X-Id` 和 `HEADER.x-id` | 扫描失败。改为 `ROUTE.id` 和 `GET.id` 后独立取值 |
 | `#[Param] #[ListItems(type: ParamType::INT)]` 继承 `[GET, COOKIE]` | 在扫描时抛出 `Annotation`。显式覆盖为 `GET` 后，查询参数 `ids[]=1` 交付 `[1]` |
-| POST JSON 的订单号按[JSON 容器形态](binding.md#json)分别用字符串形参和 DTO 字段接收 | 两个相邻的超长整数交付为两个不同的十进制字符串。改用 `int` 后，两种模式均在 `JSON.orderNo` 失败 |
+| POST JSON 的订单号按[JSON 容器形态](binding.md#json)分别用字符串形参和 DTO 字段接收 | 两个相邻的超长整数交付为两个不同的十进制字符串。改用 `int` 后，两种声明均在 `JSON.orderNo` 失败 |
 | 同一 DTO 分别用于默认来源为 `JSON` 和 `[GET, POST]` 的两个 POST 接口 | 两个接口各自继承来源。交换扫描及调用顺序，文档和交付结果保持不变 |
 | [方法默认来源](#defaults)的 `MerchantController::search` 收到查询串 `page=2`、表单 `page=3&keyword=book` 和请求头 `x-channel: web` | `self::FORM_SOURCES` 与内联数组等价。交付 `2`、`'book'`、`'web'`。同名表单字段不能覆盖请求头 |
 
@@ -766,7 +771,7 @@ class BatchAccess extends AnnotationController
     }
 
     #[Api(allowMethod: HttpMethod::POST, paramFrom: ParamFrom::JSON)]
-    public function batch(BatchIds $request): void
+    public function batch(#[Param] BatchIds $request): void
     {
         $this->applyBatch($request->ids);
     }
@@ -787,7 +792,7 @@ class BatchAccess extends AnnotationController
 
 ### 表单列表与嵌套对象
 
-以下接口采用 `#[Api(allowMethod: HttpMethod::POST, paramFrom: ParamFrom::POST)]`，唯一形参为 `BatchForm $request`。`SettingsDto` 沿用[嵌套对象](binding.md#objects)的声明。表单以 HTTP 提供的数组为准，示例直接展示方括号以便阅读。
+以下接口采用 `#[Api(allowMethod: HttpMethod::POST, paramFrom: ParamFrom::POST)]`，唯一形参为 `#[Param] BatchForm $request`。`SettingsDto` 沿用[嵌套对象](binding.md#objects)的声明。表单以 HTTP 提供的数组为准，示例直接展示方括号以便阅读。
 
 <details>
 <summary>查看代码 · 表单中的用户对象和批量记录</summary>

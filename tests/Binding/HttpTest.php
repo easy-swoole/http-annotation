@@ -128,25 +128,25 @@ final class Endpoints extends Guard
 
     #[Api(M::POST, F::JSON)]
     #[PreCall([Endpoints::class, 'quota'])]
-    public function save(Order $body): void
+    public function save(#[Param] Order $body): void
     {
         $this->result = $body;
     }
 
     #[Api(M::POST, F::JSON, ignoreOnRequest: ['login'])]
-    public function batch(OrderBatch $batch): void
+    public function batch(#[Param] OrderBatch $batch): void
     {
         $this->result = $batch;
     }
 
     #[Api(M::POST, F::XML, ignoreOnRequest: ['LOGIN', 'login'])]
-    public function xmlOrder(Order $body): void
+    public function xmlOrder(#[Param] Order $body): void
     {
         $this->result = $body;
     }
 
     #[Api(M::POST, F::XML, ignoreOnRequest: ['login'])]
-    public function xmlAmount(Amount $amount): void
+    public function xmlAmount(#[Param] Amount $amount): void
     {
         $this->result = $amount;
     }
@@ -163,7 +163,7 @@ final class Endpoints extends Guard
     public function edit(
         #[Param(from: F::ROUTE)] int $id,
         #[Param([F::GET, F::JSON], 'a.b')] ?string $title,
-        #[Param] Item $item,
+        #[Param(key: 'item')] Item $item,
         #[Param(validate: [new IsList()])] array $tags,
         #[Param(F::RAW_POST)] string $raw,
         #[Param(F::COOKIE)] ?string $locale,
@@ -180,7 +180,7 @@ final class Endpoints extends Guard
     }
 
     #[Api(M::POST, ignoreOnRequest: ['login'])]
-    public function attach(Attachment $input): void
+    public function attach(#[Param] Attachment $input): void
     {
         $this->result = $input;
     }

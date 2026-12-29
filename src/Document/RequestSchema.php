@@ -15,6 +15,7 @@ use EasySwoole\HttpAnnotation\Schema\ControllerSchema;
 use EasySwoole\HttpAnnotation\Schema\DtoSchema;
 use EasySwoole\HttpAnnotation\Schema\FieldDefinition;
 use EasySwoole\HttpAnnotation\Schema\FieldScanner;
+use EasySwoole\HttpAnnotation\Schema\RootDtoDefinition;
 use ReflectionClass;
 use ReflectionMethod;
 use ReflectionParameter;
@@ -37,10 +38,15 @@ final class RequestSchema
         };
         $fields = [];
         foreach ([...$action->onRequests, $action->method] as $method) {
-            $ref = $method->dtoClass === null
-                ? new ReflectionMethod($controller->class, $method->name)
-                : new ReflectionClass($method->dtoClass);
-            array_push($fields, ...$this->fields($method->fields, $method->name, $ref));
+            $ref = new ReflectionMethod($controller->class, $method->name);
+            foreach ($method->parameters as $name => $parameter) {
+                if ($parameter instanceof RootDtoDefinition) {
+                    $entries = $this->fields($parameter->fields, $method->name, new ReflectionClass($parameter->class));
+                } else {
+                    $entries = $this->fields([$name => $parameter], $method->name, $ref, scope: $method->fields);
+                }
+                array_push($fields, ...$entries);
+            }
         }
         return compact('bodyMode', 'fields');
     }
@@ -58,6 +64,7 @@ final class RequestSchema
         string $method,
         ReflectionClass|ReflectionMethod $ref,
         ?array $parentSources = null,
+        ?array $scope = null,
     ): array {
         $entries = [];
         foreach ($fields as $name => $field) {
@@ -65,7 +72,7 @@ final class RequestSchema
             try {
                 $target = $ref instanceof ReflectionClass ? $ref->getProperty($name) : new ReflectionParameter([$ref->class, $ref->name], $name);
                 $doc = FieldScanner::attribute($target, ParamDoc::class);
-                $group = $this->rules->describe($field->group, $fields, $parentSources);
+                $group = $this->rules->describe($field->group, $scope ?? $fields, $parentSources);
                 [$required, $autoCreate] = $this->presence($field, $group);
                 $enum = $field->enumClass === null ? [] : ['enum' => FieldFormat::enumCases($field->enumClass)];
                 $default = $enum ? $field->enumValues($field->defaultValue) : $field->defaultValue;

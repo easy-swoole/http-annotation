@@ -105,7 +105,7 @@ final class VersionInput extends AbstractDto
 final class VersionApi extends AnnotationController
 {
     #[Api]
-    public function read(VersionInput $data): void {}
+    public function read(#[Param] VersionInput $data): void {}
 }
 
 final class RequestSchemaTest extends TestCase
@@ -154,7 +154,7 @@ final class RequestSchemaTest extends TestCase
 
     public function testPartialMapFallsBackToEnglishWithoutChangingPublishedParameters(): void
     {
-        $fields = ControllerSchema::get(VersionApi::class)->actions['read']->method->fields;
+        $fields = ControllerSchema::get(VersionApi::class)->actions['read']->method->parameters['data']->fields;
         $group = RuleGroup::compile([new RequiredWith(['version', 'name']), new Equal(3, strict: false), new Min(2)]);
         $english = (new RuleDescription())->describe($group, $fields)['rules'];
         $chinese = (new RuleDescription(ChineseMap::RULES))->describe($group, $fields)['rules'];
@@ -176,7 +176,7 @@ final class RequestSchemaTest extends TestCase
 
     public function testMissingRuleUsesEnglishForTheWholeDescription(): void
     {
-        $fields = ControllerSchema::get(VersionApi::class)->actions['read']->method->fields;
+        $fields = ControllerSchema::get(VersionApi::class)->actions['read']->method->parameters['data']->fields;
         $group = RuleGroup::compile([
             new Equal(2, strict: false), new IsFile(), new IsUrl(), new RequiredWith(['version', 'name']), new Min(1),
         ]);
@@ -193,7 +193,7 @@ final class RequestSchemaTest extends TestCase
 
     public function testCustomRuleNamesAreIndependentOfDescriptionHelpers(): void
     {
-        $fields = ControllerSchema::get(VersionApi::class)->actions['read']->method->fields;
+        $fields = ControllerSchema::get(VersionApi::class)->actions['read']->method->parameters['data']->fields;
         $rule = new class extends AbstractValidator {
             public static function ruleName(): string { return 'separator'; }
             public function validate(ValidateRequest $request): bool { return true; }

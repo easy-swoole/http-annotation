@@ -111,13 +111,13 @@ final class GoodBody extends AnnotationController
     public function create(#[Param] int $a): void {}
 
     #[Api(ignoreOnRequest: ['first'])]
-    public function get(Search $request): void {}
+    public function get(#[Param] Search $request): void {}
 }
 
 final class BadNested extends AnnotationController
 {
     #[Api]
-    public function read(#[Param] HeaderDto $nested): void {}
+    public function read(#[Param(key: 'nested')] HeaderDto $nested): void {}
 }
 
 final class DuplicateHeader extends AnnotationController
@@ -170,13 +170,91 @@ final class VariadicArgument extends AnnotationController
 final class InvalidListSource extends AnnotationController
 {
     #[Api(paramFrom: F::COOKIE)]
-    public function read(Search $request): void {}
+    public function read(#[Param] Search $request): void {}
 }
 
-final class MixedRoot extends AnnotationController
+final class MissingRootParam extends AnnotationController
 {
     #[Api]
-    public function read(Search $dto, #[Param] int $x): void {}
+    public function read(Search $dto): void {}
+}
+
+final class MissingHookParam extends AnnotationController
+{
+    #[OnRequest]
+    protected function verify(Search $dto): bool { return true; }
+}
+
+final class NullableRoot extends AnnotationController
+{
+    #[Api]
+    public function read(#[Param] ?Search $filter = null): void {}
+}
+
+final class ValidatedRoot extends AnnotationController
+{
+    #[Api]
+    public function read(#[Param(validate: [new Required()])] Search $filter): void {}
+}
+
+final class PreprocessedRoot extends AnnotationController
+{
+    #[Api]
+    public function read(#[Param(preHandler: 'trim')] Search $filter): void {}
+}
+
+final class MissingPolicyRoot extends AnnotationController
+{
+    #[Api]
+    public function read(#[Param(treatAsMissing: [0])] Search $filter): void {}
+}
+
+final class NullPolicyRoot extends AnnotationController
+{
+    #[Api]
+    public function read(#[Param(treatAsNull: [''])] Search $filter): void {}
+}
+
+final class ListRoot extends AnnotationController
+{
+    #[Api]
+    public function read(#[Param] #[ListItems] Search $filter): void {}
+}
+
+final class XmlRoot extends AnnotationController
+{
+    #[Api]
+    public function read(#[Param] #[XmlText] Search $filter): void {}
+}
+
+final class BadRootSource extends AnnotationController
+{
+    #[Api]
+    public function read(#[Param(F::HEADER)] Search $filter): void {}
+}
+
+final class RootConflict extends AnnotationController
+{
+    #[Api]
+    public function read(#[Param] Search $first, #[Param] Search $second): void {}
+}
+
+final class FieldConflict extends AnnotationController
+{
+    #[Api]
+    public function read(#[Param] array $ids, #[Param] Search $filter): void {}
+}
+
+final class CrossScope extends AnnotationController
+{
+    #[Api]
+    public function read(#[Param] Search $filter, #[Param(validate: [new RequiredWith(['ids'])])] ?string $name): void {}
+}
+
+final class RootBodyConflict extends AnnotationController
+{
+    #[Api(M::POST, F::JSON)]
+    public function read(#[Param] int $id, #[Param(F::POST)] Search $filter): void {}
 }
 
 final class BadItem extends AnnotationController
@@ -204,7 +282,20 @@ final class SchemaTest extends TestCase
         yield [MissingParam::class, 'MissingParam::import.rows: ListItems requires Param'];
         yield [ReferenceArgument::class, 'ReferenceArgument::edit.id: Reference parameter'];
         yield [VariadicArgument::class, 'VariadicArgument::guard.ids: Variadic parameter'];
-        yield [MixedRoot::class, 'dto'];
+        yield [MissingRootParam::class, 'read.dto requires Param'];
+        yield [MissingHookParam::class, 'verify.dto requires Param'];
+        yield [NullableRoot::class, 'Root DTO'];
+        yield [ValidatedRoot::class, 'Root DTO only accepts from'];
+        yield [PreprocessedRoot::class, 'Root DTO only accepts from'];
+        yield [MissingPolicyRoot::class, 'Root DTO only accepts from'];
+        yield [NullPolicyRoot::class, 'Root DTO only accepts from'];
+        yield [ListRoot::class, 'ListItems cannot be applied'];
+        yield [XmlRoot::class, 'XmlText cannot be applied'];
+        yield [BadRootSource::class, 'Invalid default source HEADER'];
+        yield [RootConflict::class, 'first.ids and second.ids both read GET.ids'];
+        yield [FieldConflict::class, 'ids and filter.ids both read GET.ids'];
+        yield [CrossScope::class, "invalid reference 'ids'"];
+        yield [RootBodyConflict::class, 'JSON, POST'];
         yield [BadItem::class, 'other'];
     }
 
@@ -223,7 +314,7 @@ final class SchemaTest extends TestCase
             ControllerSchema::get(InvalidListSource::class);
             self::fail('Expected invalid inherited list source');
         } catch (Annotation $error) {
-            self::assertSame(InvalidListSource::class . '::read.ids: Invalid list source COOKIE', $error->getMessage());
+            self::assertSame(InvalidListSource::class . '::read.request.ids: Invalid list source COOKIE', $error->getMessage());
             self::assertInstanceOf(Annotation::class, $error->getPrevious());
             self::assertNull(DtoSchema::get(Search::class)['ids']->sources);
         }
@@ -275,7 +366,7 @@ final class SchemaTest extends TestCase
         self::assertSame([], $schema->actions['get']->bodySources);
         self::assertNull($schema->findApi('Get'));
         self::assertNull($schema->findApi(null));
-        $bound = $schema->actions['get']->method->fields['ids'];
+        $bound = $schema->actions['get']->method->parameters['request']->fields['ids'];
         self::assertSame([F::GET], $bound->sources);
         self::assertSame([1, 2], $bound->defaultValue);
         $props = get_object_vars($original);
@@ -325,6 +416,7 @@ final class SchemaTest extends TestCase
     public function testInvalidField(\Closure $function): void
     {
         $this->expectException(Annotation::class);
-        FieldScanner::fromParameter((new \ReflectionFunction($function))->getParameters()[0]);
+        $parameter = (new \ReflectionFunction($function))->getParameters()[0];
+        FieldScanner::fromParameter($parameter, FieldScanner::param($parameter));
     }
 }

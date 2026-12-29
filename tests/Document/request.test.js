@@ -4,15 +4,10 @@ const assert = require('node:assert/strict');
 const {readFileSync} = require('node:fs');
 const {runInNewContext} = require('node:vm');
 
-// Load the standalone page without a browser or network requests.
-const node = {textContent: '{"doc":{"groups":[]}}', value: '', append() {}, replaceChildren() {}, querySelector() {}};
-const page = {
-    document: {getElementById: () => node, querySelector: () => node, createElement: () => ({})},
-    window: {}, location: {hash: ''}, URL, Headers, URLSearchParams, FormData, File,
-};
-for (const file of ['try-response.js', 'doc.js']) {
-    runInNewContext(readFileSync(__dirname + '/../../src/Document/assets/' + file, 'utf8'), page);
-}
+const asset = file => readFileSync(__dirname + '/../../src/Document/assets/' + file, 'utf8');
+const page = {URL, Headers, URLSearchParams, FormData, File};
+runInNewContext(asset('try-request.js'), page);
+runInNewContext(asset('try-response.js'), page);
 
 test('format JSON without changing numbers, repeated keys or string contents', () => {
     const raw = String.raw`{"id":9007199254740993,"amount":100.00,"id":[-0,1e+28,{},[ ]],"s":"  : [],\"{}  "}`;
@@ -118,24 +113,34 @@ test('report the source and full external path for invalid or unsafe JSON', () =
     assert.equal(request('json', [data]).init.body, '{"settings":{"order.id":null}}');
 });
 
-test('render XML keys per source and use the original PHP text for large numbers', t => {
+test('render XML keys per source and use the original PHP text for large numbers', () => {
     const labels = [];
-    t.mock.method(page.document, 'createElement', () => ({
-        append() {}, set textContent(value) { labels.push(value); },
-    }));
+    const node = {textContent: '{"doc":{"groups":[]}}', value: '', append() {}, replaceChildren() {}, querySelector() {}};
+    const view = {
+        document: {
+            getElementById: () => node, querySelector: () => node,
+            createElement: () => ({append() {}, set textContent(value) { labels.push(value); }}),
+        },
+        window: {}, location: {hash: ''},
+    };
+    runInNewContext(asset('try-request.js'), view);
+    runInNewContext(asset('doc.js'), view);
     const id = {key: 'id', method: 'detail', sources: ['XML', 'GET'], examples: [], fields: []};
     const attribute = {...id, xml: {kind: 'attribute'}};
     const number = JSON.parse('{"value":9007199254740993,"text":"9007199254740993"}');
-    page.fields(node, [
+    view.fields(node, [
         {...attribute, enum: [{name: 'Sample', ...number}], hasDefault: true,
             default: number.value, defaultText: number.text},
         {...attribute, sources: ['XML']},
         {...id, key: 'amount', xml: {kind: 'text'}, sources: ['GET', 'XML']},
         {...id, key: 'order.id'},
     ], 'orders[]');
-    assert.ok(labels.includes('XML.orders[].@id → GET.orders[].id'));
+    assert.ok(labels.includes('XML.orders[].@id / GET.orders[].id'));
+    assert.ok(labels.includes('随父级'));
+    view.fields(node, [attribute]);
+    assert.ok(labels.includes('XML.@id → GET.id'));
     assert.ok(labels.includes('orders[].@id'));
-    assert.ok(labels.includes('GET.orders[].amount → XML.orders[].#text'));
+    assert.ok(labels.includes('GET.orders[].amount / XML.orders[].#text'));
     assert.ok(labels.includes('orders[]["order.id"]'));
     assert.ok(labels.includes('默认 9007199254740993'));
     assert.ok(labels.includes('Sample = 9007199254740993'));
@@ -196,6 +201,27 @@ test('keep query, multipart text and file names separate for each request', () =
         {...upload, keys: ['cover[name]']},
         field('POST', ['cover[name]'], 'a'), field('POST', ['cover', 'name'], 'b'),
     ]), /重复提交/);
+});
+
+test('keep validated JSON fragments and escape text and external keys independently', () => {
+    const amount = field('JSON', ['order', 'amount'], 0);
+    amount.input.value = '0.0';
+    const lines = field('JSON', ['order', 'lines'], []);
+    lines.input.value = '[{"qty":1e0, "price":1.20,"values":[-0,1.00,"0.0"]}]';
+    const text = field('JSON', ['a"b'], '');
+    text.format.value = '文本';
+    text.input.value = '0.0\n"test"';
+    const body = request('json', [amount, lines, text]).init.body;
+    assert.equal(body, '{"order":{"amount":0.0,"lines":' + lines.input.value + '},"a\\"b":"0.0\\n\\"test\\""}');
+    assert.equal(request('json', []).init.body, '{}');
+});
+
+test('only insert a single valid JSON value and skip field checks in raw mode', () => {
+    const amount = field('JSON', ['order', 'amount'], 0);
+    amount.input.value = '0,"extra":1';
+    assert.throws(() => request('json', [amount]), /JSON · order\.amount.*解析失败/);
+    const raw = ' { "amount": 1.00 }\n';
+    assert.equal(request('json', [amount], true, raw).init.body, raw);
 });
 
 test('preserve JSON shapes and raw body bytes', () => {

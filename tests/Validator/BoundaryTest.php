@@ -22,9 +22,12 @@ final class InvalidRegexController extends AnnotationController
 
 final class BoundaryTest extends TestCase
 {
-    private function request(mixed $value): V\ValidateRequest
+    private function request(mixed $value, mixed $base = 0): V\ValidateRequest
     {
-        return new V\ValidateRequest(['x' => new FieldValue([], 'x', false, $value, $value)], 'x');
+        return new V\ValidateRequest([
+            'x' => new FieldValue([], 'x', false, $value, $value),
+            'base' => new FieldValue([], 'base', false, $base, $base),
+        ], 'x');
     }
 
     public function testStrictAndLooseMembership(): void
@@ -101,6 +104,39 @@ final class BoundaryTest extends TestCase
             foreach ([NAN, INF, null, false, true, new \stdClass(), '1e999'] as $value) {
                 self::assertFalse($rule->validate($this->request($value)));
             }
+        }
+    }
+
+    #[TestWith(['9223372036854775808'])]
+    #[TestWith(['-9223372036854775809'])]
+    #[TestWith([' +009223372036854775808 '])]
+    public function testOutOfRangeIntegerStringsFailNumericComparisons(string $value): void
+    {
+        $request = $this->request($value);
+        foreach ([new V\Min(PHP_INT_MIN), new V\Max(PHP_INT_MAX), new V\Between(PHP_INT_MIN, PHP_INT_MAX)] as $rule) {
+            self::assertFalse($rule->validate($request), $rule::ruleName());
+        }
+        foreach ([new V\GreaterThanField('base'), new V\LessThanField('base')] as $rule) {
+            self::assertFalse($rule->validate($request), $rule::ruleName());
+            self::assertFalse($rule->validate($this->request(0, $value)), $rule::ruleName());
+        }
+    }
+
+    public function testNumericComparisonsKeepIntegerPrecisionAndFloatSyntax(): void
+    {
+        $min = (string) PHP_INT_MIN;
+        self::assertTrue((new V\Between(PHP_INT_MIN, PHP_INT_MIN))->validate($this->request($min)));
+        self::assertTrue((new V\LessThanField('base'))->validate($this->request($min, PHP_INT_MIN + 1)));
+        self::assertTrue((new V\GreaterThanField('base'))->validate($this->request((string) PHP_INT_MAX, PHP_INT_MAX - 1)));
+
+        foreach (['0012', ' +12 ', '12.0', '1.2e1'] as $value) {
+            $request = $this->request($value, '0011');
+            self::assertTrue((new V\Between(12, 12))->validate($request));
+            self::assertTrue((new V\GreaterThanField('base'))->validate($request));
+            self::assertSame($value, $request->value());
+        }
+        foreach (['1e19', '10000000000000000000.0', 1e19] as $value) {
+            self::assertTrue((new V\Min(0))->validate($this->request($value)));
         }
     }
 
