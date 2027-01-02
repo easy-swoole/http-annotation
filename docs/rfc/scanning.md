@@ -9,14 +9,14 @@
 <a id="discovery"></a>
 ## 检查入口与类发现
 
-加载应用自动加载器后，可在 CI、部署检查或 Worker 启动时主动调用 `AnnotationChecker::check(string $path): void`。默认分发仍按需扫描。以下两种调用任选其一。
+加载应用自动加载器后，可在 CI、部署检查或 Worker 启动时主动调用 `AnnotationChecker::check(string $path): int`。默认分发仍按需扫描。以下两种调用任选其一。
 
 ```php
 use EasySwoole\HttpAnnotation\AnnotationChecker;
 
-AnnotationChecker::check(EASYSWOOLE_ROOT . '/App/HttpController');
+$count = AnnotationChecker::check(EASYSWOOLE_ROOT . '/App/HttpController');
 // 只检查一个文件时使用下面的调用
-// AnnotationChecker::check(EASYSWOOLE_ROOT . '/App/HttpController/OrderController.php');
+// $count = AnnotationChecker::check(EASYSWOOLE_ROOT . '/App/HttpController/OrderController.php');
 ```
 
 `Schema\ControllerScanner::classes(string $path): iterable` 供 `AnnotationChecker` 和 `Document` 共用。目录递归遍历 PHP 文件，单文件只检查自身。路径不存在时抛 `Annotation` 并指出路径。正常请求按已选定的控制器类查 `ControllerSchema`，不扫描源码目录。
@@ -27,7 +27,9 @@ AnnotationChecker::check(EASYSWOOLE_ROOT . '/App/HttpController');
 
 静态提取不执行源码。`is_subclass_of()` 可能触发 Composer 自动加载，候选类所在文件的顶层代码仍可能执行。扫描器不逐文件 `require_once`，不实例化控制器，也不自行解析继承链。业务应保证候选控制器可自动加载。同文件有多个类时，可通过 Composer classmap 提供映射。
 
-无论是否声明 `#[ApiGroup]`，均检查该路径下的具体控制器及其引用的请求 DTO，复用本节的签名、前置顺序与豁免、字段、来源、XML 映射和规则声明检查。首个声明错误直接抛出，已成功发布的定义仍可复用。检查不实例化控制器，不调用业务处理器或验证规则，不读取请求，不检查路由可达性。分组、响应、情景注解的读取以及文件读取留到生成文档时执行。独立进程执行检查不会预热其他 Worker。
+`check()` 对发现的每个具体注解控制器调用 `ControllerSchema::get($class)`，检查签名、前置顺序与豁免、字段、来源、XML 映射、规则声明及引用的请求 DTO。全部通过后返回控制器数量。未声明 `#[ApiGroup]` 或没有生效 action 的控制器也各计一次。空目录和只有普通 HTTP 控制器的目录均返回 `0`。首个声明错误直接抛出，不返回部分计数，已成功发布的定义仍可复用。
+
+检查不实例化控制器，不调用业务处理器或验证规则，不读取请求，不检查路由可达性。分组、响应、情景注解及说明文件留到文档扫描时读取。独立进程执行检查不会预热其他 Worker。
 
 <a id="checks"></a>
 ## 声明检查时机
@@ -201,9 +203,11 @@ class NameInput extends AbstractDto
 
 | 输入或操作 | 预期行为 |
 | --- | --- |
-| 目录包含已分组的合法控制器和未分组的控制器，后者有一条引用不存在字段的规则 | `Document::scan()` 仅收录前者。`AnnotationChecker::check($dir)` 指出后者的错误。只检查前者的 PHP 文件时通过，检查不存在的路径时指出路径 |
+| 分别检查空目录、只有普通 HTTP 控制器的目录和不存在的目录 | 前两者均返回 `0`，最后一项抛 `Annotation` 并指出路径 |
+| 同一目录依次加入普通控制器、抽象注解控制器、未分组的具体控制器、已分组但没有生效 action 的控制器和已分组且有生效 action 的控制器 | 每加入一个文件后检查目录，依次返回 `0`、`0`、`1`、`2`、`3`。随后再次检查仍返回 `3`，命中定义缓存的控制器照常计数。文档只收录最后一个控制器 |
+| 目录包含一个已分组的合法控制器和一个未分组的控制器，后者的 `#[Api]` 方法缺少参数注解或规则引用不存在的字段 | `Document::scan()` 得到一个分组。`AnnotationChecker::check($dir)` 指出后者的错误。单独检查前者的 PHP 文件时返回 `1` |
 | 仅含注释、字符串中的 `class Fake`、`Foo::class`、匿名类和顶层计数语句的文件 | 候选名为空，不触发候选类自动加载，计数不变。目录和单文件入口都验证 |
-| 通过 classmap 加载同一文件内的普通类、抽象控制器和两个具体注解控制器，仅一个带 `ApiGroup` | 静态提取四个完整类名，不执行文件。筛选时允许自动加载执行顶层代码。`classes()` 只返回两个具体控制器，`check()` 检查两个，文档只收录已分组的一个 |
+| 通过 classmap 加载同一文件内的普通类、抽象控制器和两个具体注解控制器，仅一个带 `ApiGroup` | 静态提取四个完整类名，不执行文件。筛选时允许自动加载执行顶层代码。`classes()` 只返回两个具体控制器，`check()` 返回 `2`，文档只收录已分组的一个 |
 | 分别扫描分号式命名空间、多个括号式命名空间和 `namespace { ... }`，在 `class` 与类名间加入注释 | 按声明顺序取得完整类名，保留大小写，全局命名空间不沿用前一段前缀。忽略接口、Trait 和枚举 |
 | 对合法目录先执行 `check` 再分发，同一进程另测说明文件缺失或响应类无映射属性 | 运行时声明检查通过，首次请求复用已发布的定义。检查期间构造控制器、执行规则和调用前置方法的次数均为 0。两种文档错误仅在生成对应文档时报告 |
 | 在已分组接口的 `ApiExample` 中使用带构造计数的 `RequestExample` 子类和文件正文，依次执行 `check`、分发、两次 `scan()`，两次间修改文件 | 前两步实例化次数为 0，不读文件。两次文档各创建一次示例，各自保留当时的内容。已发布的运行时定义保持同一实例 |

@@ -7,6 +7,7 @@ namespace EasySwoole\HttpAnnotation\Document;
 use EasySwoole\HttpAnnotation\Attributes\ApiExample;
 use EasySwoole\HttpAnnotation\Attributes\ApiGroup;
 use EasySwoole\HttpAnnotation\Attributes\ApiResponse;
+use EasySwoole\HttpAnnotation\Bean\Description\Text;
 use EasySwoole\HttpAnnotation\Bean\Example\RequestExample;
 use EasySwoole\HttpAnnotation\Bean\Example\ResponseExample;
 use EasySwoole\HttpAnnotation\Document\Bean\ApiDto;
@@ -36,6 +37,7 @@ final class Document
         return $this->config;
     }
 
+    /** Collects grouped APIs. Use AnnotationChecker for a full declaration check. */
     public function scan(): DocumentDto
     {
         $requests = new RequestSchema($this->config->getRuleDescriptions());
@@ -138,7 +140,16 @@ final class Document
 
     public function scan2Html(): string
     {
-        $doc = $this->scan();
+        return $this->renderHtml($this->scan());
+    }
+
+    /**
+     * Renders the supplied document without scanning controllers, even when there are no groups.
+     * @throws Annotation If a required HTML asset is missing, unreadable or blank.
+     */
+    public function renderHtml(DocumentDto $document): string
+    {
+        $doc = $document; // The embedded JSON uses "doc" as its key.
         $markdown = [];
         $exampleParams = [];
         $parser = new \EasySwoole\ParserDown\ParserDown();
@@ -176,14 +187,26 @@ final class Document
                 }
             }
         }
-        return strtr(file_get_contents(__DIR__ . '/doc.tpl'), [
+        return strtr($this->asset('doc.tpl'), [
             '{{title}}' => htmlspecialchars($doc->projectName ?? 'API 文档', ENT_QUOTES, 'UTF-8'),
-            '{{styles}}' => file_get_contents(__DIR__ . '/assets/doc.css'),
-            '{{script}}' => file_get_contents(__DIR__ . '/assets/try-request.js') . "\n"
-                . file_get_contents(__DIR__ . '/assets/try-response.js') . "\n"
-                . file_get_contents(__DIR__ . '/assets/doc.js'),
+            '{{styles}}' => $this->asset('assets/doc.css'),
+            '{{script}}' => implode("\n", [
+                $this->asset('assets/try-request.js'),
+                $this->asset('assets/try-response.js'),
+                $this->asset('assets/doc.js'),
+            ]),
             '{{data}}' => json_encode(compact('doc', 'markdown', 'exampleParams'), JSON_UNESCAPED_UNICODE | JSON_HEX_TAG
                 | JSON_PRESERVE_ZERO_FRACTION | JSON_THROW_ON_ERROR),
         ]);
+    }
+
+    private function asset(string $file): string
+    {
+        $path = __DIR__ . '/' . $file;
+        $content = (new Text($path, isFile: true))->toString();
+        if (trim($content) === '') {
+            throw new Annotation("Empty document asset: $path");
+        }
+        return $content;
     }
 }

@@ -570,7 +570,7 @@ use EasySwoole\HttpAnnotation\Document\Document;
 
 $document = new Document(EASYSWOOLE_ROOT . '/App/HttpController');
 $result = $document->scan(); // DocumentDto
-echo $document->scan2Html();
+echo $document->renderHtml($result);
 ```
 
 `Document::__construct(string $directory, string $controllerNameSpace = 'App\HttpController')` 的第一个参数也接受单个 PHP 文件。第二个参数是控制器根命名空间，与 HTTP 的 `namespacePrefix` 对齐。只扫描子目录时仍使用完整的根命名空间。
@@ -587,6 +587,8 @@ $result = $document->scan();
 2. 仅对自身声明 `#[ApiGroup]` 的控制器调用 `ControllerSchema::get()`。按[接口准入与重写](controller.md#api)收录该类最终生效的 `#[Api]`，无需额外遍历父类。入选控制器的声明错误直接抛出。
 3. 从 `ControllerSchema::get($class)->actions` 读取每个接口的 `onRequests` 和 `method`，按签名展开普通形参和根 DTO 属性，按[重复参数规则](#repeated-input)选出每个参数的最终声明，嵌套结构复用 `DtoSchema`。`RequestSchema` 按 PHP 名定位最终方法的 `ReflectionParameter` 或所属 DTO 的 `ReflectionProperty`，按需实例化 `ParamDoc`。继承未重写时沿用原声明，重写后只读新声明。已豁免的前置方法不参与当前接口的字段文档生成。无需重新解析绑定规则或计算豁免。生成文档不实例化控制器，不触发 `__hook`，也不初始化 Router。
 4. 通过具体控制器的反射按 action 原名取得最终方法，分别遍历 `getAttributes(ApiResponse::class)` 与 `getAttributes(ApiExample::class)`，在文档生成时调用 `newInstance()`。用 `ResponseSchema` 展开结构，用示例自身的方法读取正文。只处理入选接口，失败时指出控制器、方法和对应的声明或字段位置，保留原始异常。
+
+文档扫描会跳过未分组的控制器。需要检查全部运行时声明时，先独立调用 [`AnnotationChecker::check($path)`](scanning.md#discovery)。即使检查数量大于 `0`，`scan()` 也可能返回 `groups === []`。
 
 例如[前置方法示例](controller.md#hooks) `FormOrders::list` 展示会话 `admin_session`、页码 `page` 和关键字 `q`，不展示 PHP 形参名 `session`、`keyword` 或控制器属性 `who`。
 
@@ -724,7 +726,7 @@ foreach ($result->groups as $group) {
         echo $group->groupName, ' ', $api->method, ' ', $api->path, PHP_EOL;
     }
 }
-file_put_contents(__DIR__ . '/orders.html', $document->scan2Html());
+file_put_contents(__DIR__ . '/orders.html', $document->renderHtml($result));
 ```
 
 </details>
@@ -788,7 +790,14 @@ $match['text'];  // [OrderStatus::Paid, 1, "1", "OrderStatus::Paid"]
 | 必填与校验 | 必填性及触发条件、跳过条件、普通约束与分支子组。同一输入仅保留最后一份生效声明的要求 |
 | 嵌套结构 | 按签名顺序展开各个根 DTO 的顶层属性。嵌套对象保留外部键、缺键时的自动创建行为及子字段。列表单列元素类型、元素规则或元素 DTO 的字段，保留列表自身的约束。XML 额外区分属性、文本、直接子元素及可选包装内元素名 |
 
-`scan2Html(): string` 调用 `scan()`，将返回的 `DocumentDto` 交给模板。前端只展示结果和组织调试请求，不自行推断必填或重新解释规则。
+<a id="render"></a>
+### HTML 渲染与资源读取
+
+`Document::renderHtml(DocumentDto $document): string` 使用传入的文档对象和组件内置的模板、样式及脚本生成独立页面。控制器源码和项目、分组、接口的说明文件只在 `scan()` 阶段读取。扫描后更改 `Config` 不影响已有的文档对象。`groups === []` 也可以渲染。
+
+每次渲染需要 `src/Document` 下的 `doc.tpl`、`assets/doc.css`、`assets/try-request.js`、`assets/try-response.js` 和 `assets/doc.js`。任一文件缺失、不可读、为空或只含空白时，抛出包含文件路径的 `Annotation`，不返回残缺页面。恢复资源后可用同一个 `DocumentDto` 重试。用户提供的 `Text` 和 `Markdown` 说明文件允许为空。
+
+`Document::scan2Html(): string` 直接返回 `$this->renderHtml($this->scan())`。需要先查看分组或导出 JSON 时，调用一次 `scan()`，再把同一个对象传给 `renderHtml()`。前端只展示结果和组织调试请求，不自行推断必填或重新解释规则。
 
 项目、分组与接口说明分别渲染，接口的独立 Markdown 说明位于路径标题下。报文示例的 `route` 和 `query` 由 PHP 生成展示文本以保留大整数和 `1.0` 等值，`scan()` 继续返回结构化数据。
 
@@ -858,7 +867,7 @@ foreach ($api->request['fields'] as $field) {
 <a id="cases"></a>
 ## 验收 · 文档与调试
 
-对同一组声明分别调用 `scan()` 和 `scan2Html()`，按[文档对象](#output)逐项核对 `DocumentDto` 的属性与页面展示。调试提交由实际请求断言。
+对同一组声明和配置，`renderHtml($document->scan())` 与 `scan2Html()` 的 HTML 应逐字节一致。按[文档对象](#output)逐项核对 `DocumentDto` 的属性与页面展示。调试提交由实际请求断言。
 
 **扫描与路径**
 
@@ -904,7 +913,11 @@ foreach ($api->request['fields'] as $field) {
 | 对含 JSON 来源、枚举规则、预处理器及嵌套响应的 `scan()` 结果直接使用示例中的 `json_encode` | 编码成功，解码后来源为字符串 `"JSON"`，组与接口数量、根结构、字段和规则说明与 HTML 一致，无回调和运行时对象 |
 | [类型转换](binding.md#conversion)的查询接口、枚举列表及[响应结构](#response)的枚举响应字段 | HTML 与 JSON 都保留底层类型和有序成员。列表在 `items` 上列出全部三项，另列 `InArray` 的两个允许值。默认成员导出为 `0`，列表默认值为 `[0]`。显式覆盖响应类型后不再推断成员 |
 | 用 JSON 调试[字段预处理](binding.md#handler)的 `ChannelNotice` 和[规则对照表](validation.md#rules)无处理器的 `PaymentNotice` | 前者标记预处理，展示原始示例 `"SUCCESS"` 和整数成员。手填 `"SUCCESS"`、`1` 分别按字符串、整数发送。后者可手填 `99`，请求实际发出，由绑定器报 `type.enum` |
-| 扫描无入选控制器的目录，再对[文档生成](#paths)的订单示例使用不同的 `pathMap` 连续生成两次 | 前者返回 `DocumentDto` 且 `groups === []`。后者两次的 `path` 分别对应各自配置，先前返回的对象不变 |
+| 扫描无入选控制器的目录，取得 `DocumentDto` 后移除目录，再调用 `renderHtml()` | `groups === []`，渲染成功，HTML 与移除目录前的 `scan2Html()` 一致 |
+| 将带 Markdown 和请求示例的文档对象交给扫描路径不存在的 `Document` 实例渲染 | HTML 与原实例的 `scan2Html()` 一致，包括标题转义、Markdown、`route` 和 `query` 的数值格式 |
+| 扫描包含空项目说明和非空分组 Markdown 的控制器，随后修改项目名并移除控制器和说明文件 | `renderHtml($dto)` 仍输出扫描时的项目名和分组说明，HTML 与改动前的 `scan2Html()` 一致 |
+| 在临时副本中先不放内置资源，再依次将每个必需资源移除、清空、改为仅含空白，最后恢复 | `scan()` 正常返回。每次资源异常时 `renderHtml()` 都抛 `Annotation`，指出出错文件路径。恢复后重用原 DTO，输出与原页面一致 |
+| 对[文档生成](#paths)的订单示例使用不同的 `pathMap` 连续生成两次 | 两次的 `path` 分别对应各自配置，先前返回的对象不变 |
 | 手写 `/orders/42?ref={id}`，勾选 `ROUTE.id=33` | 提示路径缺少占位符，取消勾选后允许直接请求。改为 `/orders/{id}.html` 并勾选 33，访问 `/orders/33.html` |
 | URL 已含 `?%69d=42`，另填 `GET.id=33` | 拒绝重复键。只填 `POST.id` 不冲突。手写 `?tag=a&tag=b` 时原样保留 |
 | 表单对象 `filter` 配置 `json_decode`，来源为 COOKIE → GET → POST | 只为 GET 和 POST 提供对象本身的输入。POST 默认折叠，填入 JSON 文本再折叠，显示已选数量并按单值发送 |

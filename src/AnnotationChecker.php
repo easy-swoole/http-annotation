@@ -9,10 +9,14 @@ use EasySwoole\HttpAnnotation\Schema\ControllerSchema;
 
 final class AnnotationChecker
 {
-    public static function check(string $path): void
+    /** Returns the number of concrete annotation controllers checked, including those without ApiGroup. */
+    public static function check(string $path): int
     {
+        $count = 0;
         foreach (ControllerScanner::classes($path) as $class) {
             ControllerSchema::get($class);
+            ++$count;
         }
+        return $count;
     }
 }

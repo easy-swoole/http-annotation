@@ -66,6 +66,8 @@ final class DocumentTest extends TestCase
 
     public function testGroupsAreCaseSensitiveAndAllowSharedPrefixesAndEmptyControllers(): void
     {
+        // The checker also counts UngroupedLookup and EmptyAdmin.
+        self::assertSame(5, AnnotationChecker::check(__FILE__));
         $doc = new Document(__FILE__);
         $doc->getConfig()->setPathMap([
             AdminLookup::class => ['detail' => '/same'],
@@ -107,6 +109,7 @@ final class DocumentTest extends TestCase
     public function testHtmlRendersIndependentMarkdownAndPreservesExampleNumbers(): void
     {
         $doc = new Document(__DIR__ . '/Fixtures/Accounts.php');
+        $doc->getConfig()->setProjectName('A & <B>');
         $doc->getConfig()->setDescription(new Markdown(__DIR__ . '/Fixtures/intro.md'));
         $project = $doc->scan();
         $group = $project->groups[0];
@@ -115,7 +118,11 @@ final class DocumentTest extends TestCase
         self::assertSame(['id' => 9007199254740993], $request['route']);
         self::assertSame(['ids' => [9007199254740993], 'amount' => 1.0], $request['query']);
         self::assertNull($apis['login']->description);
-        self::assertSame(1, preg_match('~id="data">(.*?)</script>~s', $doc->scan2Html(), $match));
+        $html = $doc->renderHtml($project);
+        self::assertSame($doc->scan2Html(), $html);
+        self::assertSame($html, (new Document(__DIR__ . '/absent-dir'))->renderHtml($project));
+        self::assertStringContainsString('<title>A &amp; &lt;B&gt;</title>', $html);
+        self::assertSame(1, preg_match('~id="data">(.*?)</script>~s', $html, $match));
         $data = json_decode($match[1], true, flags: JSON_THROW_ON_ERROR);
         foreach ([[$project, '订单'], [$group, '账户管理'], [$apis['update'], '修改名称']] as [$node, $heading]) {
             self::assertTrue($node->isMarkdown);
@@ -127,9 +134,62 @@ final class DocumentTest extends TestCase
         self::assertStringContainsString('"amount": 1.0', $params['query']);
     }
 
+    public function testEmptyGroupsRenderAfterScanDirectoryIsRemoved(): void
+    {
+        $dir = sys_get_temp_dir() . '/annotation-' . bin2hex(random_bytes(6));
+        mkdir($dir);
+        $doc = new Document($dir);
+        try {
+            $project = $doc->scan();
+            self::assertSame([], $project->groups);
+            $html = $doc->scan2Html();
+        } finally {
+            rmdir($dir);
+        }
+        self::assertStringContainsString('"groups":[]', $html);
+        self::assertSame($html, $doc->renderHtml($project));
+    }
+
+    public function testRenderUsesScannedContentAfterConfigChangesAndSourceRemoval(): void
+    {
+        $dir = sys_get_temp_dir() . '/annotation-' . bin2hex(random_bytes(6));
+        mkdir($dir);
+        $doc = new Document($dir);
+        try {
+            file_put_contents("$dir/Example.php", <<<'PHP'
+<?php
+namespace Demo\Rendering;
+use EasySwoole\HttpAnnotation\AnnotationController;
+use EasySwoole\HttpAnnotation\Attributes\{Api, ApiGroup};
+use EasySwoole\HttpAnnotation\Bean\Description\Markdown;
+
+#[ApiGroup('Demo', description: new Markdown(__DIR__ . '/group.md'))]
+final class Example extends AnnotationController {
+    #[Api] public function index(): void {}
+}
+PHP);
+            require "$dir/Example.php";
+            file_put_contents("$dir/group.md", '**Original group**');
+            file_put_contents("$dir/project.md", '');
+            $doc->getConfig()->setProjectName('Original');
+            $doc->getConfig()->setDescription(new Markdown("$dir/project.md"));
+            $project = $doc->scan();
+            self::assertSame('', $project->description);
+            self::assertSame('**Original group**', $project->groups[0]->description);
+            $expected = $doc->scan2Html();
+            $doc->getConfig()->setProjectName('Changed');
+        } finally {
+            foreach (glob("$dir/*") as $file) {
+                unlink($file);
+            }
+            rmdir($dir);
+        }
+        self::assertSame($expected, $doc->renderHtml($project));
+    }
+
     public function testScanAndIsolation(): void
     {
-        AnnotationChecker::check(__DIR__ . '/Fixtures/Orders.php');
+        self::assertSame(1, AnnotationChecker::check(__DIR__ . '/Fixtures/Orders.php'));
         $doc = $this->document();
         $doc->getConfig()->setRuleDescriptions(ChineseMap::RULES, ['Min' => '至少 {min}']);
         $doc->getConfig()->setPathMap([Orders::class => ['create' => '/orders/{id}.html']]);

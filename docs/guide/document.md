@@ -46,7 +46,16 @@ php make-docs.php
 
 浏览器打开 [http://127.0.0.1:9501/api.html](http://127.0.0.1:9501/api.html)。每次修改注解后，重新运行生成命令并刷新页面。要让接口执行新代码，还需要重启服务。
 
-`AnnotationChecker::check()` 会检查控制器声明，例如参数来源和前置方法顺序。发现问题时先按异常里指出的类名、方法或字段修正，再重新执行生成命令。
+`AnnotationChecker::check($path)` 检查参数来源、前置方法顺序等声明，返回通过检查的具体注解控制器数量，未声明 `#[ApiGroup]` 的也计算在内。空目录或只有普通 HTTP 控制器时返回 `0`。发现问题时先按异常里指出的类名、方法或字段修正，再重新执行生成命令。
+
+通过检查的控制器数量可能多于文档分组数。只有自身声明 `#[ApiGroup]` 且有生效接口的控制器才会出现在文档中。要先查看分组，可以用下面两行替换脚本最后一行，在 `scan()` 后读取 `$result->groups`。即使列表为空，`renderHtml()` 也能生成页面。
+
+```php
+$result = $document->scan();
+file_put_contents(__DIR__ . '/public/api.html', $document->renderHtml($result));
+```
+
+`scan()` 会读取控制器和说明文件，`renderHtml()` 使用这次扫描的结果。修改项目名称或 Markdown 后，需要重新扫描才能看到变化。如果只是[内置模板、样式或脚本读取失败](faq.md#docs)，恢复资源后可以直接用同一个 `$result` 重试渲染。
 
 ## 6.3 在浏览器调用两个接口
 

@@ -168,7 +168,7 @@ final class UpdateProfile extends AbstractDto
 | 说明接口、字段及规则 | `ApiGroup`、`Api`、`ParamDoc`、`ResponseField` 和[规则说明模板](docs/rfc/document.md#templates)。`RULES` 与校验消息 `MESSAGES` 独立配置，默认英文。缺少某条内置规则说明时，整条说明回退英文 |
 | 描述不同状态、响应头、正文或列表项 | 可重复的 `ApiResponse`，允许同一状态码有多种结构 |
 | 展示某个业务情景的具体请求和响应 | 可重复的 `ApiExample`，允许单侧示例和原始报文 |
-| 生成文档 | `Document::scan()` 返回文档对象，`scan2Html()` 生成独立页面。只收录具体类自身带 `#[ApiGroup]` 的控制器 |
+| 生成文档 | `Document::scan()` 只收录自身声明 `#[ApiGroup]` 且有生效接口的具体控制器。`renderHtml($document)` 直接渲染已有的 `DocumentDto`，允许空分组列表。`scan2Html()` 一次完成扫描和渲染 |
 | 对外路径和调试 | `pathMap` 按控制器类和方法覆盖文档路径，路由由应用注册。在线调试会发送真实请求 |
 
 响应字段优先使用显式声明的 `type` 或 `items`，两者互斥。都省略时从 DTO 属性推断。没有类型信息时，文档保留 `type: null`，HTML 显示“未指定”。请求和响应共用[字段示例规则](docs/rfc/document.md#description)。`description` 解释字段及取值含义，`examples` 列举实际值。字段类型和示例互不推断。
@@ -182,7 +182,9 @@ final class UpdateProfile extends AbstractDto
 
 | 发生位置 | 约定 |
 | --- | --- |
-| 声明不合法 | 扫描时抛 `Annotation`，定位到声明。纯文档资源与结构在生成文档时检查 |
+| 运行时声明不合法 | 扫描时抛 `Annotation`，定位到声明。`AnnotationChecker::check()` 也检查未分组的控制器 |
+| 文档扫描失败 | `Document::scan()` 检查入选控制器的文档声明和引用的说明文件。无入选接口时返回空分组列表 |
+| HTML 渲染失败 | `renderHtml()` 读取[内置模板、样式和脚本](docs/rfc/document.md#render)。必需资源缺失、不可读或内容为空白时抛 `Annotation` 并指出路径。`scan2Html()` 依次执行扫描和渲染，任一步失败均向调用方抛出异常 |
 | HTTP 方法不符 | 抛 `RequestMethodNotAllow`，由业务决定如何响应 |
 | 解析、字段预处理、类型、规则或交付失败 | 抛 `ParamValidateFail`，提供方法、来源、字段路径、消息键和实际失败规则的类名及配置。捕获后可用 `formatMessage(ChineseMap::MESSAGES)` 返回中文提示。预处理异常保留原异常，协程取消、超时与退出原样传播 |
 | 直接 `new` 恢复数据失败 | 抛 `InvalidArgumentException`，标明 DTO、字段及适用的列表下标 |
@@ -190,7 +192,9 @@ final class UpdateProfile extends AbstractDto
 
 内置跨字段规则用同级 PHP 名声明。HTTP 校验失败时，`ruleParams` 中的 [`field` 和 `fields`](docs/rfc/binding.md#placeholders) 使用同级外部键，跨来源时标明来源。`SomeDto::validate($data)` 保留 PHP 属性名。
 
-`AnnotationChecker::check($path)` 检查指定文件或目录中的具体注解控制器，无需文档分组。Worker 按具体类缓存首份成功定义，失败结果不缓存。并发首次使用允许重复构建。框架不把请求、交付值、控制器或错误状态写入声明缓存。
+`AnnotationChecker::check(string $path): int` 检查指定文件或目录中的全部具体注解控制器，包括未分组的控制器。全部通过后返回控制器数量，未发现时返回 `0`。路径不存在或声明有误时抛出异常。
+
+Worker 按具体类缓存首份成功定义，失败结果不缓存。并发首次使用允许重复构建。框架不把请求、交付值、控制器或错误状态写入声明缓存。
 
 自定义验证器、`Func`、`PreCall` 和 `preHandler` 中的对象可能跨请求复用。允许有状态，开发者负责并发访问与释放引用。详见[缓存与隔离验收](docs/rfc/scanning.md#cache)。
 

@@ -101,7 +101,9 @@ HTTP 已经选定具体控制器，首次使用时扫描该类的全部运行时
 
 继承和 Trait 参与当前 DTO 的同一层字段发现。子类重声明属性，以最终可见声明为准，去掉 `#[Param]` 会取消该属性的绑定。嵌套 DTO 处在父字段的值内部，HTTP 绑定时不能再为子字段另选请求来源。请求 DTO 的递归声明在扫描时拒绝。
 
-[AnnotationChecker](src/AnnotationChecker.php) 可以在部署前发现声明错误。独立 CLI 检查只填充该进程的缓存，Worker 首次访问仍会建立自己的定义。缓存发布与共享对象的边界见[第 7 节](#isolation)。
+[`AnnotationChecker::check(string $path): int`](src/AnnotationChecker.php) 对 `ControllerScanner::classes($path)` 返回的每个类调用 `ControllerSchema::get($class)`，成功后计数一次。计数器只在本次调用内有效，命中已有定义的类也计入总数。未分组或没有生效 action 的具体注解控制器同样计数。空目录或只有普通 HTTP 控制器时返回 `0`。路径不存在或声明有误时，异常直接传给调用方。
+
+文档扫描先筛选 `ApiGroup`，因此未分组控制器的错误可能只在完整检查时暴露。独立 CLI 检查只填充该进程的缓存，Worker 首次访问仍会建立自己的定义。缓存发布与共享对象的边界见[第 7 节](#isolation)。
 
 <a id="controller"></a>
 ## 3. 控制器如何执行鉴权和中断
@@ -407,9 +409,9 @@ flowchart TD
     G --> R["响应结构"]
     G --> E["报文示例"]
     G --> P["路径映射"]
-    Q & R & E & P --> D["DocumentDto"]
-    D -->|scan| T["供其他工具读取"]
-    D -->|scan2Html| H["独立 HTML 与在线调试"]
+    Q & R & E & P --> D["scan() 返回 DocumentDto"]
+    D --> T["供其他工具读取"]
+    D -->|renderHtml| H["独立 HTML 与在线调试"]
 ```
 
 | 信息 | 生成依据 | 边界 |
@@ -429,7 +431,11 @@ flowchart TD
 
 `renderApi()` 通过 `debugButton()` 在接口标题旁添加“立即尝试”按钮。首次点击才调用 `createDebugDialog()` 创建调试窗口。同一接口内关闭再打开会复用窗口并保留输入。切换页面时，`page()` 关闭已打开的窗口，替换正文时一并移除窗口。调试输入中只有项目地址跨接口保留。
 
-`Document::scan2Html()` 将三个脚本按顺序内联到同一份 HTML 中。[try-request.js](src/Document/assets/try-request.js) 负责 URL、请求头和正文构造，[try-response.js](src/Document/assets/try-response.js) 负责响应展示和文件下载。[doc.js](src/Document/assets/doc.js) 负责页面交互、发送请求、超时和取消。[请求构造测试](tests/Document/request.test.js) 可独立加载调试脚本，无需初始化页面。
+`Document::renderHtml(DocumentDto $document): string` 从传入的 DTO 读取文档内容，渲染 Markdown、格式化示例参数并转义标题和内嵌数据。即使分组列表为空也能生成页面。渲染时无需访问控制器目录或原始说明文件。`scan2Html()` 依次调用 `scan()` 和 `renderHtml()`，已有 DTO 的调用方可以直接渲染，无需缓存扫描结果。
+
+私有方法 `Document::asset()` 通过 [Text](src/Bean/Description/Text.php) 读取[内置资源](docs/rfc/document.md#render)。只有内置资源要求内容非空，用户说明文件仍可留空。`trim()` 仅用于判断空白，内联时保留原文和换行。资源缺失、不可读或为空白时，渲染抛出带路径的 `Annotation`。资源恢复后再调用 `renderHtml($document)` 即可。
+
+渲染时按顺序内联三个脚本。[try-request.js](src/Document/assets/try-request.js) 负责 URL、请求头和正文构造，[try-response.js](src/Document/assets/try-response.js) 负责响应展示和文件下载。[doc.js](src/Document/assets/doc.js) 负责页面交互、发送请求、超时和取消。[请求构造测试](tests/Document/request.test.js) 可独立加载调试脚本，无需初始化页面。
 
 ### 路由和文档路径为什么要分开
 
@@ -467,6 +473,7 @@ $html = $doc->scan2Html();
 | 分支跳过后外层规则仍失败 | 检查命中的条件属于哪一个规则组 | [RuleTest](tests/Validator/RuleTest.php) |
 | 更新字段丢失或默认值被写入 | 对照原始输入、`hasProvided()` 与导出过滤条件 | [DtoTest](tests/Binding/DtoTest.php) · [InitializationTest](tests/Bean/InitializationTest.php) |
 | 文档缺少接口或字段 | 先查 `ApiGroup`、有效前置方法、来源与字段可见性 | [DocumentTest](tests/Document/DocumentTest.php) · [RequestSchemaTest](tests/Document/RequestSchemaTest.php) |
+| 文档扫描成功，生成 HTML 时提示 `Cannot read` 或 `Empty document asset` | 按异常路径检查组件内置的模板、样式和脚本 | [DocumentAssetTest](tests/Document/DocumentAssetTest.php) |
 
 参数失败通过 [ParamValidateFail](src/Exception/ParamValidateFail.php) 提供 `methodName`、`source`、`fieldPath` 和 `messageKey`。规则失败时另存实际失败的 `ruleClass` 和配置快照 `ruleParams`，不持有验证器实例。排查嵌套列表时可以直接看 `items[2].amount` 这类路径。多来源全部缺失时可能没有唯一来源，报文解析失败时也可能没有具体字段。
 

@@ -115,7 +115,9 @@ public static function decodeIds(array $values): array
 
 侧栏可以搜索接口、路径和说明正文。链接可直接分享，例如 `#project`、`#group/订单` 和 `#api/订单/update`。长字段示例可悬停预览、点击查看和复制。
 
-`$document->scan()` 返回可以直接 JSON 编码的文档对象，适合自己渲染页面。默认路径移除 `App\HttpController` 前缀，其他命名空间可通过 `new Document($path, controllerNameSpace: 'MyApp\HttpController')` 指定。
+`$result = $document->scan()` 返回可以直接 JSON 编码的文档对象。用 `$document->renderHtml($result)` 生成内置页面时无需再次扫描。只需要 HTML 时可直接调用 `$document->scan2Html()`。
+
+默认路径移除 `App\HttpController` 前缀，其他命名空间可通过 `new Document($path, controllerNameSpace: 'MyApp\HttpController')` 指定。
 
 <a id="debug"></a>
 ## 在线调试
